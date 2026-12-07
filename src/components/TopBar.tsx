@@ -1,0 +1,217 @@
+import React from 'react';
+import {
+  Download,
+  FolderOpen,
+  Maximize2,
+  Minus,
+  Redo2,
+  Save,
+  Scissors,
+  Sparkles,
+  Undo2,
+  X,
+  FilePlus2,
+} from 'lucide-react';
+import { useEditorStore } from '../store/editorStore';
+import { ASPECT_RATIOS } from '../utils/presets';
+
+export const TopBar: React.FC = () => {
+  const projectName = useEditorStore((s) => s.projectName);
+  const setProjectName = useEditorStore((s) => s.setProjectName);
+  const aspectRatio = useEditorStore((s) => s.aspectRatio);
+  const setAspectRatio = useEditorStore((s) => s.setAspectRatio);
+  const historyPast = useEditorStore((s) => s.historyPast);
+  const historyFuture = useEditorStore((s) => s.historyFuture);
+  const undo = useEditorStore((s) => s.undo);
+  const redo = useEditorStore((s) => s.redo);
+  const setShowExportModal = useEditorStore((s) => s.setShowExportModal);
+  const serializeProject = useEditorStore((s) => s.serializeProject);
+  const loadSerializedProject = useEditorStore((s) => s.loadSerializedProject);
+  const resetProject = useEditorStore((s) => s.resetProject);
+  const notify = useEditorStore((s) => s.notify);
+
+  const handleSaveProject = async () => {
+    const json = serializeProject();
+    if (window.cutforge) {
+      const filePath = await window.cutforge.saveProjectDialog(projectName);
+      if (!filePath) return;
+      await window.cutforge.saveProjectFile(filePath, json);
+      notify('Proje kaydedildi (.cforge)', 'success');
+    } else {
+      const blob = new Blob([json], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `${projectName}.cforge`;
+      a.click();
+      notify('Proje indirildi (.cforge)', 'success');
+    }
+  };
+
+  const handleOpenProject = async () => {
+    if (window.cutforge) {
+      const filePath = await window.cutforge.openProjectDialog();
+      if (!filePath) return;
+      try {
+        const content = await window.cutforge.readProjectFile(filePath);
+        loadSerializedProject(content);
+        notify('Proje açıldı!', 'success');
+      } catch {
+        notify('Proje dosyası okunamadı.', 'error');
+      }
+    } else {
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.accept = '.cforge,.json';
+      input.onchange = async () => {
+        const file = input.files?.[0];
+        if (!file) return;
+        const text = await file.text();
+        loadSerializedProject(text);
+        notify('Proje açıldı!', 'success');
+      };
+      input.click();
+    }
+  };
+
+  return (
+    <header
+      className="drag-region"
+      style={{
+        height: 44,
+        background: '#111317',
+        borderBottom: '1px solid #222630',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        padding: '0 10px',
+        gap: 12,
+        flexShrink: 0,
+      }}
+    >
+      {/* Left: Brand & Project Actions */}
+      <div className="no-drag" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 7,
+            padding: '4px 8px',
+            borderRadius: 7,
+            background: 'linear-gradient(135deg, rgba(0,212,229,0.14), rgba(155,93,229,0.14))',
+            border: '1px solid rgba(0,212,229,0.28)',
+          }}
+        >
+          <Scissors size={15} color="#00d4e5" />
+          <span style={{ fontWeight: 800, fontSize: 13, letterSpacing: '-0.2px' }}>CutForge</span>
+          <span className="badge-free-pro">
+            <Sparkles size={9} /> FREE PRO
+          </span>
+        </div>
+
+        <div style={{ width: 1, height: 18, background: '#262b36', margin: '0 2px' }} />
+
+        <button className="btn-icon" title="Yeni Proje" onClick={resetProject}>
+          <FilePlus2 size={15} />
+        </button>
+        <button className="btn-icon" title="Proje Aç (.cforge)" onClick={handleOpenProject}>
+          <FolderOpen size={15} />
+        </button>
+        <button className="btn-icon" title="Projeyi Kaydet (Ctrl+S)" onClick={handleSaveProject}>
+          <Save size={15} />
+        </button>
+
+        <div style={{ width: 1, height: 18, background: '#262b36', margin: '0 2px' }} />
+
+        <button className="btn-icon" title="Geri Al (Ctrl+Z)" disabled={historyPast.length === 0} onClick={undo}>
+          <Undo2 size={15} />
+        </button>
+        <button className="btn-icon" title="Yinele (Ctrl+Y)" disabled={historyFuture.length === 0} onClick={redo}>
+          <Redo2 size={15} />
+        </button>
+      </div>
+
+      {/* Center: Editable Project Title + Aspect Ratio */}
+      <div className="no-drag" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <input
+          value={projectName}
+          onChange={(e) => setProjectName(e.target.value)}
+          style={{
+            background: 'transparent',
+            border: '1px solid transparent',
+            borderRadius: 6,
+            color: '#eef0f4',
+            fontWeight: 600,
+            fontSize: 13,
+            textAlign: 'center',
+            padding: '3px 10px',
+            width: 190,
+            outline: 'none',
+          }}
+          onFocus={(e) => (e.currentTarget.style.borderColor = '#323846')}
+          onBlur={(e) => (e.currentTarget.style.borderColor = 'transparent')}
+        />
+
+        <select
+          value={aspectRatio.id}
+          onChange={(e) => {
+            const found = ASPECT_RATIOS.find((a) => a.id === e.target.value);
+            if (found) setAspectRatio(found);
+          }}
+          title="Tuval Oranı"
+          style={{
+            background: '#1a1d24',
+            border: '1px solid #2c313f',
+            borderRadius: 6,
+            color: '#d6dbe5',
+            fontSize: 11,
+            fontWeight: 600,
+            padding: '4px 8px',
+            cursor: 'pointer',
+            outline: 'none',
+          }}
+        >
+          {ASPECT_RATIOS.map((ar) => (
+            <option key={ar.id} value={ar.id}>
+              {ar.label}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      {/* Right: Export Button + Window Controls */}
+      <div className="no-drag" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <button className="btn-primary" onClick={() => setShowExportModal(true)}>
+          <Download size={14} />
+          Dışa Aktar
+        </button>
+
+        {window.cutforge && (
+          <div style={{ display: 'flex', alignItems: 'center', marginLeft: 4 }}>
+            <button
+              className="btn-icon"
+              title="Küçült"
+              onClick={() => window.cutforge?.windowControl('minimize')}
+            >
+              <Minus size={14} />
+            </button>
+            <button
+              className="btn-icon"
+              title="Ekranı Kapla"
+              onClick={() => window.cutforge?.windowControl('maximize')}
+            >
+              <Maximize2 size={13} />
+            </button>
+            <button
+              className="btn-icon"
+              title="Kapat"
+              onClick={() => window.cutforge?.windowControl('close')}
+              style={{ color: '#e57373' }}
+            >
+              <X size={15} />
+            </button>
+          </div>
+        )}
+      </div>
+    </header>
+  );
+};

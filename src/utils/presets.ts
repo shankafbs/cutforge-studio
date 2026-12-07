@@ -1,0 +1,306 @@
+import { AspectRatioPreset, ColorAdjustments, TextSettings, TransformSettings } from '../types/editor';
+
+export const ASPECT_RATIOS: AspectRatioPreset[] = [
+  { id: '16:9', label: '16:9 YouTube / Yatay', width: 1920, height: 1080, ratioText: '16:9' },
+  { id: '9:16', label: '9:16 TikTok / Reels / Shorts', width: 1080, height: 1920, ratioText: '9:16' },
+  { id: '1:1', label: '1:1 Instagram Kare', width: 1080, height: 1080, ratioText: '1:1' },
+  { id: '4:5', label: '4:5 Dikey Gönderi', width: 1080, height: 1350, ratioText: '4:5' },
+  { id: '21:9', label: '21:9 Sinematik', width: 2560, height: 1080, ratioText: '21:9' },
+];
+
+export const DEFAULT_TRANSFORM: TransformSettings = {
+  x: 0,
+  y: 0,
+  scale: 1,
+  rotation: 0,
+  opacity: 1,
+  flipH: false,
+  flipV: false,
+  blendMode: 'source-over',
+};
+
+export const DEFAULT_ADJUSTMENTS: ColorAdjustments = {
+  brightness: 0,
+  contrast: 0,
+  saturation: 0,
+  exposure: 0,
+  temperature: 0,
+  hue: 0,
+  blur: 0,
+  vignette: 0,
+  sharpen: 0,
+};
+
+export const DEFAULT_TEXT: TextSettings = {
+  content: 'Metin Ekle',
+  fontFamily: 'Inter, Segoe UI, sans-serif',
+  fontSize: 64,
+  fontWeight: 'bold',
+  color: '#ffffff',
+  strokeColor: '#000000',
+  strokeWidth: 4,
+  shadowColor: 'rgba(0,0,0,0.65)',
+  shadowBlur: 12,
+  backgroundColor: '#000000',
+  backgroundOpacity: 0,
+  align: 'center',
+  letterSpacing: 0,
+  animation: 'none',
+  karaokeHighlightColor: '#00e5ff',
+};
+
+export interface FilterPreset {
+  id: string;
+  name: string;
+  category: string;
+  cssFilter: string;
+  ffmpegFilter: string;
+  previewGradient: string;
+}
+
+export const FILTER_PRESETS: FilterPreset[] = [
+  {
+    id: 'none',
+    name: 'Orijinal',
+    category: 'Temel',
+    cssFilter: 'none',
+    ffmpegFilter: '',
+    previewGradient: 'linear-gradient(135deg, #2a2d35, #1b1d22)',
+  },
+  {
+    id: 'cinematic',
+    name: 'Sinematik Teal & Orange',
+    category: 'Sinema',
+    cssFilter: 'contrast(1.18) saturate(1.22) sepia(0.12) hue-rotate(-6deg)',
+    ffmpegFilter: 'eq=contrast=1.18:saturation=1.22,colorbalance=rs=0.06:bs=-0.06',
+    previewGradient: 'linear-gradient(135deg, #0f4c5c, #e36414)',
+  },
+  {
+    id: 'vivid',
+    name: 'Canlı Pro',
+    category: 'Renk',
+    cssFilter: 'saturate(1.45) contrast(1.12) brightness(1.04)',
+    ffmpegFilter: 'eq=saturation=1.45:contrast=1.12:brightness=0.04',
+    previewGradient: 'linear-gradient(135deg, #ff007f, #00e5ff)',
+  },
+  {
+    id: 'noir',
+    name: 'Siyah Beyaz Noir',
+    category: 'Mono',
+    cssFilter: 'grayscale(1) contrast(1.35) brightness(0.95)',
+    ffmpegFilter: 'hue=s=0,eq=contrast=1.35:brightness=-0.05',
+    previewGradient: 'linear-gradient(135deg, #111111, #777777)',
+  },
+  {
+    id: 'vintage',
+    name: 'Retro Film 1998',
+    category: 'Retro',
+    cssFilter: 'sepia(0.38) contrast(1.08) brightness(0.96) saturate(0.88)',
+    ffmpegFilter: 'colorchannelmixer=.393:.769:.189:0:.349:.686:.168:0:.272:.534:.131,eq=contrast=1.08',
+    previewGradient: 'linear-gradient(135deg, #7f5539, #ddb892)',
+  },
+  {
+    id: 'cyberpunk',
+    name: 'Cyberpunk Neon',
+    category: 'Stil',
+    cssFilter: 'contrast(1.25) saturate(1.55) hue-rotate(15deg)',
+    ffmpegFilter: 'eq=contrast=1.25:saturation=1.55,hue=h=15',
+    previewGradient: 'linear-gradient(135deg, #7209b7, #00f5d4)',
+  },
+  {
+    id: 'warm_sunset',
+    name: 'Altın Saat',
+    category: 'Doğa',
+    cssFilter: 'sepia(0.22) saturate(1.3) brightness(1.05) hue-rotate(-10deg)',
+    ffmpegFilter: 'eq=saturation=1.3:brightness=0.05,colorbalance=rs=0.12:gs=0.04:bs=-0.1',
+    previewGradient: 'linear-gradient(135deg, #f77f00, #fcbf49)',
+  },
+  {
+    id: 'cold_arctic',
+    name: 'Soğuk Nordik',
+    category: 'Sinema',
+    cssFilter: 'saturate(0.85) contrast(1.15) hue-rotate(175deg) saturate(0.4) hue-rotate(-175deg)',
+    ffmpegFilter: 'eq=saturation=0.85:contrast=1.15,colorbalance=rs=-0.08:bs=0.12',
+    previewGradient: 'linear-gradient(135deg, #1d3557, #a8dadc)',
+  },
+  {
+    id: 'matte_fade',
+    name: 'Mat Pastel',
+    category: 'Estetik',
+    cssFilter: 'contrast(0.88) brightness(1.08) saturate(0.9)',
+    ffmpegFilter: 'eq=contrast=0.88:brightness=0.08:saturation=0.9',
+    previewGradient: 'linear-gradient(135deg, #8d99ae, #edf2f4)',
+  },
+  {
+    id: 'hdr_punch',
+    name: 'HDR Keskin',
+    category: 'Pro',
+    cssFilter: 'contrast(1.3) saturate(1.32) brightness(1.02)',
+    ffmpegFilter: 'eq=contrast=1.3:saturation=1.32:brightness=0.02,unsharp=5:5:1.0:5:5:0.0',
+    previewGradient: 'linear-gradient(135deg, #00b4d8, #03045e)',
+  },
+];
+
+export interface EffectPreset {
+  id: string;
+  name: string;
+  category: string;
+  badge?: string;
+  previewColor: string;
+}
+
+export const EFFECT_PRESETS: EffectPreset[] = [
+  { id: 'glitch', name: 'RGB Glitch', category: 'Trend', badge: 'PRO', previewColor: '#ff006e' },
+  { id: 'vhs', name: 'VHS Kaset', category: 'Retro', previewColor: '#8338ec' },
+  { id: 'shake', name: 'Kamera Sarsıntısı', category: 'Aksiyon', badge: 'PRO', previewColor: '#fb5607' },
+  { id: 'zoom_pulse', name: 'Ritim Zoom', category: 'Müzik', previewColor: '#00bbf9' },
+  { id: 'flash', name: 'Flaş Patlaması', category: 'Geçiş', previewColor: '#fee440' },
+  { id: 'bloom', name: 'Rüya Parıltısı', category: 'Sinema', badge: 'PRO', previewColor: '#f15bb5' },
+  { id: 'chromatic', name: 'Kromatik Sapma', category: 'Trend', previewColor: '#00f5d4' },
+  { id: 'film_grain', name: 'Film Greni', category: 'Sinema', previewColor: '#6c757d' },
+  { id: 'vignette_dark', name: 'Sinematik Vinyet', category: 'Sinema', previewColor: '#212529' },
+  { id: 'pixelate', name: '8-Bit Mozaik', category: 'Eğlence', previewColor: '#3a86ff' },
+];
+
+export interface TransitionPreset {
+  id: string;
+  name: string;
+  category: string;
+  defaultDuration: number;
+  icon: string;
+}
+
+export const TRANSITION_PRESETS: TransitionPreset[] = [
+  { id: 'fade', name: 'Karararak Geçiş', category: 'Temel', defaultDuration: 0.6, icon: '◐' },
+  { id: 'dissolve', name: 'Yumuşak Erime', category: 'Temel', defaultDuration: 0.7, icon: '◈' },
+  { id: 'slide_left', name: 'Sola Kaydır', category: 'Hareket', defaultDuration: 0.5, icon: '←' },
+  { id: 'slide_right', name: 'Sağa Kaydır', category: 'Hareket', defaultDuration: 0.5, icon: '→' },
+  { id: 'slide_up', name: 'Yukarı Kaydır', category: 'Hareket', defaultDuration: 0.5, icon: '↑' },
+  { id: 'zoom_in', name: 'Yakınlaşarak Geçiş', category: 'Dinamik', defaultDuration: 0.5, icon: '⊕' },
+  { id: 'zoom_out', name: 'Uzaklaşarak Geçiş', category: 'Dinamik', defaultDuration: 0.5, icon: '⊖' },
+  { id: 'flash_white', name: 'Beyaz Flaş', category: 'Trend', defaultDuration: 0.4, icon: '✦' },
+  { id: 'wipe_left', name: 'Süpürme (Sol)', category: 'Klasik', defaultDuration: 0.6, icon: '◧' },
+  { id: 'spin', name: 'Dönerek Geçiş', category: 'Dinamik', defaultDuration: 0.5, icon: '↻' },
+];
+
+export interface TextStylePreset {
+  id: string;
+  name: string;
+  badge?: string;
+  settings: Partial<TextSettings>;
+}
+
+export const TEXT_STYLE_PRESETS: TextStylePreset[] = [
+  {
+    id: 'capcut_viral',
+    name: 'Viral Reels Karaoke',
+    badge: 'POPÜLER',
+    settings: {
+      content: 'VİRAL ALTYAZI',
+      fontSize: 74,
+      fontWeight: '900',
+      color: '#ffffff',
+      strokeColor: '#000000',
+      strokeWidth: 8,
+      shadowColor: 'rgba(0,0,0,0.85)',
+      shadowBlur: 14,
+      animation: 'karaoke',
+      karaokeHighlightColor: '#ffe600',
+    },
+  },
+  {
+    id: 'neon_cyan',
+    name: 'Neon Siber',
+    badge: 'PRO',
+    settings: {
+      content: 'NEON BAŞLIK',
+      fontSize: 70,
+      fontWeight: '900',
+      color: '#00f5d4',
+      strokeColor: '#0a192f',
+      strokeWidth: 4,
+      shadowColor: '#00f5d4',
+      shadowBlur: 24,
+      animation: 'pop',
+    },
+  },
+  {
+    id: 'box_caption',
+    name: 'Kutu Altyazı',
+    settings: {
+      content: 'Temiz Altyazı Stili',
+      fontSize: 48,
+      fontWeight: 'bold',
+      color: '#ffffff',
+      strokeWidth: 0,
+      backgroundColor: '#000000',
+      backgroundOpacity: 0.72,
+      animation: 'fade',
+    },
+  },
+  {
+    id: 'yellow_cinema',
+    name: 'Sinema Sarısı',
+    settings: {
+      content: 'Sinematik Altyazı',
+      fontSize: 54,
+      fontWeight: 'bold',
+      color: '#ffd166',
+      strokeColor: '#000000',
+      strokeWidth: 5,
+      shadowColor: 'rgba(0,0,0,0.9)',
+      shadowBlur: 8,
+      animation: 'fade',
+    },
+  },
+  {
+    id: 'red_alert',
+    name: 'Dikkat Çekici',
+    badge: 'PRO',
+    settings: {
+      content: 'SON DAKİKA!',
+      fontSize: 72,
+      fontWeight: '900',
+      color: '#ffffff',
+      strokeColor: '#e63946',
+      strokeWidth: 6,
+      backgroundColor: '#e63946',
+      backgroundOpacity: 0.9,
+      animation: 'bounce',
+    },
+  },
+  {
+    id: 'minimal_white',
+    name: 'Minimalist',
+    settings: {
+      content: 'Minimal Başlık',
+      fontSize: 58,
+      fontWeight: 'normal',
+      color: '#f8f9fa',
+      strokeWidth: 0,
+      shadowColor: 'rgba(0,0,0,0.45)',
+      shadowBlur: 16,
+      letterSpacing: 6,
+      animation: 'slideUp',
+    },
+  },
+];
+
+export const STICKER_PRESETS = [
+  { id: 'fire', emoji: '🔥', name: 'Ateş' },
+  { id: 'star', emoji: '✨', name: 'Parıltı' },
+  { id: 'heart', emoji: '❤️', name: 'Kalp' },
+  { id: 'bell', emoji: '🔔', name: 'Abone Ol' },
+  { id: 'thumbs', emoji: '👍', name: 'Beğen' },
+  { id: 'rocket', emoji: '🚀', name: 'Roket' },
+  { id: 'boom', emoji: '💥', name: 'Patlama' },
+  { id: 'crown', emoji: '👑', name: 'Kral' },
+  { id: 'lightning', emoji: '⚡', name: 'Şimşek' },
+  { id: 'arrow', emoji: '👇', name: 'Aşağı Ok' },
+  { id: 'laugh', emoji: '😂', name: 'Gülme' },
+  { id: '100', emoji: '💯', name: 'Yüzde Yüz' },
+  { id: 'camera', emoji: '🎬', name: 'Klaket' },
+  { id: 'music', emoji: '🎵', name: 'Müzik' },
+  { id: 'mic', emoji: '🎙️', name: 'Mikrofon' },
+  { id: 'check', emoji: '✅', name: 'Onay' },
+];

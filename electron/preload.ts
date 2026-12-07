@@ -1,0 +1,35 @@
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
+
+contextBridge.exposeInMainWorld('cutforge', {
+  openMediaDialog: () => ipcRenderer.invoke('dialog:openMedia'),
+  saveProjectDialog: (defaultName: string) => ipcRenderer.invoke('dialog:saveProject', defaultName),
+  openProjectDialog: () => ipcRenderer.invoke('dialog:openProject'),
+  saveExportDialog: (defaultName: string, format: string) =>
+    ipcRenderer.invoke('dialog:saveExport', defaultName, format),
+
+  getPathForFile: (file: File) => webUtils.getPathForFile(file),
+
+  probeMedia: (filePath: string) => ipcRenderer.invoke('media:probe', filePath),
+  detectSilence: (filePath: string, noiseDb: number, minDuration: number) =>
+    ipcRenderer.invoke('ai:detectSilence', filePath, noiseDb, minDuration),
+  generateTTS: (text: string, voice: string, rate: number) =>
+    ipcRenderer.invoke('ai:generateTTS', text, voice, rate),
+  listVoices: () => ipcRenderer.invoke('ai:listVoices'),
+
+  saveProjectFile: (filePath: string, content: string) =>
+    ipcRenderer.invoke('project:save', filePath, content),
+  readProjectFile: (filePath: string) => ipcRenderer.invoke('project:read', filePath),
+
+  exportVideo: (payload: unknown) => ipcRenderer.invoke('export:start', payload),
+  cancelExport: () => ipcRenderer.invoke('export:cancel'),
+  onExportProgress: (cb: (event: any) => void) => {
+    const listener = (_: Electron.IpcRendererEvent, data: any) => cb(data);
+    ipcRenderer.on('export:progress', listener);
+    return () => ipcRenderer.removeListener('export:progress', listener);
+  },
+
+  getAppInfo: () => ipcRenderer.invoke('app:info'),
+  openPathInExplorer: (filePath: string) => ipcRenderer.invoke('shell:showItem', filePath),
+  windowControl: (action: 'minimize' | 'maximize' | 'close') =>
+    ipcRenderer.invoke('window:control', action),
+});
