@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeftToLine,
   ArrowRightToLine,
+  Bookmark,
   Copy,
   Eye,
   EyeOff,
@@ -28,6 +29,7 @@ import {
 } from 'lucide-react';
 import { useEditorStore } from '../store/editorStore';
 import { clamp, formatShortTime, formatTimecode } from '../utils/format';
+import { SFX_LIBRARY, synthesizeSfxWav } from '../utils/sfxEngine';
 import { TimelineClip } from '../types/editor';
 import { ContextMenuState, TimelineContextMenu } from './TimelineContextMenu';
 
@@ -94,6 +96,7 @@ export const Timeline: React.FC = () => {
 
   const tracks = useEditorStore((s) => s.tracks);
   const clips = useEditorStore((s) => s.clips);
+  const markers = useEditorStore((s) => s.markers);
   const mediaAssets = useEditorStore((s) => s.mediaAssets);
   const fps = useEditorStore((s) => s.fps);
   const zoom = useEditorStore((s) => s.zoom);
@@ -113,7 +116,11 @@ export const Timeline: React.FC = () => {
   const setSelectedClipIds = useEditorStore((s) => s.setSelectedClipIds);
   const toggleSelectClip = useEditorStore((s) => s.toggleSelectClip);
   const addTrack = useEditorStore((s) => s.addTrack);
+  const addMediaAssets = useEditorStore((s) => s.addMediaAssets);
   const addAssetToTimeline = useEditorStore((s) => s.addAssetToTimeline);
+  const addMarker = useEditorStore((s) => s.addMarker);
+  const removeMarker = useEditorStore((s) => s.removeMarker);
+  const notify = useEditorStore((s) => s.notify);
   const toggleTrackMute = useEditorStore((s) => s.toggleTrackMute);
   const toggleTrackHidden = useEditorStore((s) => s.toggleTrackHidden);
   const toggleTrackLock = useEditorStore((s) => s.toggleTrackLock);
@@ -167,7 +174,7 @@ export const Timeline: React.FC = () => {
       if (!snapEnabled) return { time: Math.max(0, rawTime), snappedTo: null };
       const snapThreshold = 10 / zoom;
       const st = useEditorStore.getState();
-      const points = [0, st.currentTime];
+      const points = [0, st.currentTime, ...st.markers.map((m) => m.time)];
       for (const c of st.clips) {
         if (excludeIds.has(c.id)) continue;
         points.push(c.startTime, c.startTime + c.duration);
@@ -364,8 +371,55 @@ export const Timeline: React.FC = () => {
     setZoom(clamp(Math.floor(availW / dur), 14, 260));
   };
 
-  // Drop media directly from LeftSidebar onto a specific timeline track & time!
-  const handleLaneDrop = (e: React.DragEvent<HTMLDivElement>, trackId: string, trackType: string) => {
+  // Drop media or built-in SFX directly from LeftSidebar onto a specific timeline track & time!
+  const handleLaneDrop = async (e: React.DragEvent<HTMLDivElement>, trackId: string, trackType: string) => {
+    const sfxId = e.dataTransfer.getData('application/x-cutforge-sfx');
+    if (sfxId && scrollRef.current) {
+      e.preventDefault();
+      e.stopPropagation();
+      const preset = SFX_LIBRARY.find((p) => p.id === sfxId);
+      if (!preset) return;
+      const rect = scrollRef.current.getBoundingClientRect();
+      const dropTime = Math.max(0, (e.clientX - rect.left + scrollRef.current.scrollLeft) / zoom);
+      const targetAudioTrack = trackType === 'audio' ? trackId : undefined;
+      const existing = useEditorStore.getState().mediaAssets.find((a) => a.id === `sfx_${preset.id}`);
+      if (existing) {
+        addAssetToTimeline(existing, dropTime, targetAudioTrack);
+        notify(`"${preset.name}" eklendi!`, 'success');
+        return;
+      }
+      try {
+        if (window.cutforge?.materializeSfx) {
+          const probed = await window.cutforge.materializeSfx(preset.id);
+          const asset = { id: `sfx_${preset.id}`, ...probed };
+          addMediaAssets([asset]);
+          addAssetToTimeline(asset, dropTime, targetAudioTrack);
+        } else {
+          const gen = synthesizeSfxWav(preset.id, 44100);
+          const copy = new Uint8Array(gen.wavBytes.byteLength);
+          copy.set(gen.wavBytes);
+          const url = URL.createObjectURL(new Blob([copy.buffer], { type: 'audio/wav' }));
+          const asset = {
+            id: `sfx_${preset.id}`,
+            name: preset.name,
+            type: 'audio' as const,
+            filePath: `${preset.id}.wav`,
+            url,
+            duration: gen.duration,
+            size: copy.byteLength,
+            hasAudio: true,
+            waveform: gen.waveform,
+          };
+          addMediaAssets([asset]);
+          addAssetToTimeline(asset, dropTime, targetAudioTrack);
+        }
+        notify(`"${preset.name}" ses katmanına bırakıldı!`, 'success');
+      } catch (err) {
+        notify(`Ses efekti eklenemedi: ${String(err)}`, 'error');
+      }
+      return;
+    }
+
     const assetId = e.dataTransfer.getData('application/x-cutforge-asset');
     if (!assetId) return;
     e.preventDefault();
@@ -633,8 +687,16 @@ export const Timeline: React.FC = () => {
           </button>
         </div>
 
-        {/* Right: Snap, Ripple, Fit & Zoom Controls */}
+        {/* Right: Marker, Snap, Ripple, Fit & Zoom Controls */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+          <button
+            className="btn-icon"
+            title="Yer İmi / Sahne İşareti Ekle (Shift+M)"
+            onClick={() => addMarker()}
+            style={{ color: '#f59e0b' }}
+          >
+            <Bookmark size={14} />
+          </button>
           <button
             className={`btn-icon ${snapEnabled ? 'active' : ''}`}
             title="Otomatik Mıknatıs / Hizalama"
@@ -840,6 +902,38 @@ export const Timeline: React.FC = () => {
                   })}
                 </React.Fragment>
               ))}
+
+              {/* Timeline Bookmarks / Markers (OpenCut & CapCut Pro) */}
+              {markers.map((m) => (
+                <div
+                  key={m.id}
+                  title={`${m.label} (${m.time.toFixed(2)}s) — Atlamak için tıkla, silmek için sağ tıkla`}
+                  onMouseDown={(e) => {
+                    e.stopPropagation();
+                    if (e.button === 0) {
+                      setIsPlaying(false);
+                      setCurrentTime(m.time);
+                    }
+                  }}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    removeMarker(m.id);
+                    notify(`"${m.label}" yer imi silindi.`, 'info');
+                  }}
+                  style={{
+                    position: 'absolute',
+                    left: m.time * zoom - 5,
+                    bottom: 1,
+                    width: 10,
+                    height: 12,
+                    background: m.color || '#f59e0b',
+                    clipPath: 'polygon(0 0, 100% 0, 100% 65%, 50% 100%, 0 65%)',
+                    cursor: 'pointer',
+                    zIndex: 28,
+                  }}
+                />
+              ))}
             </div>
 
             {/* Track Lanes */}
@@ -849,7 +943,10 @@ export const Timeline: React.FC = () => {
                 <div
                   key={track.id}
                   onDragOver={(e) => {
-                    if (e.dataTransfer.types.includes('application/x-cutforge-asset')) {
+                    if (
+                      e.dataTransfer.types.includes('application/x-cutforge-asset') ||
+                      e.dataTransfer.types.includes('application/x-cutforge-sfx')
+                    ) {
                       e.preventDefault();
                     }
                   }}
@@ -1150,10 +1247,10 @@ export const Timeline: React.FC = () => {
                           </div>
                         )}
 
-                        {/* Transition Badge */}
+                        {/* Transition In & Out Badges */}
                         {clip.transitionIn && (
                           <div
-                            title={`Geçiş: ${clip.transitionIn.name}`}
+                            title={`Giriş Geçişi: ${clip.transitionIn.name} (${clip.transitionIn.duration.toFixed(2)}s)`}
                             style={{
                               position: 'absolute',
                               left: 4,
@@ -1167,9 +1264,54 @@ export const Timeline: React.FC = () => {
                               borderRadius: 3,
                             }}
                           >
-                            ⇄
+                            IN ⇄
                           </div>
                         )}
+                        {clip.transitionOut && (
+                          <div
+                            title={`Çıkış Geçişi: ${clip.transitionOut.name} (${clip.transitionOut.duration.toFixed(2)}s)`}
+                            style={{
+                              position: 'absolute',
+                              right: 4,
+                              bottom: 3,
+                              zIndex: 4,
+                              background: 'rgba(155, 93, 229, 0.92)',
+                              color: '#ffffff',
+                              fontSize: 9,
+                              fontWeight: 800,
+                              padding: '0 4px',
+                              borderRadius: 3,
+                            }}
+                          >
+                            OUT ⇄
+                          </div>
+                        )}
+
+                        {/* Keyframe Diamonds on Clip */}
+                        {clip.keyframes &&
+                          clip.keyframes.map((kf) => (
+                            <div
+                              key={kf.id}
+                              title={`Anahtar Kare (${kf.time.toFixed(2)}s • Ölçek ${Math.round(kf.scale * 100)}%)`}
+                              onMouseDown={(e) => {
+                                e.stopPropagation();
+                                setIsPlaying(false);
+                                setCurrentTime(clip.startTime + kf.time);
+                              }}
+                              style={{
+                                position: 'absolute',
+                                left: Math.max(4, Math.min(width - 10, kf.time * zoom - 4)),
+                                bottom: 4,
+                                width: 8,
+                                height: 8,
+                                background: '#ffe600',
+                                border: '1px solid #0e1117',
+                                transform: 'rotate(45deg)',
+                                zIndex: 5,
+                                cursor: 'pointer',
+                              }}
+                            />
+                          ))}
 
                         {/* Left Trim Handle (CapCut Pill Style) */}
                         <div

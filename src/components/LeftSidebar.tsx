@@ -1,16 +1,21 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  Download,
   Film,
   Music,
-  Type,
-  Smile,
-  Sparkles,
+  Pause,
+  Play,
+  Plus,
+  Search,
   Shuffle,
   SlidersHorizontal,
-  Wand2,
-  Upload,
-  Plus,
+  Smile,
+  Sparkles,
   Trash2,
+  Type,
+  Upload,
+  Volume2,
+  Wand2,
 } from 'lucide-react';
 import { useEditorStore } from '../store/editorStore';
 import { LeftTab, MediaAsset } from '../types/editor';
@@ -21,12 +26,13 @@ import {
   TEXT_STYLE_PRESETS,
   TRANSITION_PRESETS,
 } from '../utils/presets';
+import { SFX_CATEGORIES, SFX_LIBRARY, SfxCategory, SfxPreset, synthesizeSfxWav } from '../utils/sfxEngine';
 import { createId, formatFileSize, formatShortTime } from '../utils/format';
 import { AIPanel } from './AIPanel';
 
 const NAV_ITEMS: { id: LeftTab; label: string; icon: React.FC<{ size?: number }> }[] = [
   { id: 'media', label: 'Medya', icon: Film },
-  { id: 'audio', label: 'Ses', icon: Music },
+  { id: 'audio', label: 'Ses / SFX', icon: Music },
   { id: 'text', label: 'Metin', icon: Type },
   { id: 'stickers', label: 'Çıkartma', icon: Smile },
   { id: 'effects', label: 'Efektler', icon: Sparkles },
@@ -44,12 +50,112 @@ export const LeftSidebar: React.FC = () => {
   const addAssetToTimeline = useEditorStore((s) => s.addAssetToTimeline);
   const addTextClip = useEditorStore((s) => s.addTextClip);
   const addStickerClip = useEditorStore((s) => s.addStickerClip);
+  const applyTransitionToAllClips = useEditorStore((s) => s.applyTransitionToAllClips);
+  const exportCaptionsAsSRT = useEditorStore((s) => s.exportCaptionsAsSRT);
   const selectedClipId = useEditorStore((s) => s.selectedClipId);
   const clips = useEditorStore((s) => s.clips);
   const updateClip = useEditorStore((s) => s.updateClip);
   const notify = useEditorStore((s) => s.notify);
 
   const selectedClip = clips.find((c) => c.id === selectedClipId) || null;
+
+  // Audio / SFX Library state
+  const [audioSubTab, setAudioSubTab] = useState<'sfx' | 'user'>('sfx');
+  const [sfxCategory, setSfxCategory] = useState<SfxCategory>('all');
+  const [sfxQuery, setSfxQuery] = useState('');
+  const [playingSfxId, setPlayingSfxId] = useState<string | null>(null);
+  const [addingSfxId, setAddingSfxId] = useState<string | null>(null);
+  const previewAudioRef = useRef<HTMLAudioElement | null>(null);
+  const sfxBlobCacheRef = useRef<Map<string, { url: string; waveform: number[]; duration: number; size: number }>>(new Map());
+
+  // Transition studio state
+  const [transitionSide, setTransitionSide] = useState<'in' | 'out' | 'both'>('both');
+  const [transitionDuration, setTransitionDuration] = useState<number>(0.7);
+  const [lastTransitionId, setLastTransitionId] = useState<string>('fade');
+
+  useEffect(() => {
+    return () => {
+      if (previewAudioRef.current) {
+        previewAudioRef.current.pause();
+        previewAudioRef.current = null;
+      }
+      for (const item of sfxBlobCacheRef.current.values()) {
+        URL.revokeObjectURL(item.url);
+      }
+      sfxBlobCacheRef.current.clear();
+    };
+  }, []);
+
+  const getOrBuildSfxPreview = (preset: SfxPreset) => {
+    const cached = sfxBlobCacheRef.current.get(preset.id);
+    if (cached) return cached;
+    const gen = synthesizeSfxWav(preset.id, 44100);
+    const copy = new Uint8Array(gen.wavBytes.byteLength);
+    copy.set(gen.wavBytes);
+    const blob = new Blob([copy.buffer], { type: 'audio/wav' });
+    const url = URL.createObjectURL(blob);
+    const entry = { url, waveform: gen.waveform, duration: gen.duration, size: copy.byteLength };
+    sfxBlobCacheRef.current.set(preset.id, entry);
+    return entry;
+  };
+
+  const handlePreviewSfx = (preset: SfxPreset) => {
+    if (previewAudioRef.current) {
+      previewAudioRef.current.pause();
+      previewAudioRef.current = null;
+    }
+    if (playingSfxId === preset.id) {
+      setPlayingSfxId(null);
+      return;
+    }
+    const entry = getOrBuildSfxPreview(preset);
+    const audio = new Audio(entry.url);
+    audio.onended = () => setPlayingSfxId(null);
+    audio.onerror = () => setPlayingSfxId(null);
+    previewAudioRef.current = audio;
+    setPlayingSfxId(preset.id);
+    audio.play().catch(() => setPlayingSfxId(null));
+  };
+
+  const handleAddSfxToTimeline = async (preset: SfxPreset) => {
+    setAddingSfxId(preset.id);
+    try {
+      const state = useEditorStore.getState();
+      const existingAsset = state.mediaAssets.find((a) => a.id === `sfx_${preset.id}`);
+      if (existingAsset) {
+        addAssetToTimeline(existingAsset, state.currentTime);
+        notify(`"${preset.name}" ses katmanına eklendi!`, 'success');
+        return;
+      }
+
+      let newAsset: MediaAsset;
+      if (window.cutforge?.materializeSfx) {
+        const probed = await window.cutforge.materializeSfx(preset.id);
+        newAsset = { id: `sfx_${preset.id}`, ...probed };
+      } else {
+        const entry = getOrBuildSfxPreview(preset);
+        newAsset = {
+          id: `sfx_${preset.id}`,
+          name: preset.name,
+          type: 'audio',
+          filePath: `${preset.id}.wav`,
+          url: entry.url,
+          duration: entry.duration,
+          size: entry.size,
+          hasAudio: true,
+          waveform: entry.waveform,
+        };
+      }
+
+      addMediaAssets([newAsset]);
+      addAssetToTimeline(newAsset, useEditorStore.getState().currentTime);
+      notify(`"${preset.name}" ses katmanına eklendi!`, 'success');
+    } catch (err) {
+      notify(`Ses efekti eklenemedi: ${String(err)}`, 'error');
+    } finally {
+      setAddingSfxId(null);
+    }
+  };
 
   const handleImportMedia = async () => {
     if (window.cutforge) {
@@ -60,7 +166,7 @@ export const LeftSidebar: React.FC = () => {
         try {
           const info = await window.cutforge.probeMedia(p);
           loaded.push({ id: createId('media'), ...info });
-        } catch (err) {
+        } catch {
           notify(`Medya okunamadı: ${p}`, 'error');
         }
       }
@@ -78,7 +184,6 @@ export const LeftSidebar: React.FC = () => {
         }
       }
     } else {
-      // Browser fallback
       const input = document.createElement('input');
       input.type = 'file';
       input.multiple = true;
@@ -123,11 +228,7 @@ export const LeftSidebar: React.FC = () => {
       notify('Filtre uygulamak için zaman çizelgesinden bir klip seçin.', 'info');
       return;
     }
-    updateClip(
-      selectedClip.id,
-      (c) => ({ ...c, filterId: filterId === 'none' ? null : filterId }),
-      true
-    );
+    updateClip(selectedClip.id, (c) => ({ ...c, filterId: filterId === 'none' ? null : filterId }), true);
   };
 
   const toggleEffectOnSelected = (effectId: string, name: string) => {
@@ -150,26 +251,56 @@ export const LeftSidebar: React.FC = () => {
     );
   };
 
-  const applyTransitionToSelected = (id: string, name: string, duration: number) => {
+  const applyTransitionToSelected = (id: string, name: string) => {
+    setLastTransitionId(id);
     if (!selectedClip) {
-      notify('Geçiş uygulamak için zaman çizelgesinden bir klip seçin.', 'info');
+      notify('Geçiş uygulamak için zaman çizelgesinden bir klip seçin veya "Tüm Sahnelere Uygula"ya basın.', 'info');
       return;
     }
+    const trObj = { id, name, duration: transitionDuration };
     updateClip(
       selectedClip.id,
-      (c) => ({
-        ...c,
-        transitionIn: c.transitionIn?.id === id ? null : { id, name, duration },
-      }),
+      (c) => {
+        const next = { ...c };
+        if (transitionSide === 'in' || transitionSide === 'both') {
+          next.transitionIn = c.transitionIn?.id === id && transitionSide === 'in' ? null : { ...trObj };
+        }
+        if (transitionSide === 'out' || transitionSide === 'both') {
+          next.transitionOut = c.transitionOut?.id === id && transitionSide === 'out' ? null : { ...trObj };
+        }
+        return next;
+      },
       true
     );
-    notify(`"${name}" geçişi uygulandı.`, 'success');
+    const sideLabel = transitionSide === 'in' ? 'giriş' : transitionSide === 'out' ? 'çıkış' : 'giriş + çıkış';
+    notify(`"${name}" (${transitionDuration.toFixed(2)}s • ${sideLabel}) uygulandı!`, 'success');
   };
+
+  const handleDownloadSRT = () => {
+    const srt = exportCaptionsAsSRT();
+    if (!srt) {
+      notify('Dışa aktarılacak metin veya altyazı klibi bulunamadı.', 'info');
+      return;
+    }
+    const blob = new Blob([srt], { type: 'text/plain;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `${useEditorStore.getState().projectName || 'altyazi'}.srt`;
+    a.click();
+    notify('Altyazılar .SRT olarak indirildi!', 'success');
+  };
+
+  const filteredSfx = SFX_LIBRARY.filter((item) => {
+    if (sfxCategory !== 'all' && item.category !== sfxCategory) return false;
+    if (!sfxQuery.trim()) return true;
+    const q = sfxQuery.toLowerCase();
+    return item.name.toLowerCase().includes(q) || item.tags.toLowerCase().includes(q);
+  });
 
   return (
     <aside
       style={{
-        width: 340,
+        width: 344,
         display: 'flex',
         flexDirection: 'column',
         background: '#14161a',
@@ -378,37 +509,202 @@ export const LeftSidebar: React.FC = () => {
           </div>
         )}
 
-        {/* AUDIO TAB */}
+        {/* AUDIO & BUILT-IN PRO SFX LIBRARY TAB */}
         {leftTab === 'audio' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <button className="btn-secondary" style={{ width: '100%' }} onClick={handleImportMedia}>
-              <Upload size={14} /> Müzik veya Ses Efekti İçe Aktar
-            </button>
-            <div style={{ fontSize: 11, color: '#8f98a8', fontWeight: 600 }}>İçe Aktarılan Sesler</div>
-            {mediaAssets.filter((a) => a.type === 'audio').length === 0 ? (
-              <div className="panel-card" style={{ color: '#7e8798', fontSize: 11, textAlign: 'center', padding: 18 }}>
-                Henüz ses dosyası yok. MP3/WAV aktarabilir veya Yapay Zeka → Seslendir sekmesinden çevrimdışı TTS üretebilirsiniz.
-              </div>
-            ) : (
-              mediaAssets
-                .filter((a) => a.type === 'audio')
-                .map((asset) => (
-                  <div
-                    key={asset.id}
-                    className="panel-card"
-                    style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}
-                  >
-                    <div style={{ minWidth: 0 }}>
-                      <div style={{ fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                        {asset.name}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
+            {/* Sub-tab Switcher */}
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
+              <button
+                className="btn-secondary"
+                style={{
+                  padding: '6px 4px',
+                  fontSize: 11,
+                  borderColor: audioSubTab === 'sfx' ? '#00d4e5' : undefined,
+                  color: audioSubTab === 'sfx' ? '#00d4e5' : undefined,
+                  background: audioSubTab === 'sfx' ? 'rgba(0,212,229,0.12)' : undefined,
+                }}
+                onClick={() => setAudioSubTab('sfx')}
+              >
+                <Volume2 size={13} /> SFX & Fragman ({SFX_LIBRARY.length})
+              </button>
+              <button
+                className="btn-secondary"
+                style={{
+                  padding: '6px 4px',
+                  fontSize: 11,
+                  borderColor: audioSubTab === 'user' ? '#00d4e5' : undefined,
+                  color: audioSubTab === 'user' ? '#00d4e5' : undefined,
+                  background: audioSubTab === 'user' ? 'rgba(0,212,229,0.12)' : undefined,
+                }}
+                onClick={() => setAudioSubTab('user')}
+              >
+                <Music size={13} /> Kendi Seslerim
+              </button>
+            </div>
+
+            {audioSubTab === 'sfx' ? (
+              <>
+                {/* Search input */}
+                <div style={{ position: 'relative' }}>
+                  <Search
+                    size={13}
+                    color="#7a8394"
+                    style={{ position: 'absolute', left: 9, top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }}
+                  />
+                  <input
+                    className="input-dark"
+                    style={{ paddingLeft: 28, fontSize: 11 }}
+                    placeholder="Silah, boom, fragman, kapı, araba, bıçak, kavga..."
+                    value={sfxQuery}
+                    onChange={(e) => setSfxQuery(e.target.value)}
+                  />
+                </div>
+
+                {/* Category Filter Pills */}
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                  {SFX_CATEGORIES.map((cat) => {
+                    const active = sfxCategory === cat.id;
+                    return (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => setSfxCategory(cat.id)}
+                        style={{
+                          padding: '3px 8px',
+                          borderRadius: 999,
+                          border: active ? '1px solid #00d4e5' : '1px solid #282e3c',
+                          background: active ? 'rgba(0, 212, 229, 0.16)' : '#191d26',
+                          color: active ? '#00d4e5' : '#9aa2b1',
+                          fontSize: 10,
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {cat.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* SFX Cards List */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {filteredSfx.map((preset) => {
+                    const isPlayingThis = playingSfxId === preset.id;
+                    const isAdding = addingSfxId === preset.id;
+                    return (
+                      <div
+                        key={preset.id}
+                        draggable
+                        onDragStart={(e) => {
+                          e.dataTransfer.setData('application/x-cutforge-sfx', preset.id);
+                          e.dataTransfer.effectAllowed = 'copy';
+                        }}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 8,
+                          padding: '7px 8px',
+                          borderRadius: 8,
+                          background: isPlayingThis ? 'rgba(0, 212, 229, 0.12)' : '#1a1e26',
+                          border: isPlayingThis ? '1px solid #00d4e5' : '1px solid #272d3a',
+                          cursor: 'grab',
+                        }}
+                      >
+                        <button
+                          type="button"
+                          title={isPlayingThis ? 'Durdur' : 'Önizle / Dinle'}
+                          onClick={() => handlePreviewSfx(preset)}
+                          style={{
+                            width: 28,
+                            height: 28,
+                            borderRadius: '50%',
+                            border: 'none',
+                            background: isPlayingThis ? '#00d4e5' : '#262c3a',
+                            color: isPlayingThis ? '#071318' : '#eef0f4',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            cursor: 'pointer',
+                            flexShrink: 0,
+                          }}
+                        >
+                          {isPlayingThis ? <Pause size={12} fill="#071318" /> : <Play size={12} fill="#eef0f4" style={{ marginLeft: 1 }} />}
+                        </button>
+
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                            <span
+                              style={{
+                                fontSize: 11.5,
+                                fontWeight: 600,
+                                color: '#eef0f4',
+                                whiteSpace: 'nowrap',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                              }}
+                            >
+                              {preset.name}
+                            </span>
+                            {preset.badge && <span className="badge-free-pro">{preset.badge}</span>}
+                          </div>
+                          <div style={{ fontSize: 10, color: '#7c8596', fontFamily: 'monospace' }}>
+                            {preset.duration.toFixed(1)} sn • 44.1kHz Stereo WAV
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          className="btn-primary"
+                          disabled={isAdding}
+                          title="Oynatma çubuğu konumuna ses katmanı olarak ekle"
+                          style={{ padding: '4px 8px', fontSize: 10.5, flexShrink: 0 }}
+                          onClick={() => handleAddSfxToTimeline(preset)}
+                        >
+                          <Plus size={12} /> {isAdding ? '...' : 'Ekle'}
+                        </button>
                       </div>
-                      <div style={{ fontSize: 10, color: '#7a8394' }}>{formatShortTime(asset.duration)}</div>
+                    );
+                  })}
+                  {filteredSfx.length === 0 && (
+                    <div className="panel-card" style={{ textAlign: 'center', color: '#7e8798', fontSize: 11, padding: 16 }}>
+                      Aramanıza uygun ses efekti bulunamadı.
                     </div>
-                    <button className="btn-primary" style={{ padding: '4px 8px' }} onClick={() => addAssetToTimeline(asset)}>
-                      <Plus size={13} /> Ekle
-                    </button>
+                  )}
+                </div>
+              </>
+            ) : (
+              <>
+                <button className="btn-secondary" style={{ width: '100%' }} onClick={handleImportMedia}>
+                  <Upload size={14} /> Müzik veya Ses Dosyası İçe Aktar
+                </button>
+                <div style={{ fontSize: 11, color: '#8f98a8', fontWeight: 600 }}>İçe Aktarılan Sesler</div>
+                {mediaAssets.filter((a) => a.type === 'audio').length === 0 ? (
+                  <div className="panel-card" style={{ color: '#7e8798', fontSize: 11, textAlign: 'center', padding: 18 }}>
+                    Henüz özel ses dosyası yok. MP3/WAV aktarabilir veya Yapay Zeka → Seslendir sekmesinden çevrimdışı TTS üretebilirsiniz.
                   </div>
-                ))
+                ) : (
+                  mediaAssets
+                    .filter((a) => a.type === 'audio')
+                    .map((asset) => (
+                      <div
+                        key={asset.id}
+                        className="panel-card"
+                        style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}
+                      >
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            {asset.name}
+                          </div>
+                          <div style={{ fontSize: 10, color: '#7a8394' }}>{formatShortTime(asset.duration)}</div>
+                        </div>
+                        <button className="btn-primary" style={{ padding: '4px 8px' }} onClick={() => addAssetToTimeline(asset)}>
+                          <Plus size={13} /> Ekle
+                        </button>
+                      </div>
+                    ))
+                )}
+              </>
             )}
           </div>
         )}
@@ -416,15 +712,25 @@ export const LeftSidebar: React.FC = () => {
         {/* TEXT TAB */}
         {leftTab === 'text' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <button
-              className="btn-primary"
-              style={{ width: '100%' }}
-              onClick={() => addTextClip({ content: 'Yeni Başlık' })}
-            >
-              <Plus size={14} /> Varsayılan Metin Ekle
-            </button>
-            <div style={{ fontSize: 11, color: '#8f98a8', fontWeight: 600, marginTop: 4 }}>
-              Ücretsiz Pro Metin & Karaoke Şablonları
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button
+                className="btn-primary"
+                style={{ flex: 1 }}
+                onClick={() => addTextClip({ content: 'Yeni Başlık' })}
+              >
+                <Plus size={14} /> Metin Ekle
+              </button>
+              <button
+                className="btn-secondary"
+                style={{ fontSize: 11, padding: '6px 9px' }}
+                title="Zaman çizelgesindeki metin/altyazıları .SRT olarak indir"
+                onClick={handleDownloadSRT}
+              >
+                <Download size={12} /> .SRT
+              </button>
+            </div>
+            <div style={{ fontSize: 11, color: '#8f98a8', fontWeight: 600, marginTop: 2 }}>
+              Pro Başlık, Alt Bant & Animasyonlu Yazı Şablonları
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
               {TEXT_STYLE_PRESETS.map((preset) => (
@@ -443,10 +749,7 @@ export const LeftSidebar: React.FC = () => {
                   }}
                 >
                   {preset.badge && (
-                    <span
-                      className="badge-free-pro"
-                      style={{ position: 'absolute', top: 5, right: 5 }}
-                    >
+                    <span className="badge-free-pro" style={{ position: 'absolute', top: 5, right: 5 }}>
                       {preset.badge}
                     </span>
                   )}
@@ -454,6 +757,7 @@ export const LeftSidebar: React.FC = () => {
                     style={{
                       fontWeight: 900,
                       fontSize: 14,
+                      fontFamily: preset.settings.fontFamily || 'inherit',
                       color: preset.settings.color || '#fff',
                       textShadow: `0 0 8px ${preset.settings.shadowColor || '#000'}`,
                       marginBottom: 4,
@@ -537,32 +841,116 @@ export const LeftSidebar: React.FC = () => {
           </div>
         )}
 
-        {/* TRANSITIONS TAB */}
+        {/* TRANSITIONS STUDIO TAB (Fade In / Fade Out / Apply to All Scenes) */}
         {leftTab === 'transitions' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <div style={{ fontSize: 11, color: '#8f98a8' }}>
-              Seçili klibin girişine animasyonlu geçiş uygular:
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
+            <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{ fontSize: 11, fontWeight: 700, color: '#d4dae4' }}>Geçiş Yönü (Fade In / Fade Out)</div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 4 }}>
+                {[
+                  { id: 'in', label: 'Giriş (In)' },
+                  { id: 'out', label: 'Çıkış (Out)' },
+                  { id: 'both', label: 'Giriş + Çıkış' },
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className="btn-secondary"
+                    style={{
+                      padding: '5px 4px',
+                      fontSize: 10.5,
+                      borderColor: transitionSide === opt.id ? '#00d4e5' : undefined,
+                      color: transitionSide === opt.id ? '#00d4e5' : undefined,
+                      background: transitionSide === opt.id ? 'rgba(0,212,229,0.14)' : undefined,
+                    }}
+                    onClick={() => setTransitionSide(opt.id as 'in' | 'out' | 'both')}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, marginBottom: 3 }}>
+                  <span style={{ color: '#9aa2b1' }}>Geçiş Süresi</span>
+                  <span style={{ color: '#00d4e5', fontFamily: 'monospace', fontWeight: 700 }}>
+                    {transitionDuration.toFixed(2)} sn
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0.2}
+                  max={3.0}
+                  step={0.05}
+                  value={transitionDuration}
+                  onChange={(e) => setTransitionDuration(Number(e.target.value))}
+                  style={{ width: '100%' }}
+                />
+              </div>
+
+              <div style={{ display: 'flex', gap: 5 }}>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  style={{ flex: 1, padding: '5px 8px', fontSize: 10.5 }}
+                  onClick={() => {
+                    const preset = TRANSITION_PRESETS.find((t) => t.id === lastTransitionId) || TRANSITION_PRESETS[0];
+                    applyTransitionToAllClips({ id: preset.id, name: preset.name, duration: transitionDuration }, transitionSide);
+                  }}
+                >
+                  Tüm Sahnelere Uygula
+                </button>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  style={{ padding: '5px 8px', fontSize: 10.5, color: '#ff7b8a' }}
+                  onClick={() => applyTransitionToAllClips(null, transitionSide)}
+                >
+                  Temizle
+                </button>
+              </div>
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 7 }}>
               {TRANSITION_PRESETS.map((tr) => {
-                const active = selectedClip?.transitionIn?.id === tr.id;
+                const activeIn = selectedClip?.transitionIn?.id === tr.id;
+                const activeOut = selectedClip?.transitionOut?.id === tr.id;
+                const active =
+                  (transitionSide === 'in' && activeIn) ||
+                  (transitionSide === 'out' && activeOut) ||
+                  (transitionSide === 'both' && (activeIn || activeOut));
                 return (
                   <button
                     key={tr.id}
-                    onClick={() => applyTransitionToSelected(tr.id, tr.name, tr.defaultDuration)}
+                    onClick={() => applyTransitionToSelected(tr.id, tr.name)}
                     style={{
                       background: active ? 'rgba(0,212,229,0.16)' : '#1b1e25',
                       border: active ? '1px solid #00d4e5' : '1px solid #282d38',
                       borderRadius: 8,
-                      padding: '10px 8px',
+                      padding: '9px 7px',
                       cursor: 'pointer',
                       color: '#eef0f4',
                       textAlign: 'center',
+                      position: 'relative',
                     }}
                   >
-                    <div style={{ fontSize: 20, marginBottom: 4, color: '#00d4e5' }}>{tr.icon}</div>
+                    {(activeIn || activeOut) && (
+                      <span
+                        style={{
+                          position: 'absolute',
+                          top: 4,
+                          right: 5,
+                          fontSize: 8.5,
+                          fontWeight: 800,
+                          color: '#00d4e5',
+                        }}
+                      >
+                        {activeIn && activeOut ? 'IN+OUT' : activeIn ? 'IN' : 'OUT'}
+                      </span>
+                    )}
+                    <div style={{ fontSize: 19, marginBottom: 3, color: '#00d4e5' }}>{tr.icon}</div>
                     <div style={{ fontSize: 11, fontWeight: 600 }}>{tr.name}</div>
-                    <div style={{ fontSize: 10, color: '#7a8394' }}>{tr.defaultDuration} sn</div>
+                    <div style={{ fontSize: 10, color: '#7a8394' }}>{tr.category}</div>
                   </button>
                 );
               })}

@@ -13,8 +13,64 @@ import {
 } from 'lucide-react';
 import { useEditorStore } from '../store/editorStore';
 import { formatTimecode } from '../utils/format';
-import { FILTER_PRESETS } from '../utils/presets';
-import { TimelineClip } from '../types/editor';
+import { CANVAS_GRADIENTS, FILTER_PRESETS } from '../utils/presets';
+import { MaskSettings, TimelineClip } from '../types/editor';
+
+function evaluateTransform(clip: TimelineClip, localTime: number) {
+  const kfs = clip.keyframes;
+  if (!kfs || kfs.length === 0) return clip.transform;
+  const sorted = [...kfs].sort((a, b) => a.time - b.time);
+  if (localTime <= sorted[0].time) {
+    return { ...clip.transform, ...sorted[0] };
+  }
+  const last = sorted[sorted.length - 1];
+  if (localTime >= last.time) {
+    return { ...clip.transform, ...last };
+  }
+  for (let i = 0; i < sorted.length - 1; i++) {
+    const a = sorted[i];
+    const b = sorted[i + 1];
+    if (localTime >= a.time && localTime <= b.time) {
+      const span = Math.max(0.0001, b.time - a.time);
+      const raw = (localTime - a.time) / span;
+      // Smooth ease-in-out cubic interpolation
+      const t = raw < 0.5 ? 4 * raw * raw * raw : 1 - Math.pow(-2 * raw + 2, 3) / 2;
+      return {
+        ...clip.transform,
+        x: a.x + (b.x - a.x) * t,
+        y: a.y + (b.y - a.y) * t,
+        scale: a.scale + (b.scale - a.scale) * t,
+        rotation: a.rotation + (b.rotation - a.rotation) * t,
+        opacity: a.opacity + (b.opacity - a.opacity) * t,
+      };
+    }
+  }
+  return clip.transform;
+}
+
+function applyMaskClipPath(ctx: CanvasRenderingContext2D, mask: MaskSettings | undefined, drawW: number, drawH: number) {
+  if (!mask || mask.shape === 'none') return;
+  const s = Math.max(0.2, Math.min(1, (mask.scale || 80) / 100));
+  ctx.beginPath();
+  if (mask.shape === 'circle') {
+    const rx = (drawW / 2) * s;
+    const ry = (drawH / 2) * s;
+    ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+  } else if (mask.shape === 'rect') {
+    const rw = drawW * s;
+    const rh = drawH * s;
+    const r = Math.min(rw, rh) * 0.5 * ((mask.roundness || 0) / 100);
+    ctx.roundRect(-rw / 2, -rh / 2, rw, rh, r);
+  } else if (mask.shape === 'letterbox') {
+    const lh = drawH * 0.76;
+    ctx.rect(-drawW / 2, -lh / 2, drawW, lh);
+  } else if (mask.shape === 'splitH') {
+    ctx.rect(-drawW / 2, -drawH / 2, drawW, drawH * 0.5);
+  } else if (mask.shape === 'splitV') {
+    ctx.rect(-drawW / 2, -drawH / 2, drawW * 0.5, drawH);
+  }
+  ctx.clip();
+}
 
 function hexToRgb(hex: string): [number, number, number] {
   const clean = hex.replace('#', '');
@@ -98,6 +154,9 @@ export const VideoPreview: React.FC = () => {
 
   const aspectRatio = useEditorStore((s) => s.aspectRatio);
   const fps = useEditorStore((s) => s.fps);
+  const backgroundMode = useEditorStore((s) => s.backgroundMode);
+  const backgroundColor = useEditorStore((s) => s.backgroundColor);
+  const backgroundGradient = useEditorStore((s) => s.backgroundGradient);
   const clips = useEditorStore((s) => s.clips);
   const tracks = useEditorStore((s) => s.tracks);
   const mediaAssets = useEditorStore((s) => s.mediaAssets);
@@ -162,9 +221,22 @@ export const VideoPreview: React.FC = () => {
         canvas.height = previewHeight;
       }
 
+      // 1. Canvas Background (Black / Custom Color / Gradient)
       ctx.save();
-      ctx.fillStyle = '#000000';
-      ctx.fillRect(0, 0, previewWidth, previewHeight);
+      if (state.backgroundMode === 'color') {
+        ctx.fillStyle = state.backgroundColor || '#000000';
+        ctx.fillRect(0, 0, previewWidth, previewHeight);
+      } else if (state.backgroundMode === 'gradient') {
+        const gPreset = CANVAS_GRADIENTS.find((g) => g.id === state.backgroundGradient) || CANVAS_GRADIENTS[0];
+        const grad = ctx.createLinearGradient(0, 0, previewWidth, previewHeight);
+        grad.addColorStop(0, gPreset.colors[0]);
+        grad.addColorStop(1, gPreset.colors[1]);
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, previewWidth, previewHeight);
+      } else {
+        ctx.fillStyle = '#000000';
+        ctx.fillRect(0, 0, previewWidth, previewHeight);
+      }
       ctx.restore();
 
       const trackOrder = [...state.tracks].reverse();
@@ -183,46 +255,128 @@ export const VideoPreview: React.FC = () => {
           if (clip.type === 'audio') continue;
 
           const localTime = Math.max(0, Math.min(clip.duration, time - clip.startTime));
+          const remainingTime = Math.max(0, clip.duration - localTime);
           const progress = clip.duration > 0 ? localTime / clip.duration : 0;
+
+          // Evaluate Keyframe-interpolated transform
+          const evalT = evaluateTransform(clip, localTime);
 
           let transAlpha = 1;
           let transDx = 0;
           let transDy = 0;
           let transScale = 1;
           let transRot = 0;
+          let transBlur = 0;
+          let flashOverlay: { color: string; alpha: number } | null = null;
+          let wipeClip: { dir: 'left' | 'right'; ratio: number } | null = null;
 
+          // Transition IN
           if (clip.transitionIn && localTime < clip.transitionIn.duration) {
-            const p = Math.min(1, localTime / Math.max(0.05, clip.transitionIn.duration));
-            const ease = 1 - Math.pow(1 - p, 3);
-            switch (clip.transitionIn.id) {
-              case 'fade':
-              case 'dissolve':
-                transAlpha *= ease;
-                break;
-              case 'slide_left':
-                transDx += (1 - ease) * previewWidth;
-                break;
-              case 'slide_right':
-                transDx -= (1 - ease) * previewWidth;
-                break;
-              case 'slide_up':
-                transDy += (1 - ease) * previewHeight;
-                break;
-              case 'zoom_in':
-                transScale *= 0.6 + 0.4 * ease;
-                transAlpha *= ease;
-                break;
-              case 'zoom_out':
-                transScale *= 1.4 - 0.4 * ease;
-                transAlpha *= ease;
-                break;
-              case 'spin':
-                transRot += (1 - ease) * 180;
-                transAlpha *= ease;
-                break;
-              case 'flash_white':
-                transAlpha *= ease;
-                break;
+            const d = Math.min(clip.duration * 0.48, Math.max(0.05, clip.transitionIn.duration));
+            if (localTime < d) {
+              const p = Math.min(1, localTime / d);
+              const ease = 1 - Math.pow(1 - p, 3);
+              switch (clip.transitionIn.id) {
+                case 'fade':
+                case 'dissolve':
+                  transAlpha *= ease;
+                  break;
+                case 'dip_black':
+                  flashOverlay = { color: '#000000', alpha: 1 - ease };
+                  break;
+                case 'flash_white':
+                  flashOverlay = { color: '#ffffff', alpha: 1 - ease };
+                  break;
+                case 'blur':
+                  transBlur += (1 - ease) * 18;
+                  transAlpha *= ease;
+                  break;
+                case 'slide_left':
+                  transDx += (1 - ease) * previewWidth;
+                  break;
+                case 'slide_right':
+                  transDx -= (1 - ease) * previewWidth;
+                  break;
+                case 'slide_up':
+                  transDy += (1 - ease) * previewHeight;
+                  break;
+                case 'slide_down':
+                  transDy -= (1 - ease) * previewHeight;
+                  break;
+                case 'zoom_in':
+                  transScale *= 0.6 + 0.4 * ease;
+                  transAlpha *= ease;
+                  break;
+                case 'zoom_out':
+                  transScale *= 1.4 - 0.4 * ease;
+                  transAlpha *= ease;
+                  break;
+                case 'wipe_left':
+                  wipeClip = { dir: 'left', ratio: ease };
+                  break;
+                case 'wipe_right':
+                  wipeClip = { dir: 'right', ratio: ease };
+                  break;
+                case 'spin':
+                  transRot += (1 - ease) * 180;
+                  transAlpha *= ease;
+                  break;
+              }
+            }
+          }
+
+          // Transition OUT (Fade Out, Dip to Black, Flash White, Blur Out, Slide Out, Zoom Out, Wipe Out, Spin Out)
+          if (clip.transitionOut && remainingTime < clip.transitionOut.duration) {
+            const d = Math.min(clip.duration * 0.48, Math.max(0.05, clip.transitionOut.duration));
+            if (remainingTime < d) {
+              const p = Math.min(1, remainingTime / d); // 1 -> 0 as clip ends
+              const ease = 1 - Math.pow(1 - p, 3);
+              switch (clip.transitionOut.id) {
+                case 'fade':
+                case 'dissolve':
+                  transAlpha *= ease;
+                  break;
+                case 'dip_black':
+                  flashOverlay = { color: '#000000', alpha: 1 - ease };
+                  break;
+                case 'flash_white':
+                  flashOverlay = { color: '#ffffff', alpha: 1 - ease };
+                  break;
+                case 'blur':
+                  transBlur += (1 - ease) * 18;
+                  transAlpha *= ease;
+                  break;
+                case 'slide_left':
+                  transDx -= (1 - ease) * previewWidth;
+                  break;
+                case 'slide_right':
+                  transDx += (1 - ease) * previewWidth;
+                  break;
+                case 'slide_up':
+                  transDy -= (1 - ease) * previewHeight;
+                  break;
+                case 'slide_down':
+                  transDy += (1 - ease) * previewHeight;
+                  break;
+                case 'zoom_in':
+                  transScale *= 1 + (1 - ease) * 0.4;
+                  transAlpha *= ease;
+                  break;
+                case 'zoom_out':
+                  transScale *= 0.6 + 0.4 * ease;
+                  transAlpha *= ease;
+                  break;
+                case 'wipe_left':
+                  wipeClip = { dir: 'left', ratio: ease };
+                  break;
+                case 'wipe_right':
+                  wipeClip = { dir: 'right', ratio: ease };
+                  break;
+                case 'spin':
+                  transRot -= (1 - ease) * 180;
+                  transAlpha *= ease;
+                  break;
+              }
             }
           }
 
@@ -243,25 +397,12 @@ export const VideoPreview: React.FC = () => {
             effScale = 1 + Math.sin(time * 8) * 0.05;
           }
 
-          ctx.save();
-          ctx.globalAlpha = Math.max(0, Math.min(1, clip.transform.opacity * transAlpha));
-          ctx.globalCompositeOperation = clip.transform.blendMode || 'source-over';
-
-          const cx = previewWidth / 2 + (clip.transform.x / 100) * previewWidth + transDx + effDx;
-          const cy = previewHeight / 2 + (clip.transform.y / 100) * previewHeight + transDy + effDy;
-
-          ctx.translate(cx, cy);
-          ctx.rotate(((clip.transform.rotation + transRot) * Math.PI) / 180);
-          ctx.scale(
-            clip.transform.scale * transScale * effScale * (clip.transform.flipH ? -1 : 1),
-            clip.transform.scale * transScale * effScale * (clip.transform.flipV ? -1 : 1)
-          );
+          // Resolve visual drawable for video/image
+          let sourceDrawable: CanvasImageSource | null = null;
+          let natW = 0;
+          let natH = 0;
 
           if (clip.type === 'video' || clip.type === 'image') {
-            let sourceDrawable: CanvasImageSource | null = null;
-            let natW = 0;
-            let natH = 0;
-
             if (clip.type === 'video') {
               const el = clipMediaRef.current.get(clip.id);
               if (el instanceof HTMLVideoElement) {
@@ -270,7 +411,6 @@ export const VideoPreview: React.FC = () => {
                   natW = el.videoWidth;
                   natH = el.videoHeight;
                 } else {
-                  // Hold last decoded frame while seeking to prevent black flicker!
                   const cached = lastFrameCacheRef.current.get(clip.id);
                   if (cached && cached.width > 0 && cached.height > 0) {
                     sourceDrawable = cached;
@@ -292,130 +432,227 @@ export const VideoPreview: React.FC = () => {
               }
             }
 
-            if (sourceDrawable && natW > 0 && natH > 0) {
-              const fitScale = Math.min(previewWidth / Math.max(1, natW), previewHeight / Math.max(1, natH));
-              const drawW = natW * fitScale;
-              const drawH = natH * fitScale;
+            // Auto-Blurred Fill Background behind foreground clip (perfect for 16:9 -> 9:16 Reels!)
+            if (state.backgroundMode === 'blur' && sourceDrawable && natW > 0 && natH > 0) {
+              ctx.save();
+              const coverScale = Math.max(previewWidth / natW, previewHeight / natH);
+              const bw = natW * coverScale;
+              const bh = natH * coverScale;
+              ctx.globalAlpha = Math.max(0, Math.min(1, transAlpha * 0.9));
+              ctx.filter = 'blur(22px) brightness(0.75)';
+              ctx.drawImage(sourceDrawable, (previewWidth - bw) / 2, (previewHeight - bh) / 2, bw, bh);
+              ctx.restore();
+            }
+          }
 
-              ctx.filter = buildCssFilter(clip);
+          ctx.save();
 
-              if (clip.chromaKey.enabled || clip.aiBackground.enabled) {
-                if (!offscreenRef.current) offscreenRef.current = document.createElement('canvas');
-                const off = offscreenRef.current;
-                const ow = Math.min(480, Math.max(64, Math.round(drawW / 2)));
-                const oh = Math.min(480, Math.max(64, Math.round(drawH / 2)));
-                off.width = ow;
-                off.height = oh;
-                const octx = off.getContext('2d', { willReadFrequently: true });
-                if (octx) {
-                  if (clip.aiBackground.enabled && clip.aiBackground.mode === 'blur') {
-                    ctx.save();
-                    ctx.filter = `blur(${clip.aiBackground.blurAmount || 14}px)`;
-                    ctx.drawImage(sourceDrawable, -drawW / 2, -drawH / 2, drawW, drawH);
-                    ctx.restore();
+          if (wipeClip) {
+            ctx.beginPath();
+            if (wipeClip.dir === 'left') {
+              ctx.rect(0, 0, previewWidth * wipeClip.ratio, previewHeight);
+            } else {
+              const w = previewWidth * wipeClip.ratio;
+              ctx.rect(previewWidth - w, 0, w, previewHeight);
+            }
+            ctx.clip();
+          }
+
+          ctx.globalAlpha = Math.max(0, Math.min(1, evalT.opacity * transAlpha));
+          ctx.globalCompositeOperation = evalT.blendMode || 'source-over';
+
+          const cx = previewWidth / 2 + (evalT.x / 100) * previewWidth + transDx + effDx;
+          const cy = previewHeight / 2 + (evalT.y / 100) * previewHeight + transDy + effDy;
+
+          ctx.translate(cx, cy);
+          ctx.rotate(((evalT.rotation + transRot) * Math.PI) / 180);
+          ctx.scale(
+            evalT.scale * transScale * effScale * (evalT.flipH ? -1 : 1),
+            evalT.scale * transScale * effScale * (evalT.flipV ? -1 : 1)
+          );
+
+          if ((clip.type === 'video' || clip.type === 'image') && sourceDrawable && natW > 0 && natH > 0) {
+            const fitScale = Math.min(previewWidth / Math.max(1, natW), previewHeight / Math.max(1, natH));
+            const drawW = natW * fitScale;
+            const drawH = natH * fitScale;
+
+            ctx.save();
+            applyMaskClipPath(ctx, clip.mask, drawW, drawH);
+
+            const baseFilter = buildCssFilter(clip);
+            const blurPart = transBlur > 0.2 ? `blur(${transBlur.toFixed(1)}px)` : '';
+            ctx.filter = [baseFilter !== 'none' ? baseFilter : '', blurPart].filter(Boolean).join(' ') || 'none';
+
+            if (clip.chromaKey.enabled || clip.aiBackground.enabled) {
+              if (!offscreenRef.current) offscreenRef.current = document.createElement('canvas');
+              const off = offscreenRef.current;
+              const ow = Math.min(480, Math.max(64, Math.round(drawW / 2)));
+              const oh = Math.min(480, Math.max(64, Math.round(drawH / 2)));
+              off.width = ow;
+              off.height = oh;
+              const octx = off.getContext('2d', { willReadFrequently: true });
+              if (octx) {
+                if (clip.aiBackground.enabled && clip.aiBackground.mode === 'blur') {
+                  ctx.save();
+                  ctx.filter = `blur(${clip.aiBackground.blurAmount || 14}px)`;
+                  ctx.drawImage(sourceDrawable, -drawW / 2, -drawH / 2, drawW, drawH);
+                  ctx.restore();
+                }
+
+                octx.drawImage(sourceDrawable, 0, 0, ow, oh);
+                const imgData = octx.getImageData(0, 0, ow, oh);
+                const data = imgData.data;
+
+                if (clip.chromaKey.enabled) {
+                  const [kr, kg, kb] = hexToRgb(clip.chromaKey.color);
+                  const tol = (clip.chromaKey.similarity / 100) * 210;
+                  const smooth = Math.max(1, (clip.chromaKey.smoothness / 100) * 80);
+                  for (let i = 0; i < data.length; i += 4) {
+                    const dr = data[i] - kr;
+                    const dg = data[i + 1] - kg;
+                    const db = data[i + 2] - kb;
+                    const dist = Math.sqrt(dr * dr + dg * dg + db * db);
+                    if (dist < tol) {
+                      data[i + 3] = 0;
+                    } else if (dist < tol + smooth) {
+                      data[i + 3] = Math.round(((dist - tol) / smooth) * 255);
+                    }
                   }
-
-                  octx.drawImage(sourceDrawable, 0, 0, ow, oh);
-                  const imgData = octx.getImageData(0, 0, ow, oh);
-                  const data = imgData.data;
-
-                  if (clip.chromaKey.enabled) {
-                    const [kr, kg, kb] = hexToRgb(clip.chromaKey.color);
-                    const tol = (clip.chromaKey.similarity / 100) * 210;
-                    const smooth = Math.max(1, (clip.chromaKey.smoothness / 100) * 80);
-                    for (let i = 0; i < data.length; i += 4) {
-                      const dr = data[i] - kr;
-                      const dg = data[i + 1] - kg;
-                      const db = data[i + 2] - kb;
-                      const dist = Math.sqrt(dr * dr + dg * dg + db * db);
-                      if (dist < tol) {
+                } else if (clip.aiBackground.enabled) {
+                  const br = data[0];
+                  const bg = data[1];
+                  const bb = data[2];
+                  const thresh = 25 + (clip.aiBackground.threshold / 100) * 140;
+                  const [fr, fg, fb] = hexToRgb(clip.aiBackground.bgColor);
+                  for (let i = 0; i < data.length; i += 4) {
+                    const dist = Math.hypot(data[i] - br, data[i + 1] - bg, data[i + 2] - bb);
+                    if (dist < thresh) {
+                      if (clip.aiBackground.mode === 'remove' || clip.aiBackground.mode === 'blur') {
                         data[i + 3] = 0;
-                      } else if (dist < tol + smooth) {
-                        data[i + 3] = Math.round(((dist - tol) / smooth) * 255);
-                      }
-                    }
-                  } else if (clip.aiBackground.enabled) {
-                    const br = data[0];
-                    const bg = data[1];
-                    const bb = data[2];
-                    const thresh = 25 + (clip.aiBackground.threshold / 100) * 140;
-                    const [fr, fg, fb] = hexToRgb(clip.aiBackground.bgColor);
-                    for (let i = 0; i < data.length; i += 4) {
-                      const dist = Math.hypot(data[i] - br, data[i + 1] - bg, data[i + 2] - bb);
-                      if (dist < thresh) {
-                        if (clip.aiBackground.mode === 'remove' || clip.aiBackground.mode === 'blur') {
-                          data[i + 3] = 0;
-                        } else if (clip.aiBackground.mode === 'color') {
-                          data[i] = fr;
-                          data[i + 1] = fg;
-                          data[i + 2] = fb;
-                        }
+                      } else if (clip.aiBackground.mode === 'color') {
+                        data[i] = fr;
+                        data[i + 1] = fg;
+                        data[i + 2] = fb;
                       }
                     }
                   }
-                  octx.putImageData(imgData, 0, 0);
-                  ctx.drawImage(off, -drawW / 2, -drawH / 2, drawW, drawH);
                 }
-              } else {
-                ctx.drawImage(sourceDrawable, -drawW / 2, -drawH / 2, drawW, drawH);
+                octx.putImageData(imgData, 0, 0);
+                ctx.drawImage(off, -drawW / 2, -drawH / 2, drawW, drawH);
               }
+            } else {
+              ctx.drawImage(sourceDrawable, -drawW / 2, -drawH / 2, drawW, drawH);
+            }
 
-              ctx.filter = 'none';
+            ctx.filter = 'none';
 
-              if (hasGlitch) {
-                ctx.save();
-                ctx.globalAlpha = 0.35;
-                ctx.globalCompositeOperation = 'screen';
-                const shift = Math.sin(time * 35) * 14;
-                ctx.drawImage(sourceDrawable, -drawW / 2 + shift, -drawH / 2, drawW, drawH);
-                ctx.restore();
+            if (hasGlitch) {
+              ctx.save();
+              ctx.globalAlpha = 0.35;
+              ctx.globalCompositeOperation = 'screen';
+              const shift = Math.sin(time * 35) * 14;
+              ctx.drawImage(sourceDrawable, -drawW / 2 + shift, -drawH / 2, drawW, drawH);
+              ctx.restore();
+            }
+            if (hasVhs) {
+              ctx.save();
+              ctx.fillStyle = 'rgba(255,255,255,0.06)';
+              for (let y = -drawH / 2; y < drawH / 2; y += 6) {
+                ctx.fillRect(-drawW / 2, y, drawW, 2);
               }
-              if (hasVhs) {
-                ctx.save();
-                ctx.fillStyle = 'rgba(255,255,255,0.06)';
-                for (let y = -drawH / 2; y < drawH / 2; y += 6) {
-                  ctx.fillRect(-drawW / 2, y, drawW, 2);
-                }
-                ctx.restore();
-              }
-              if (hasFilmGrain || clip.adjustments.vignette > 0) {
-                const vig = clip.adjustments.vignette / 100;
-                if (vig > 0) {
-                  const grad = ctx.createRadialGradient(0, 0, drawW * 0.25, 0, 0, drawW * 0.7);
-                  grad.addColorStop(0, 'rgba(0,0,0,0)');
-                  grad.addColorStop(1, `rgba(0,0,0,${(vig * 0.85).toFixed(2)})`);
-                  ctx.fillStyle = grad;
-                  ctx.fillRect(-drawW / 2, -drawH / 2, drawW, drawH);
-                }
+              ctx.restore();
+            }
+            if (hasFilmGrain || clip.adjustments.vignette > 0) {
+              const vig = clip.adjustments.vignette / 100;
+              if (vig > 0) {
+                const grad = ctx.createRadialGradient(0, 0, drawW * 0.25, 0, 0, drawW * 0.7);
+                grad.addColorStop(0, 'rgba(0,0,0,0)');
+                grad.addColorStop(1, `rgba(0,0,0,${(vig * 0.85).toFixed(2)})`);
+                ctx.fillStyle = grad;
+                ctx.fillRect(-drawW / 2, -drawH / 2, drawW, drawH);
               }
             }
+            ctx.restore();
           } else if ((clip.type === 'text' || clip.type === 'caption' || clip.type === 'sticker') && clip.text) {
             const t = clip.text;
+            const animD = Math.min(clip.duration * 0.45, Math.max(0.15, t.transitionDuration || 0.4));
             let textScale = 1;
+            let textOffsetX = 0;
             let textOffsetY = 0;
             let textAlpha = 1;
+            let extraSpacing = t.letterSpacing || 0;
 
-            if (t.animation === 'fade') {
-              textAlpha = Math.min(1, localTime / 0.35);
-            } else if (t.animation === 'pop') {
-              const p = Math.min(1, localTime / 0.25);
-              textScale = 0.4 + 0.6 * (1 + Math.sin(p * Math.PI * 0.5) * 0.15);
-            } else if (t.animation === 'slideUp') {
-              const p = Math.min(1, localTime / 0.35);
-              textOffsetY = (1 - p) * 40;
-              textAlpha = p;
-            } else if (t.animation === 'bounce') {
-              textOffsetY = -Math.abs(Math.sin(localTime * 6)) * 14;
+            // Entrance Animations (13 styles)
+            const pin = Math.min(1, localTime / animD);
+            const easeIn = 1 - Math.pow(1 - pin, 3);
+            switch (t.animation) {
+              case 'fade':
+                textAlpha *= easeIn;
+                break;
+              case 'pop':
+                textScale *= 0.35 + 0.65 * (1 + Math.sin(pin * Math.PI * 0.5) * 0.16);
+                textAlpha *= Math.min(1, pin * 2);
+                break;
+              case 'slideUp':
+                textOffsetY += (1 - easeIn) * 48;
+                textAlpha *= easeIn;
+                break;
+              case 'slideDown':
+                textOffsetY -= (1 - easeIn) * 48;
+                textAlpha *= easeIn;
+                break;
+              case 'slideLeft':
+                textOffsetX += (1 - easeIn) * 90;
+                textAlpha *= easeIn;
+                break;
+              case 'slideRight':
+                textOffsetX -= (1 - easeIn) * 90;
+                textAlpha *= easeIn;
+                break;
+              case 'zoomIn':
+                textScale *= 0.5 + 0.5 * easeIn;
+                textAlpha *= easeIn;
+                break;
+              case 'bounce':
+                textOffsetY -= Math.abs(Math.sin(localTime * 6)) * 14;
+                break;
+              case 'cinematic':
+                textAlpha *= easeIn;
+                extraSpacing += (1 - easeIn) * 14 + progress * 6;
+                break;
+              case 'glitch':
+                if (localTime < animD || Math.sin(time * 24) > 0.86) {
+                  textOffsetX += Math.sin(time * 95) * 8;
+                }
+                break;
             }
 
-            ctx.globalAlpha *= textAlpha;
+            // Exit Animations (Fade Out / Slide Down / Zoom Out)
+            if (t.exitAnimation && t.exitAnimation !== 'none' && remainingTime < animD) {
+              const pout = Math.min(1, remainingTime / animD);
+              const easeOut = 1 - Math.pow(1 - pout, 3);
+              if (t.exitAnimation === 'fade') {
+                textAlpha *= easeOut;
+              } else if (t.exitAnimation === 'slideDown') {
+                textOffsetY += (1 - easeOut) * 42;
+                textAlpha *= easeOut;
+              } else if (t.exitAnimation === 'zoomOut') {
+                textScale *= 0.5 + 0.5 * easeOut;
+                textAlpha *= easeOut;
+              }
+            }
+
+            ctx.globalAlpha *= Math.max(0, Math.min(1, textAlpha));
             ctx.scale(textScale, textScale);
-            ctx.translate(0, textOffsetY);
+            ctx.translate(textOffsetX, textOffsetY);
 
             const scaledFontSize = (t.fontSize * previewWidth) / 1280;
             ctx.font = `${t.fontWeight} ${scaledFontSize}px ${t.fontFamily}`;
             ctx.textAlign = t.align;
             ctx.textBaseline = 'middle';
+            if ('letterSpacing' in ctx) {
+              (ctx as unknown as { letterSpacing: string }).letterSpacing = `${extraSpacing.toFixed(1)}px`;
+            }
 
             let displayText = t.content;
             if (t.animation === 'typewriter') {
@@ -423,11 +660,13 @@ export const VideoPreview: React.FC = () => {
               displayText = t.content.slice(0, chars);
             }
 
-            const metrics = ctx.measureText(displayText);
+            const lines = displayText.split('\n');
+            const lineHeight = scaledFontSize * 1.24;
+            const maxLineW = lines.reduce((m, line) => Math.max(m, ctx.measureText(line).width), 0);
             const padX = 18;
             const padY = 10;
-            const boxW = metrics.width + padX * 2;
-            const boxH = scaledFontSize + padY * 2;
+            const boxW = maxLineW + padX * 2;
+            const boxH = lines.length * lineHeight + padY * 2;
 
             if (t.backgroundOpacity > 0) {
               ctx.save();
@@ -443,7 +682,7 @@ export const VideoPreview: React.FC = () => {
             ctx.shadowColor = t.shadowColor;
             ctx.shadowBlur = t.shadowBlur;
 
-            if (t.animation === 'karaoke') {
+            if (t.animation === 'karaoke' && lines.length === 1) {
               const words = displayText.split(/\s+/).filter(Boolean);
               const activeWordIdx = Math.min(words.length - 1, Math.floor(progress * words.length));
               const totalW = ctx.measureText(displayText).width;
@@ -462,14 +701,26 @@ export const VideoPreview: React.FC = () => {
                 xCursor += ctx.measureText(wordWithSpace).width;
               });
             } else {
-              if (t.strokeWidth > 0) {
-                ctx.lineWidth = t.strokeWidth;
-                ctx.strokeStyle = t.strokeColor;
-                ctx.lineJoin = 'round';
-                ctx.strokeText(displayText, 0, 0);
-              }
-              ctx.fillStyle = t.color;
-              ctx.fillText(displayText, 0, 0);
+              const startY = -((lines.length - 1) * lineHeight) / 2;
+              lines.forEach((line, lIdx) => {
+                const ly = startY + lIdx * lineHeight;
+                if (t.animation === 'glitch') {
+                  ctx.save();
+                  ctx.fillStyle = 'rgba(0, 245, 212, 0.65)';
+                  ctx.fillText(line, -4, ly);
+                  ctx.fillStyle = 'rgba(255, 0, 85, 0.65)';
+                  ctx.fillText(line, 4, ly);
+                  ctx.restore();
+                }
+                if (t.strokeWidth > 0) {
+                  ctx.lineWidth = t.strokeWidth;
+                  ctx.strokeStyle = t.strokeColor;
+                  ctx.lineJoin = 'round';
+                  ctx.strokeText(line, 0, ly);
+                }
+                ctx.fillStyle = t.color;
+                ctx.fillText(line, 0, ly);
+              });
             }
           }
 
@@ -484,6 +735,15 @@ export const VideoPreview: React.FC = () => {
           }
 
           ctx.restore();
+
+          // Flash White / Dip to Black full-frame transition overlay
+          if (flashOverlay && flashOverlay.alpha > 0.01) {
+            ctx.save();
+            ctx.fillStyle = flashOverlay.color;
+            ctx.globalAlpha = Math.max(0, Math.min(1, flashOverlay.alpha));
+            ctx.fillRect(0, 0, previewWidth, previewHeight);
+            ctx.restore();
+          }
         }
       }
 
@@ -692,11 +952,11 @@ export const VideoPreview: React.FC = () => {
       }
     }
 
-    // Immediately sync & paint whenever clips/tracks/aspectRatio/selection/safeZones change while paused
+    // Immediately sync & paint whenever clips/tracks/aspectRatio/background/selection/safeZones change while paused
     if (!useEditorStore.getState().isPlaying) {
       syncPausedAtTime(useEditorStore.getState().currentTime, false);
     }
-  }, [clips, tracks, mediaAssets, aspectRatio, selectedClipId, showSafeZones, drawCanvas, requestPausedSeek, snapshotVideoFrame, syncPausedAtTime]);
+  }, [clips, tracks, mediaAssets, aspectRatio, backgroundMode, backgroundColor, backgroundGradient, selectedClipId, showSafeZones, drawCanvas, requestPausedSeek, snapshotVideoFrame, syncPausedAtTime]);
 
   // Subscribe to currentTime changes ONLY when paused (scrubbing / arrow keys / clicking timeline)
   useEffect(() => {
@@ -881,7 +1141,12 @@ export const VideoPreview: React.FC = () => {
           }
 
           if (justEntered) {
-            if (el.readyState >= 1 && Math.abs(el.currentTime - targetMediaTime) > 0.08) {
+            if (el.readyState < 1) {
+              // Not loaded yet — let next frame retry entry cleanly once metadata arrives
+              activeNow.delete(clip.id);
+              continue;
+            }
+            if (Math.abs(el.currentTime - targetMediaTime) > 0.08) {
               if (el instanceof HTMLVideoElement) snapshotVideoFrame(clip.id, el);
               try {
                 el.currentTime = targetMediaTime;

@@ -93,7 +93,10 @@ export const App: React.FC = () => {
           state.toggleClipFlipH();
         }
       } else if (e.key.toLowerCase() === 'm') {
-        if (state.selectedClipId) {
+        if (e.shiftKey) {
+          e.preventDefault();
+          state.addMarker();
+        } else if (state.selectedClipId) {
           e.preventDefault();
           state.toggleClipMute();
         }

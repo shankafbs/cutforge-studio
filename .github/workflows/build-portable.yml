@@ -71,5 +71,5 @@ jobs:
           } else {
             gh release create $tag $exe `
               --title "CutForge Studio $tag (Portable Free Pro)" `
-              --notes "CutForge Studio $tag — Akıcı 60FPS sıfır yanıp sönme oynatma motoru, anında duraklatma karesi, CapCut Pro sağ tık menüsü, gelişmiş zaman çizelgesi (kes/birleştir/kırp/ters çevir/ayna/film şeridi) ve platform uyumlu Pro dışa aktarma (Instagram Reels, TikTok, YouTube Shorts, YouTube 4K)."
+              --notes "CutForge Studio $tag — 34 dahili sinematik SFX ve fragman müziği kütüphanesi, tam Giriş/Çıkış (Fade In/Out) geçiş stüdyosu, 13 giriş + 4 çıkış yazı animasyonu ve başlık şablonları, anahtar kare (Keyframe) & Ken Burns kamera hareketleri, şekil maskeleri, otomatik bulanık Reels arka planı, zaman çizelgesi yer imleri ve FFmpeg 7 kararlılık düzeltmeleri."
           }

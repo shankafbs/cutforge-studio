@@ -115,6 +115,7 @@ export const ExportModal: React.FC = () => {
     setCompletedPath(null);
 
     try {
+      const state = useEditorStore.getState();
       const result = await window.cutforge.exportVideo({
         project: {
           projectName,
@@ -123,6 +124,9 @@ export const ExportModal: React.FC = () => {
             width: customWidth,
             height: customHeight,
           },
+          backgroundMode: state.backgroundMode,
+          backgroundColor: state.backgroundColor,
+          backgroundGradient: state.backgroundGradient,
           fps,
           mediaAssets,
           tracks,

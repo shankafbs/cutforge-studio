@@ -2,18 +2,25 @@ import { create } from 'zustand';
 import {
   AISettings,
   AspectRatioPreset,
+  CanvasBackgroundMode,
   InspectorTab,
+  KeyframeItem,
   LeftTab,
   MediaAsset,
   TextSettings,
   TimelineClip,
+  TimelineMarker,
   TimelineTrack,
+  TransitionSettings,
 } from '../types/editor';
 import {
   ASPECT_RATIOS,
+  CANVAS_GRADIENTS,
   DEFAULT_ADJUSTMENTS,
+  DEFAULT_MASK,
   DEFAULT_TEXT,
   DEFAULT_TRANSFORM,
+  MOTION_KEYFRAME_PRESETS,
 } from '../utils/presets';
 import { clamp, createId } from '../utils/format';
 
@@ -37,11 +44,14 @@ interface EditorState {
   projectName: string;
   aspectRatio: AspectRatioPreset;
   fps: number;
+  backgroundMode: CanvasBackgroundMode;
   backgroundColor: string;
+  backgroundGradient: string;
 
   mediaAssets: MediaAsset[];
   tracks: TimelineTrack[];
   clips: TimelineClip[];
+  markers: TimelineMarker[];
 
   currentTime: number;
   isPlaying: boolean;
@@ -69,6 +79,9 @@ interface EditorState {
   // Actions
   setProjectName: (name: string) => void;
   setAspectRatio: (preset: AspectRatioPreset) => void;
+  setBackgroundMode: (mode: CanvasBackgroundMode) => void;
+  setBackgroundColor: (color: string) => void;
+  setBackgroundGradient: (gradientId: string) => void;
   setCurrentTime: (time: number) => void;
   setIsPlaying: (playing: boolean) => void;
   togglePlay: () => void;
@@ -84,6 +97,11 @@ interface EditorState {
   setInspectorTab: (tab: InspectorTab) => void;
   setShowExportModal: (show: boolean) => void;
   setShowSafeZones: (show: boolean) => void;
+
+  // Markers / Bookmarks (OpenCut & CapCut Pro)
+  addMarker: (time?: number, label?: string, color?: string) => void;
+  removeMarker: (id: string) => void;
+  clearMarkers: () => void;
 
   // Media
   addMediaAssets: (assets: MediaAsset[]) => void;
@@ -136,6 +154,14 @@ interface EditorState {
   pasteClipAttributes: (clipIds?: string[]) => void;
   replaceClipMedia: (clipId: string, asset: MediaAsset) => void;
 
+  // Keyframes, Transitions & Captions Export
+  addOrUpdateKeyframe: (clipId: string) => void;
+  removeKeyframe: (clipId: string, keyframeId: string) => void;
+  clearKeyframes: (clipId: string) => void;
+  applyMotionPreset: (clipId: string, presetId: string) => void;
+  applyTransitionToAllClips: (transition: TransitionSettings | null, side: 'in' | 'out' | 'both') => void;
+  exportCaptionsAsSRT: () => string;
+
   // History
   pushHistory: () => void;
   undo: () => void;
@@ -187,6 +213,8 @@ function createBaseClip(
     disabled: false,
     groupId: null,
     transform: { ...DEFAULT_TRANSFORM },
+    keyframes: [],
+    mask: { ...DEFAULT_MASK },
     adjustments: { ...DEFAULT_ADJUSTMENTS },
     filterId: null,
     filterIntensity: 100,
@@ -225,11 +253,14 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   projectName: 'Adsız Proje',
   aspectRatio: ASPECT_RATIOS[0],
   fps: 30,
+  backgroundMode: 'black',
   backgroundColor: '#000000',
+  backgroundGradient: CANVAS_GRADIENTS[0].id,
 
   mediaAssets: [],
   tracks: DEFAULT_TRACKS,
   clips: [],
+  markers: [],
 
   currentTime: 0,
   isPlaying: false,
@@ -256,6 +287,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   setProjectName: (projectName) => set({ projectName }),
   setAspectRatio: (aspectRatio) => set({ aspectRatio }),
+  setBackgroundMode: (backgroundMode) => set({ backgroundMode }),
+  setBackgroundColor: (backgroundColor) => set({ backgroundColor }),
+  setBackgroundGradient: (backgroundGradient) => set({ backgroundGradient }),
   setCurrentTime: (time) => set({ currentTime: Math.max(0, time) }),
   setIsPlaying: (isPlaying) => set({ isPlaying }),
   togglePlay: () => {
@@ -1384,6 +1418,136 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     );
   },
 
+  addMarker: (time, label, color = '#f59e0b') => {
+    const state = get();
+    const t = Math.max(0, time ?? state.currentTime);
+    const num = state.markers.length + 1;
+    const marker: TimelineMarker = {
+      id: createId('mrk'),
+      time: t,
+      label: label || `İşaret ${num}`,
+      color,
+    };
+    set((s) => ({ markers: [...s.markers, marker].sort((a, b) => a.time - b.time) }));
+    state.notify(`Yer imi eklendi (${t.toFixed(2)}s)`, 'info');
+  },
+
+  removeMarker: (id) =>
+    set((s) => ({ markers: s.markers.filter((m) => m.id !== id) })),
+
+  clearMarkers: () => set({ markers: [] }),
+
+  addOrUpdateKeyframe: (clipId) => {
+    const state = get();
+    const clip = state.clips.find((c) => c.id === clipId);
+    if (!clip) return;
+    const localTime = clamp(state.currentTime - clip.startTime, 0, clip.duration);
+    state.pushHistory();
+
+    const kf: KeyframeItem = {
+      id: createId('kf'),
+      time: Number(localTime.toFixed(3)),
+      x: clip.transform.x,
+      y: clip.transform.y,
+      scale: clip.transform.scale,
+      rotation: clip.transform.rotation,
+      opacity: clip.transform.opacity,
+    };
+
+    set((s) => ({
+      clips: s.clips.map((c) => {
+        if (c.id !== clipId) return c;
+        const existing = (c.keyframes || []).filter((k) => Math.abs(k.time - kf.time) > 0.08);
+        const next = [...existing, kf].sort((a, b) => a.time - b.time);
+        return { ...c, keyframes: next };
+      }),
+    }));
+    state.notify(`Anahtar kare (Keyframe) eklendi: ${localTime.toFixed(2)}s`, 'success');
+  },
+
+  removeKeyframe: (clipId, keyframeId) => {
+    get().pushHistory();
+    set((s) => ({
+      clips: s.clips.map((c) =>
+        c.id === clipId ? { ...c, keyframes: (c.keyframes || []).filter((k) => k.id !== keyframeId) } : c
+      ),
+    }));
+  },
+
+  clearKeyframes: (clipId) => {
+    get().pushHistory();
+    set((s) => ({
+      clips: s.clips.map((c) => (c.id === clipId ? { ...c, keyframes: [] } : c)),
+    }));
+    get().notify('Anahtar kareler temizlendi.', 'info');
+  },
+
+  applyMotionPreset: (clipId, presetId) => {
+    const state = get();
+    const clip = state.clips.find((c) => c.id === clipId);
+    const preset = MOTION_KEYFRAME_PRESETS.find((p) => p.id === presetId);
+    if (!clip || !preset) return;
+    state.pushHistory();
+    const keyframes: KeyframeItem[] = [
+      { id: createId('kf'), time: 0, ...preset.start },
+      { id: createId('kf'), time: Number(clip.duration.toFixed(3)), ...preset.end },
+    ];
+    set((s) => ({
+      clips: s.clips.map((c) => (c.id === clipId ? { ...c, keyframes } : c)),
+    }));
+    state.notify(`"${preset.name}" hareket animasyonu uygulandı!`, 'success');
+  },
+
+  applyTransitionToAllClips: (transition, side) => {
+    const state = get();
+    const visualIds = new Set(
+      state.clips.filter((c) => c.type === 'video' || c.type === 'image').map((c) => c.id)
+    );
+    if (visualIds.size === 0) {
+      state.notify('Geçiş uygulamak için zaman çizelgesinde video veya görsel olmalı.', 'info');
+      return;
+    }
+    state.pushHistory();
+    set((s) => ({
+      clips: s.clips.map((c) => {
+        if (!visualIds.has(c.id)) return c;
+        return {
+          ...c,
+          transitionIn: side === 'in' || side === 'both' ? (transition ? { ...transition } : null) : c.transitionIn,
+          transitionOut: side === 'out' || side === 'both' ? (transition ? { ...transition } : null) : c.transitionOut,
+        };
+      }),
+    }));
+    state.notify(
+      transition
+        ? `"${transition.name}" geçişi ${visualIds.size} sahneye uygulandı!`
+        : 'Tüm sahnelerden geçişler kaldırıldı.',
+      'success'
+    );
+  },
+
+  exportCaptionsAsSRT: () => {
+    const captions = get()
+      .clips.filter((c) => (c.type === 'caption' || c.type === 'text') && c.text?.content)
+      .sort((a, b) => a.startTime - b.startTime);
+
+    const fmtSrt = (sec: number) => {
+      const s = Math.max(0, sec);
+      const hrs = Math.floor(s / 3600);
+      const mins = Math.floor((s % 3600) / 60);
+      const secs = Math.floor(s % 60);
+      const ms = Math.round((s - Math.floor(s)) * 1000);
+      const pad = (n: number, len = 2) => String(n).padStart(len, '0');
+      return `${pad(hrs)}:${pad(mins)}:${pad(secs)},${pad(ms, 3)}`;
+    };
+
+    return captions
+      .map(
+        (c, i) => `${i + 1}\n${fmtSrt(c.startTime)} --> ${fmtSrt(c.startTime + c.duration)}\n${c.text!.content.trim()}`
+      )
+      .join('\n\n');
+  },
+
   updateAISettings: (partial) => {
     const next = { ...get().aiSettings, ...partial };
     try {
@@ -1401,9 +1565,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   serializeProject: () => {
-    const { projectName, aspectRatio, fps, backgroundColor, mediaAssets, tracks, clips } = get();
+    const { projectName, aspectRatio, fps, backgroundMode, backgroundColor, backgroundGradient, mediaAssets, tracks, clips, markers } = get();
     return JSON.stringify(
-      { version: 1, projectName, aspectRatio, fps, backgroundColor, mediaAssets, tracks, clips },
+      { version: 2, projectName, aspectRatio, fps, backgroundMode, backgroundColor, backgroundGradient, mediaAssets, tracks, clips, markers },
       null,
       2
     );
@@ -1415,10 +1579,13 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       projectName: data.projectName || 'Yüklenen Proje',
       aspectRatio: data.aspectRatio || ASPECT_RATIOS[0],
       fps: data.fps || 30,
+      backgroundMode: data.backgroundMode || 'black',
       backgroundColor: data.backgroundColor || '#000000',
+      backgroundGradient: data.backgroundGradient || CANVAS_GRADIENTS[0].id,
       mediaAssets: data.mediaAssets || [],
       tracks: data.tracks || DEFAULT_TRACKS,
       clips: data.clips || [],
+      markers: data.markers || [],
       currentTime: 0,
       isPlaying: false,
       selectedClipId: null,
@@ -1433,10 +1600,13 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       projectName: 'Yeni Proje',
       aspectRatio: ASPECT_RATIOS[0],
       fps: 30,
+      backgroundMode: 'black',
       backgroundColor: '#000000',
+      backgroundGradient: CANVAS_GRADIENTS[0].id,
       mediaAssets: [],
       tracks: DEFAULT_TRACKS,
       clips: [],
+      markers: [],
       currentTime: 0,
       isPlaying: false,
       selectedClipId: null,

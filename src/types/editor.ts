@@ -74,6 +74,23 @@ export interface AudioSettings {
   pitch: number; // 0.5 to 2.0
 }
 
+export type TextEntranceAnimation =
+  | 'none'
+  | 'fade'
+  | 'pop'
+  | 'slideUp'
+  | 'slideDown'
+  | 'slideLeft'
+  | 'slideRight'
+  | 'zoomIn'
+  | 'typewriter'
+  | 'karaoke'
+  | 'bounce'
+  | 'glitch'
+  | 'cinematic';
+
+export type TextExitAnimation = 'none' | 'fade' | 'slideDown' | 'zoomOut';
+
 export interface TextSettings {
   content: string;
   fontFamily: string;
@@ -88,7 +105,9 @@ export interface TextSettings {
   backgroundOpacity: number;
   align: 'left' | 'center' | 'right';
   letterSpacing: number;
-  animation: 'none' | 'fade' | 'pop' | 'slideUp' | 'typewriter' | 'karaoke' | 'bounce';
+  animation: TextEntranceAnimation;
+  exitAnimation?: TextExitAnimation;
+  transitionDuration?: number; // seconds (0.15..1.5)
   karaokeHighlightColor?: string;
   stylePresetId?: string;
 }
@@ -104,6 +123,34 @@ export interface EffectItem {
   name: string;
   intensity: number; // 0 to 100
 }
+
+export interface KeyframeItem {
+  id: string;
+  time: number; // local time in clip (seconds)
+  x: number;
+  y: number;
+  scale: number;
+  rotation: number;
+  opacity: number;
+}
+
+export type MaskShape = 'none' | 'circle' | 'rect' | 'letterbox' | 'splitH' | 'splitV';
+
+export interface MaskSettings {
+  shape: MaskShape;
+  scale: number; // 20..100 (%)
+  roundness: number; // 0..100 (%)
+  invert: boolean;
+}
+
+export interface TimelineMarker {
+  id: string;
+  time: number;
+  label: string;
+  color: string;
+}
+
+export type CanvasBackgroundMode = 'black' | 'blur' | 'color' | 'gradient';
 
 export interface TimelineClip {
   id: string;
@@ -123,6 +170,8 @@ export interface TimelineClip {
   colorTag?: string;
 
   transform: TransformSettings;
+  keyframes?: KeyframeItem[];
+  mask?: MaskSettings;
   adjustments: ColorAdjustments;
   filterId: string | null;
   filterIntensity: number; // 0 to 100

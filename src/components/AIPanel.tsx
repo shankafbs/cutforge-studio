@@ -22,7 +22,6 @@ export const AIPanel: React.FC = () => {
   const clips = useEditorStore((s) => s.clips);
   const mediaAssets = useEditorStore((s) => s.mediaAssets);
   const selectedClipId = useEditorStore((s) => s.selectedClipId);
-  const currentTime = useEditorStore((s) => s.currentTime);
   const aiSettings = useEditorStore((s) => s.aiSettings);
 
   const updateAISettings = useEditorStore((s) => s.updateAISettings);
@@ -104,7 +103,7 @@ export const AIPanel: React.FC = () => {
       return;
     }
 
-    const baseStart = selectedClip ? selectedClip.startTime : currentTime;
+    const baseStart = selectedClip ? selectedClip.startTime : useEditorStore.getState().currentTime;
     const totalDur = selectedClip ? selectedClip.duration : Math.max(4, raw.split(/\s+/).length * 0.45);
 
     const words = raw.split(/\s+/).filter(Boolean);
@@ -229,7 +228,7 @@ export const AIPanel: React.FC = () => {
         ...probed,
       };
       addMediaAssets([asset]);
-      addAssetToTimeline(asset, currentTime);
+      addAssetToTimeline(asset, useEditorStore.getState().currentTime);
       notify('Seslendirme oluşturuldu ve zaman çizelgesine eklendi!', 'success');
     } catch (err) {
       notify(`Seslendirme oluşturulamadı: ${String(err)}`, 'error');

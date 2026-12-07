@@ -153,6 +153,83 @@ export const DEFAULT_ADJUSTMENTS: ColorAdjustments = {
   sharpen: 0,
 };
 
+export const DEFAULT_MASK = {
+  shape: 'none' as const,
+  scale: 80,
+  roundness: 18,
+  invert: false,
+};
+
+export const FONT_OPTIONS: { id: string; label: string }[] = [
+  { id: 'Inter, Segoe UI, sans-serif', label: 'Inter (Modern Sans)' },
+  { id: 'Impact, Arial Black, sans-serif', label: 'Impact (Fragman / Viral)' },
+  { id: 'Georgia, Times New Roman, serif', label: 'Georgia (Sinematik Serif)' },
+  { id: 'Trebuchet MS, Segoe UI, sans-serif', label: 'Trebuchet (Temiz Ekran)' },
+  { id: 'Courier New, monospace', label: 'Courier (Daktilo / Kod)' },
+  { id: 'Arial Black, sans-serif', label: 'Arial Black (Kalın Başlık)' },
+];
+
+export const CANVAS_GRADIENTS: { id: string; label: string; css: string; colors: [string, string] }[] = [
+  { id: 'midnight', label: 'Gece Mavisi', css: 'linear-gradient(135deg, #0f172a, #1e1b4b)', colors: ['#0f172a', '#1e1b4b'] },
+  { id: 'cyber', label: 'Siber Neon', css: 'linear-gradient(135deg, #083344, #3b0764)', colors: ['#083344', '#3b0764'] },
+  { id: 'sunset', label: 'Gün Batımı', css: 'linear-gradient(135deg, #7c2d12, #831843)', colors: ['#7c2d12', '#831843'] },
+  { id: 'emerald', label: 'Zümrüt', css: 'linear-gradient(135deg, #064e3b, #0f172a)', colors: ['#064e3b', '#0f172a'] },
+  { id: 'crimson', label: 'Sinema Kırmızı', css: 'linear-gradient(135deg, #450a0a, #09090b)', colors: ['#450a0a', '#09090b'] },
+];
+
+export interface MotionKeyframePreset {
+  id: string;
+  name: string;
+  description: string;
+  start: { x: number; y: number; scale: number; rotation: number; opacity: number };
+  end: { x: number; y: number; scale: number; rotation: number; opacity: number };
+}
+
+export const MOTION_KEYFRAME_PRESETS: MotionKeyframePreset[] = [
+  {
+    id: 'ken_burns_in',
+    name: 'Yavaş Yakınlaş (Ken Burns)',
+    description: '100% → 118% yumuşak sinematik yakınlaşma',
+    start: { x: 0, y: 0, scale: 1, rotation: 0, opacity: 1 },
+    end: { x: 0, y: 0, scale: 1.18, rotation: 0, opacity: 1 },
+  },
+  {
+    id: 'ken_burns_out',
+    name: 'Yavaş Uzaklaş',
+    description: '120% → 100% geri çekilme',
+    start: { x: 0, y: 0, scale: 1.2, rotation: 0, opacity: 1 },
+    end: { x: 0, y: 0, scale: 1, rotation: 0, opacity: 1 },
+  },
+  {
+    id: 'pan_left_right',
+    name: 'Soldan Sağa Pan',
+    description: 'Sinematik kamera kaydırma',
+    start: { x: -6, y: 0, scale: 1.14, rotation: 0, opacity: 1 },
+    end: { x: 6, y: 0, scale: 1.14, rotation: 0, opacity: 1 },
+  },
+  {
+    id: 'pan_right_left',
+    name: 'Sağdan Sola Pan',
+    description: 'Ters yönlü kamera kaydırma',
+    start: { x: 6, y: 0, scale: 1.14, rotation: 0, opacity: 1 },
+    end: { x: -6, y: 0, scale: 1.14, rotation: 0, opacity: 1 },
+  },
+  {
+    id: 'dramatic_reveal',
+    name: 'Sinematik Açılış',
+    description: 'Opaklık 0 → 100% + hafif zoom',
+    start: { x: 0, y: 3, scale: 1.12, rotation: 0, opacity: 0 },
+    end: { x: 0, y: 0, scale: 1, rotation: 0, opacity: 1 },
+  },
+  {
+    id: 'dynamic_tilt',
+    name: 'Dinamik Eğim & Zoom',
+    description: 'Aksiyon / fragman kamera eğimi',
+    start: { x: 0, y: 0, scale: 1.05, rotation: -3, opacity: 1 },
+    end: { x: 0, y: 0, scale: 1.22, rotation: 3, opacity: 1 },
+  },
+];
+
 export const DEFAULT_TEXT: TextSettings = {
   content: 'Metin Ekle',
   fontFamily: 'Inter, Segoe UI, sans-serif',
@@ -167,7 +244,9 @@ export const DEFAULT_TEXT: TextSettings = {
   backgroundOpacity: 0,
   align: 'center',
   letterSpacing: 0,
-  animation: 'none',
+  animation: 'fade',
+  exitAnimation: 'fade',
+  transitionDuration: 0.4,
   karaokeHighlightColor: '#00e5ff',
 };
 
@@ -293,16 +372,20 @@ export interface TransitionPreset {
 }
 
 export const TRANSITION_PRESETS: TransitionPreset[] = [
-  { id: 'fade', name: 'Karararak Geçiş', category: 'Temel', defaultDuration: 0.6, icon: '◐' },
-  { id: 'dissolve', name: 'Yumuşak Erime', category: 'Temel', defaultDuration: 0.7, icon: '◈' },
+  { id: 'fade', name: 'Fade In / Fade Out', category: 'Temel', defaultDuration: 0.7, icon: '◐' },
+  { id: 'dip_black', name: 'Siyaha Kararma', category: 'Sinema', defaultDuration: 0.8, icon: '●' },
+  { id: 'flash_white', name: 'Beyaz Flaş', category: 'Trend', defaultDuration: 0.45, icon: '✦' },
+  { id: 'dissolve', name: 'Yumuşak Erime', category: 'Temel', defaultDuration: 0.75, icon: '◈' },
+  { id: 'blur', name: 'Bulanık Geçiş', category: 'Sinema', defaultDuration: 0.65, icon: '◎' },
   { id: 'slide_left', name: 'Sola Kaydır', category: 'Hareket', defaultDuration: 0.5, icon: '←' },
   { id: 'slide_right', name: 'Sağa Kaydır', category: 'Hareket', defaultDuration: 0.5, icon: '→' },
   { id: 'slide_up', name: 'Yukarı Kaydır', category: 'Hareket', defaultDuration: 0.5, icon: '↑' },
-  { id: 'zoom_in', name: 'Yakınlaşarak Geçiş', category: 'Dinamik', defaultDuration: 0.5, icon: '⊕' },
-  { id: 'zoom_out', name: 'Uzaklaşarak Geçiş', category: 'Dinamik', defaultDuration: 0.5, icon: '⊖' },
-  { id: 'flash_white', name: 'Beyaz Flaş', category: 'Trend', defaultDuration: 0.4, icon: '✦' },
+  { id: 'slide_down', name: 'Aşağı Kaydır', category: 'Hareket', defaultDuration: 0.5, icon: '↓' },
+  { id: 'zoom_in', name: 'Yakınlaş (Zoom In)', category: 'Dinamik', defaultDuration: 0.55, icon: '⊕' },
+  { id: 'zoom_out', name: 'Uzaklaş (Zoom Out)', category: 'Dinamik', defaultDuration: 0.55, icon: '⊖' },
   { id: 'wipe_left', name: 'Süpürme (Sol)', category: 'Klasik', defaultDuration: 0.6, icon: '◧' },
-  { id: 'spin', name: 'Dönerek Geçiş', category: 'Dinamik', defaultDuration: 0.5, icon: '↻' },
+  { id: 'wipe_right', name: 'Süpürme (Sağ)', category: 'Klasik', defaultDuration: 0.6, icon: '◨' },
+  { id: 'spin', name: 'Dönerek Geçiş', category: 'Dinamik', defaultDuration: 0.55, icon: '↻' },
 ];
 
 export interface TextStylePreset {
@@ -319,6 +402,7 @@ export const TEXT_STYLE_PRESETS: TextStylePreset[] = [
     badge: 'POPÜLER',
     settings: {
       content: 'VİRAL ALTYAZI',
+      fontFamily: 'Impact, Arial Black, sans-serif',
       fontSize: 74,
       fontWeight: '900',
       color: '#ffffff',
@@ -327,7 +411,45 @@ export const TEXT_STYLE_PRESETS: TextStylePreset[] = [
       shadowColor: 'rgba(0,0,0,0.85)',
       shadowBlur: 14,
       animation: 'karaoke',
+      exitAnimation: 'fade',
       karaokeHighlightColor: '#ffe600',
+    },
+  },
+  {
+    id: 'trailer_title',
+    name: 'Sinema Fragman Başlığı',
+    badge: 'SİNEMA',
+    settings: {
+      content: 'YAKINDA SİNEMALARDA',
+      fontFamily: 'Georgia, Times New Roman, serif',
+      fontSize: 66,
+      fontWeight: 'bold',
+      color: '#f8fafc',
+      strokeWidth: 0,
+      shadowColor: 'rgba(0,0,0,0.9)',
+      shadowBlur: 22,
+      letterSpacing: 10,
+      animation: 'cinematic',
+      exitAnimation: 'fade',
+      transitionDuration: 0.9,
+    },
+  },
+  {
+    id: 'lower_third',
+    name: 'Alt Bant (Lower Third)',
+    badge: 'CLIPCHAMP',
+    settings: {
+      content: 'AD SOYAD • YÖNETMEN',
+      fontFamily: 'Inter, Segoe UI, sans-serif',
+      fontSize: 40,
+      fontWeight: 'bold',
+      color: '#ffffff',
+      strokeWidth: 0,
+      backgroundColor: '#0ea5e9',
+      backgroundOpacity: 0.9,
+      align: 'left',
+      animation: 'slideLeft',
+      exitAnimation: 'slideDown',
     },
   },
   {
@@ -336,6 +458,7 @@ export const TEXT_STYLE_PRESETS: TextStylePreset[] = [
     badge: 'PRO',
     settings: {
       content: 'NEON BAŞLIK',
+      fontFamily: 'Impact, Arial Black, sans-serif',
       fontSize: 70,
       fontWeight: '900',
       color: '#00f5d4',
@@ -344,6 +467,25 @@ export const TEXT_STYLE_PRESETS: TextStylePreset[] = [
       shadowColor: '#00f5d4',
       shadowBlur: 24,
       animation: 'pop',
+      exitAnimation: 'zoomOut',
+    },
+  },
+  {
+    id: 'glitch_title',
+    name: 'Aksiyon Glitch Başlık',
+    badge: 'PRO',
+    settings: {
+      content: 'DİKKAT!',
+      fontFamily: 'Arial Black, sans-serif',
+      fontSize: 78,
+      fontWeight: '900',
+      color: '#ffffff',
+      strokeColor: '#ff0055',
+      strokeWidth: 5,
+      shadowColor: '#00f5d4',
+      shadowBlur: 18,
+      animation: 'glitch',
+      exitAnimation: 'fade',
     },
   },
   {
@@ -356,8 +498,9 @@ export const TEXT_STYLE_PRESETS: TextStylePreset[] = [
       color: '#ffffff',
       strokeWidth: 0,
       backgroundColor: '#000000',
-      backgroundOpacity: 0.72,
+      backgroundOpacity: 0.76,
       animation: 'fade',
+      exitAnimation: 'fade',
     },
   },
   {
@@ -373,22 +516,41 @@ export const TEXT_STYLE_PRESETS: TextStylePreset[] = [
       shadowColor: 'rgba(0,0,0,0.9)',
       shadowBlur: 8,
       animation: 'fade',
+      exitAnimation: 'fade',
     },
   },
   {
     id: 'red_alert',
-    name: 'Dikkat Çekici',
+    name: 'Son Dakika Bandı',
     badge: 'PRO',
     settings: {
       content: 'SON DAKİKA!',
-      fontSize: 72,
+      fontFamily: 'Arial Black, sans-serif',
+      fontSize: 68,
       fontWeight: '900',
       color: '#ffffff',
       strokeColor: '#e63946',
       strokeWidth: 6,
       backgroundColor: '#e63946',
-      backgroundOpacity: 0.9,
+      backgroundOpacity: 0.92,
       animation: 'bounce',
+      exitAnimation: 'fade',
+    },
+  },
+  {
+    id: 'typewriter_doc',
+    name: 'Belgesel Daktilo',
+    settings: {
+      content: 'İSTANBUL — 2026',
+      fontFamily: 'Courier New, monospace',
+      fontSize: 50,
+      fontWeight: 'bold',
+      color: '#e2e8f0',
+      strokeWidth: 0,
+      backgroundColor: '#09090b',
+      backgroundOpacity: 0.65,
+      animation: 'typewriter',
+      exitAnimation: 'fade',
     },
   },
   {
@@ -404,6 +566,7 @@ export const TEXT_STYLE_PRESETS: TextStylePreset[] = [
       shadowBlur: 16,
       letterSpacing: 6,
       animation: 'slideUp',
+      exitAnimation: 'fade',
     },
   },
 ];

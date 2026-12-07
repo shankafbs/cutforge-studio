@@ -35,6 +35,7 @@ export interface CutForgeAPI {
   getPathForFile?: (file: File) => string;
   probeMedia: (filePath: string) => Promise<ProbedMedia>;
   extractFilmstrip: (filePath: string, duration: number, count?: number) => Promise<string[]>;
+  materializeSfx: (sfxId: string) => Promise<ProbedMedia>;
   detectSilence: (filePath: string, noiseDb: number, minDuration: number) => Promise<SilenceInterval[]>;
   generateTTS: (text: string, voice: string, rate: number) => Promise<ProbedMedia>;
   listVoices: () => Promise<string[]>;

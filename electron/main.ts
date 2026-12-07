@@ -9,6 +9,7 @@ import {
   extractVideoFilmstrip,
   generateWindowsTTS,
   listWindowsVoices,
+  materializeBuiltInSfx,
   probeMediaFile,
 } from './ffmpegService';
 
@@ -251,6 +252,7 @@ function registerIpcHandlers() {
   ipcMain.handle('media:filmstrip', (_e, filePath: string, duration: number, count = 8) =>
     extractVideoFilmstrip(filePath, duration, count)
   );
+  ipcMain.handle('sfx:materialize', (_e, sfxId: string) => materializeBuiltInSfx(sfxId));
   ipcMain.handle('ai:detectSilence', (_e, filePath: string, noiseDb: number, minDuration: number) =>
     detectSilence(filePath, noiseDb, minDuration)
   );
