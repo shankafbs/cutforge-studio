@@ -1,11 +1,14 @@
 import { spawn, execFile, ChildProcess } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { app } from 'electron';
 import { SFX_LIBRARY, synthesizeSfxWav } from '../src/utils/sfxEngine';
+import { buildLocalMediaUrl } from './mediaServer';
 
 let activeExportProcess: ChildProcess | null = null;
+const pendingProxies = new Map<string, Promise<string>>();
 
 const FFMPEG_FILTER_MAP: Record<string, string> = {
   cinematic: 'eq=contrast=1.18:saturation=1.22,colorbalance=rs=0.06:bs=-0.06',
@@ -81,7 +84,102 @@ export function checkFfmpegAvailable(): Promise<{ available: boolean; path: stri
 }
 
 export function makeMediaUrl(filePath: string): string {
-  return `cutforge-media://local?path=${encodeURIComponent(filePath)}`;
+  return buildLocalMediaUrl(filePath);
+}
+
+/**
+ * Creates a fast, cached, universally Chromium-playable WebM (VP8 + Opus) preview proxy
+ * whenever a source video uses a codec/container Electron cannot decode natively (e.g. H.265/HEVC, MKV, AVI, 10-bit, or non-proprietary H.264 builds).
+ * Export STILL uses the untouched full-resolution original filePath!
+ */
+export function createPreviewProxy(filePath: string, hasAudio = true): Promise<string> {
+  if (!fs.existsSync(filePath)) {
+    return Promise.reject(new Error(`Dosya bulunamadı: ${filePath}`));
+  }
+  const stat = fs.statSync(filePath);
+  const hash = crypto
+    .createHash('sha1')
+    .update(`${filePath}|${stat.size}|${stat.mtimeMs}`)
+    .digest('hex')
+    .slice(0, 16);
+
+  const proxyDir = path.join(app.getPath('userData'), 'proxies');
+  fs.mkdirSync(proxyDir, { recursive: true });
+  const proxyPath = path.join(proxyDir, `proxy_${hash}.webm`);
+
+  if (fs.existsSync(proxyPath) && fs.statSync(proxyPath).size > 4096) {
+    return Promise.resolve(buildLocalMediaUrl(proxyPath));
+  }
+
+  const existing = pendingProxies.get(hash);
+  if (existing) return existing;
+
+  const ffmpeg = resolveBinary('ffmpeg');
+  const tempPath = path.join(proxyDir, `proxy_${hash}.tmp.webm`);
+
+  const task = new Promise<string>((resolve, reject) => {
+    const args: string[] = [
+      '-y',
+      '-i',
+      filePath,
+      '-map',
+      '0:v:0',
+      '-sn',
+      '-vf',
+      "scale='min(1280,iw)':'min(1280,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
+      '-c:v',
+      'libvpx',
+      '-deadline',
+      'realtime',
+      '-cpu-used',
+      '8',
+      '-crf',
+      '26',
+      '-b:v',
+      '2500k',
+      '-g',
+      '30',
+      '-pix_fmt',
+      'yuv420p',
+    ];
+    if (hasAudio) {
+      args.push('-map', '0:a:0?', '-c:a', 'libopus', '-b:a', '128k', '-ac', '2', '-ar', '48000');
+    } else {
+      args.push('-an');
+    }
+    args.push('-f', 'webm', tempPath);
+
+    const proc = spawn(ffmpeg, args);
+    let stderrTail = '';
+    proc.stderr.on('data', (d: Buffer) => {
+      stderrTail = (stderrTail + d.toString()).slice(-600);
+    });
+    proc.on('error', (err) => {
+      pendingProxies.delete(hash);
+      reject(err);
+    });
+    proc.on('close', (code) => {
+      pendingProxies.delete(hash);
+      if (code === 0 && fs.existsSync(tempPath) && fs.statSync(tempPath).size > 2048) {
+        try {
+          fs.renameSync(tempPath, proxyPath);
+          resolve(buildLocalMediaUrl(proxyPath));
+        } catch (err) {
+          reject(err);
+        }
+      } else {
+        try {
+          if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath);
+        } catch {
+          // ignore
+        }
+        reject(new Error(`Önizleme proxy oluşturulamadı (kod ${code}): ${stderrTail.slice(-240)}`));
+      }
+    });
+  });
+
+  pendingProxies.set(hash, task);
+  return task;
 }
 
 export async function extractWaveform(filePath: string, samples = 64): Promise<number[]> {

@@ -157,8 +157,18 @@ export const App: React.FC = () => {
     }
 
     if (loaded.length > 0) {
+      const wasEmpty = useEditorStore.getState().clips.length === 0;
       state.addMediaAssets(loaded);
-      state.notify(`${loaded.length} dosya sürükle-bırak ile içe aktarıldı!`, 'success');
+      if (wasEmpty) {
+        let cursor = 0;
+        for (const asset of loaded) {
+          useEditorStore.getState().addAssetToTimeline(asset, cursor);
+          cursor += asset.type === 'image' ? 5 : Math.max(0.5, asset.duration || 5);
+        }
+        state.notify(`${loaded.length} dosya içe aktarıldı ve zaman çizelgesine eklendi!`, 'success');
+      } else {
+        state.notify(`${loaded.length} dosya medya kütüphanesine eklendi!`, 'success');
+      }
       for (const asset of loaded) {
         if (asset.type === 'video' && window.cutforge?.extractFilmstrip) {
           window.cutforge.extractFilmstrip(asset.filePath, asset.duration, 8).then((thumbs) => {
@@ -175,6 +185,8 @@ export const App: React.FC = () => {
     <div
       className="app-shell"
       onDragOver={(e) => {
+        const isExternalFiles = Array.from(e.dataTransfer.types || []).includes('Files');
+        if (!isExternalFiles) return;
         e.preventDefault();
         if (!isDraggingFiles) setIsDraggingFiles(true);
       }}

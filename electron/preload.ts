@@ -12,6 +12,8 @@ contextBridge.exposeInMainWorld('cutforge', {
   probeMedia: (filePath: string) => ipcRenderer.invoke('media:probe', filePath),
   extractFilmstrip: (filePath: string, duration: number, count = 8) =>
     ipcRenderer.invoke('media:filmstrip', filePath, duration, count),
+  createPreviewProxy: (filePath: string, hasAudio = true) =>
+    ipcRenderer.invoke('media:createPreviewProxy', filePath, hasAudio),
   materializeSfx: (sfxId: string) => ipcRenderer.invoke('sfx:materialize', sfxId),
   detectSilence: (filePath: string, noiseDb: number, minDuration: number) =>
     ipcRenderer.invoke('ai:detectSilence', filePath, noiseDb, minDuration),

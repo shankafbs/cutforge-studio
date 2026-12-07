@@ -106,6 +106,7 @@ interface EditorState {
   // Media
   addMediaAssets: (assets: MediaAsset[]) => void;
   updateMediaAssetThumbnails: (assetId: string, thumbnails: string[]) => void;
+  updateMediaAssetUrl: (assetId: string, url: string) => void;
   removeMediaAsset: (assetId: string) => void;
 
   // Tracks
@@ -389,6 +390,11 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   updateMediaAssetThumbnails: (assetId, thumbnails) =>
     set((state) => ({
       mediaAssets: state.mediaAssets.map((a) => (a.id === assetId ? { ...a, thumbnails } : a)),
+    })),
+
+  updateMediaAssetUrl: (assetId, url) =>
+    set((state) => ({
+      mediaAssets: state.mediaAssets.map((a) => (a.id === assetId ? { ...a, url } : a)),
     })),
 
   removeMediaAsset: (assetId) =>

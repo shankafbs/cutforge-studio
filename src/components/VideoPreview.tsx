@@ -143,6 +143,7 @@ interface SeekState {
 export const VideoPreview: React.FC = () => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const offscreenRef = useRef<HTMLCanvasElement | null>(null);
+  const mediaHostRef = useRef<HTMLDivElement | null>(null);
 
   // Per-clip media elements & frame caches (keeps overlapping/split clips independent and flicker-free)
   const clipMediaRef = useRef<Map<string, HTMLVideoElement | HTMLAudioElement>>(new Map());
@@ -151,6 +152,9 @@ export const VideoPreview: React.FC = () => {
   const seekStateRef = useRef<Map<string, SeekState>>(new Map());
   const playingClipsRef = useRef<Set<string>>(new Set());
   const masterMutedRef = useRef<boolean>(false);
+  const proxyInFlightRef = useRef<Set<string>>(new Set());
+  const proxyCompletedRef = useRef<Set<string>>(new Set());
+  const proxyFailedRef = useRef<Set<string>>(new Set());
 
   const aspectRatio = useEditorStore((s) => s.aspectRatio);
   const fps = useEditorStore((s) => s.fps);
@@ -171,11 +175,59 @@ export const VideoPreview: React.FC = () => {
 
   const [masterMuted, setMasterMuted] = useState(false);
   const [draggingCanvas, setDraggingCanvas] = useState(false);
+  const [proxyStatus, setProxyStatus] = useState<string | null>(null);
   const dragStartRef = useRef<{ mx: number; my: number; cx: number; cy: number } | null>(null);
 
   useEffect(() => {
     masterMutedRef.current = masterMuted;
   }, [masterMuted]);
+
+  /**
+   * Automatically transcodes a universally Chromium-playable WebM preview proxy via embedded FFmpeg
+   * whenever a video uses a codec/profile that Electron cannot decode natively (e.g. H.265/HEVC, MKV, AVI, 10-bit, or non-proprietary H.264 builds).
+   */
+  const triggerPreviewProxy = useCallback((assetId: string) => {
+    if (
+      proxyInFlightRef.current.has(assetId) ||
+      proxyCompletedRef.current.has(assetId) ||
+      proxyFailedRef.current.has(assetId)
+    ) {
+      return;
+    }
+    const st = useEditorStore.getState();
+    const asset = st.mediaAssets.find((a) => a.id === assetId);
+    if (!asset || asset.type !== 'video' || !asset.filePath) return;
+
+    if (!window.cutforge?.createPreviewProxy) {
+      proxyFailedRef.current.add(assetId);
+      st.notify(`Video codec'i tarayıcıda desteklenmiyor: ${asset.name}`, 'error');
+      return;
+    }
+
+    proxyInFlightRef.current.add(assetId);
+    setProxyStatus(`Uyumlu önizleme hazırlanıyor: ${asset.name}`);
+    st.notify(`"${asset.name}" için uyumlu önizleme oluşturuluyor...`, 'info');
+
+    window.cutforge
+      .createPreviewProxy(asset.filePath, asset.hasAudio ?? true)
+      .then((proxyUrl) => {
+        proxyInFlightRef.current.delete(assetId);
+        proxyCompletedRef.current.add(assetId);
+        useEditorStore.getState().updateMediaAssetUrl(assetId, proxyUrl);
+        useEditorStore.getState().notify(`"${asset.name}" oynatmaya hazır!`, 'success');
+        if (proxyInFlightRef.current.size === 0) {
+          setProxyStatus(null);
+        }
+      })
+      .catch((err) => {
+        proxyInFlightRef.current.delete(assetId);
+        proxyFailedRef.current.add(assetId);
+        useEditorStore.getState().notify(`Video önizlemesi hazırlanamadı: ${String(err)}`, 'error');
+        if (proxyInFlightRef.current.size === 0) {
+          setProxyStatus(null);
+        }
+      });
+  }, []);
 
   const snapshotVideoFrame = useCallback((clipId: string, video: HTMLVideoElement) => {
     if (video.readyState < 2 || video.videoWidth <= 0 || video.videoHeight <= 0) return;
@@ -406,7 +458,7 @@ export const VideoPreview: React.FC = () => {
             if (clip.type === 'video') {
               const el = clipMediaRef.current.get(clip.id);
               if (el instanceof HTMLVideoElement) {
-                if (el.readyState >= 2 && el.videoWidth > 0 && el.videoHeight > 0 && !el.seeking) {
+                if (el.readyState >= 2 && el.videoWidth > 0 && el.videoHeight > 0 && (state.isPlaying || !el.seeking)) {
                   sourceDrawable = el;
                   natW = el.videoWidth;
                   natH = el.videoHeight;
@@ -856,6 +908,7 @@ export const VideoPreview: React.FC = () => {
         el.pause();
         el.removeAttribute('src');
         el.load();
+        el.remove();
         mediaMap.delete(cid);
         lastFrameCacheRef.current.delete(cid);
         seekStateRef.current.delete(cid);
@@ -903,11 +956,21 @@ export const VideoPreview: React.FC = () => {
         v.playsInline = true;
         v.muted = true;
         v.dataset.assetUrl = asset.url;
-        v.src = asset.url;
+        v.dataset.assetId = asset.id;
 
         const cid = clip.id;
+        const aid = asset.id;
+
+        v.addEventListener('error', () => {
+          triggerPreviewProxy(aid);
+        });
 
         v.addEventListener('loadedmetadata', () => {
+          // Some containers (e.g. HEVC/H.265 + AAC MP4/MOV) fire loadedmetadata for audio ONLY with videoWidth === 0!
+          if (v.videoWidth === 0 || v.videoHeight === 0) {
+            triggerPreviewProxy(aid);
+            return;
+          }
           const st = useEditorStore.getState();
           const c = st.clips.find((x) => x.id === cid);
           if (!c) return;
@@ -918,6 +981,17 @@ export const VideoPreview: React.FC = () => {
         });
 
         v.addEventListener('loadeddata', () => {
+          if (v.videoWidth === 0 || v.videoHeight === 0) {
+            triggerPreviewProxy(aid);
+            return;
+          }
+          snapshotVideoFrame(cid, v);
+          if (!useEditorStore.getState().isPlaying) {
+            drawCanvas();
+          }
+        });
+
+        v.addEventListener('canplay', () => {
           snapshotVideoFrame(cid, v);
           if (!useEditorStore.getState().isPlaying) {
             drawCanvas();
@@ -939,6 +1013,8 @@ export const VideoPreview: React.FC = () => {
           }
         });
 
+        mediaHostRef.current?.appendChild(v);
+        v.src = asset.url;
         v.load();
         mediaMap.set(cid, v);
       } else if (clip.type === 'audio') {
@@ -946,6 +1022,7 @@ export const VideoPreview: React.FC = () => {
         aud.crossOrigin = 'anonymous';
         aud.preload = 'auto';
         aud.dataset.assetUrl = asset.url;
+        mediaHostRef.current?.appendChild(aud);
         aud.src = asset.url;
         aud.load();
         mediaMap.set(clip.id, aud);
@@ -956,7 +1033,7 @@ export const VideoPreview: React.FC = () => {
     if (!useEditorStore.getState().isPlaying) {
       syncPausedAtTime(useEditorStore.getState().currentTime, false);
     }
-  }, [clips, tracks, mediaAssets, aspectRatio, backgroundMode, backgroundColor, backgroundGradient, selectedClipId, showSafeZones, drawCanvas, requestPausedSeek, snapshotVideoFrame, syncPausedAtTime]);
+  }, [clips, tracks, mediaAssets, aspectRatio, backgroundMode, backgroundColor, backgroundGradient, selectedClipId, showSafeZones, drawCanvas, requestPausedSeek, snapshotVideoFrame, syncPausedAtTime, triggerPreviewProxy]);
 
   // Subscribe to currentTime changes ONLY when paused (scrubbing / arrow keys / clicking timeline)
   useEffect(() => {
@@ -976,6 +1053,7 @@ export const VideoPreview: React.FC = () => {
         el.pause();
         el.removeAttribute('src');
         el.load();
+        el.remove();
       }
       clipMediaRef.current.clear();
       lastFrameCacheRef.current.clear();
@@ -998,6 +1076,7 @@ export const VideoPreview: React.FC = () => {
     let clockTime = useEditorStore.getState().currentTime;
     let lastReverseSeekTs = 0;
     let masterStallFrames = 0;
+    let bufferHoldFrames = 0;
     const activeBefore = new Set<string>();
 
     const applyAudioSettings = (
@@ -1030,53 +1109,66 @@ export const VideoPreview: React.FC = () => {
 
       // Advance clock using primary playing forward video element as master audio/video clock when available
       let masterClockUsed = false;
+      let waitingForPrimaryBuffer = false;
       for (const clip of state.clips) {
         if (
           clip.type !== 'video' ||
           clip.disabled ||
           clip.frozen ||
-          clip.reversed ||
-          !activeBefore.has(clip.id)
+          clip.reversed
         ) {
           continue;
         }
         const tr = tracksById.get(clip.trackId);
         if (tr?.hidden) continue;
-        if (clockTime < clip.startTime || clockTime > clip.startTime + clip.duration) continue;
+        if (clockTime < clip.startTime || clockTime >= clip.startTime + clip.duration) continue;
 
         const el = clipMediaRef.current.get(clip.id);
-        if (
-          el instanceof HTMLVideoElement &&
-          !el.paused &&
-          !el.seeking &&
-          !el.ended &&
-          el.readyState >= 2
-        ) {
-          const mediaTimelineTime = clip.startTime + (el.currentTime - clip.sourceStart) / clip.speed;
+        if (el instanceof HTMLVideoElement) {
           if (
-            Number.isFinite(mediaTimelineTime) &&
-            mediaTimelineTime >= clip.startTime - 0.05 &&
-            mediaTimelineTime <= clip.startTime + clip.duration + 0.08 &&
-            Math.abs(mediaTimelineTime - (clockTime + dt)) < 0.25
+            activeBefore.has(clip.id) &&
+            !el.paused &&
+            !el.seeking &&
+            !el.ended &&
+            el.readyState >= 2
           ) {
-            if (mediaTimelineTime > clockTime + 0.0005) {
-              clockTime = mediaTimelineTime;
-              masterStallFrames = 0;
-              masterClockUsed = true;
-            } else {
-              masterStallFrames += 1;
-              if (masterStallFrames <= 8) {
+            const mediaTimelineTime = clip.startTime + (el.currentTime - clip.sourceStart) / clip.speed;
+            if (
+              Number.isFinite(mediaTimelineTime) &&
+              mediaTimelineTime >= clip.startTime - 0.08 &&
+              mediaTimelineTime <= clip.startTime + clip.duration + 0.1 &&
+              Math.abs(mediaTimelineTime - (clockTime + dt)) < 0.5
+            ) {
+              if (mediaTimelineTime > clockTime + 0.0005) {
+                clockTime = mediaTimelineTime;
+                masterStallFrames = 0;
+                bufferHoldFrames = 0;
                 masterClockUsed = true;
+              } else {
+                masterStallFrames += 1;
+                if (masterStallFrames <= 8) {
+                  masterClockUsed = true;
+                }
               }
+              break;
             }
-            break;
+          } else if (
+            el.readyState < 2 &&
+            !el.error &&
+            !(clip.assetId && proxyFailedRef.current.has(clip.assetId))
+          ) {
+            waitingForPrimaryBuffer = true;
           }
         }
       }
 
       if (!masterClockUsed) {
         masterStallFrames = 0;
-        clockTime += dt;
+        if (waitingForPrimaryBuffer && bufferHoldFrames < 24) {
+          bufferHoldFrames += 1;
+        } else {
+          clockTime += dt;
+        }
       }
 
       if (total > 0 && clockTime >= total) {
@@ -1101,6 +1193,11 @@ export const VideoPreview: React.FC = () => {
 
         if (!isVisuallyActive) {
           if (!el.paused) el.pause();
+          continue;
+        }
+
+        if (el instanceof HTMLVideoElement && el.error && clip.assetId) {
+          triggerPreviewProxy(clip.assetId);
           continue;
         }
 
@@ -1142,7 +1239,10 @@ export const VideoPreview: React.FC = () => {
 
           if (justEntered) {
             if (el.readyState < 1) {
-              // Not loaded yet — let next frame retry entry cleanly once metadata arrives
+              // Kickstart loading/decoding so Chromium doesn't defer preload, then retry exact entry once metadata arrives
+              if (el.paused && !el.error) {
+                el.play().catch(() => {});
+              }
               activeNow.delete(clip.id);
               continue;
             }
@@ -1199,7 +1299,7 @@ export const VideoPreview: React.FC = () => {
         if (!el.paused) el.pause();
       }
     };
-  }, [isPlaying, drawCanvas, snapshotVideoFrame, syncPausedAtTime]);
+  }, [isPlaying, drawCanvas, snapshotVideoFrame, syncPausedAtTime, triggerPreviewProxy]);
 
   const handleCanvasMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
     if (!selectedClipId) return;
@@ -1334,6 +1434,42 @@ export const VideoPreview: React.FC = () => {
             </div>
           </div>
         )}
+        {proxyStatus && (
+          <div
+            style={{
+              position: 'absolute',
+              top: 18,
+              left: '50%',
+              transform: 'translateX(-50%)',
+              background: 'rgba(13, 15, 20, 0.92)',
+              border: '1px solid #00d4e5',
+              color: '#00d4e5',
+              padding: '6px 14px',
+              borderRadius: 999,
+              fontSize: 11,
+              fontWeight: 600,
+              pointerEvents: 'none',
+              boxShadow: '0 6px 20px rgba(0,0,0,0.6)',
+              zIndex: 20,
+            }}
+          >
+            ⏳ {proxyStatus}
+          </div>
+        )}
+        <div
+          ref={mediaHostRef}
+          aria-hidden="true"
+          style={{
+            position: 'fixed',
+            width: 1,
+            height: 1,
+            opacity: 0,
+            pointerEvents: 'none',
+            left: -9999,
+            top: -9999,
+            overflow: 'hidden',
+          }}
+        />
       </div>
 
       <div

@@ -1,9 +1,10 @@
-import { app, BrowserWindow, dialog, ipcMain, protocol, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, net, protocol, shell } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
   cancelActiveExport,
   checkFfmpegAvailable,
+  createPreviewProxy,
   detectSilence,
   exportProjectWithFfmpeg,
   extractVideoFilmstrip,
@@ -12,6 +13,7 @@ import {
   materializeBuiltInSfx,
   probeMediaFile,
 } from './ffmpegService';
+import { buildLocalMediaUrl, startLocalMediaServer, stopLocalMediaServer } from './mediaServer';
 
 // Keep portable userData right beside the portable exe when running in portable mode
 if (process.env.PORTABLE_EXECUTABLE_DIR) {
@@ -19,6 +21,9 @@ if (process.env.PORTABLE_EXECUTABLE_DIR) {
   fs.mkdirSync(portableDataDir, { recursive: true });
   app.setPath('userData', portableDataDir);
 }
+
+// Never let Chromium autoplay policy block timeline video/audio playback
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -35,148 +40,23 @@ protocol.registerSchemesAsPrivileged([
 
 let mainWindow: BrowserWindow | null = null;
 
-function getMimeType(filePath: string): string {
-  const ext = path.extname(filePath).toLowerCase();
-  const map: Record<string, string> = {
-    '.mp4': 'video/mp4',
-    '.webm': 'video/webm',
-    '.mov': 'video/quicktime',
-    '.mkv': 'video/x-matroska',
-    '.avi': 'video/x-msvideo',
-    '.mp3': 'audio/mpeg',
-    '.wav': 'audio/wav',
-    '.ogg': 'audio/ogg',
-    '.m4a': 'audio/mp4',
-    '.flac': 'audio/flac',
-    '.png': 'image/png',
-    '.jpg': 'image/jpeg',
-    '.jpeg': 'image/jpeg',
-    '.webp': 'image/webp',
-    '.gif': 'image/gif',
-  };
-  return map[ext] || 'application/octet-stream';
-}
-
-function createSafeFileReadableStream(filePath: string, start?: number, end?: number): ReadableStream<Uint8Array> {
-  let nodeStream: fs.ReadStream | null = null;
-  let closed = false;
-
-  return new ReadableStream<Uint8Array>({
-    start(controller) {
-      nodeStream = fs.createReadStream(
-        filePath,
-        start !== undefined && end !== undefined
-          ? { start, end, highWaterMark: 256 * 1024 }
-          : { highWaterMark: 256 * 1024 }
-      );
-
-      nodeStream.on('data', (chunk: Buffer | string) => {
-        if (closed) return;
-        try {
-          const bytes = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
-          controller.enqueue(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength));
-        } catch {
-          closed = true;
-          nodeStream?.destroy();
-        }
-      });
-
-      nodeStream.on('end', () => {
-        if (closed) return;
-        closed = true;
-        try {
-          controller.close();
-        } catch {
-          // controller already closed
-        }
-      });
-
-      nodeStream.on('error', (err) => {
-        if (closed) return;
-        closed = true;
-        try {
-          controller.error(err);
-        } catch {
-          // ignore if already canceled
-        }
-      });
-    },
-    cancel() {
-      closed = true;
-      if (nodeStream) {
-        nodeStream.destroy();
-        nodeStream = null;
-      }
-    },
-  });
-}
-
-// 8 MB cap on open-ended Range requests keeps 4K video scrubbing instantaneous
-const OPEN_RANGE_CHUNK_BYTES = 8 * 1024 * 1024;
-
-function registerMediaProtocol() {
+function registerLegacyMediaProtocol() {
+  // Forward any legacy cutforge-media:// URLs (e.g. from older saved .cforge projects)
+  // straight to our native HTTP/1.1 Range streaming server.
   protocol.handle('cutforge-media', (request) => {
     const urlObj = new URL(request.url);
     const filePath = urlObj.searchParams.get('path');
     if (!filePath || !fs.existsSync(filePath)) {
       return new Response('Not Found', { status: 404 });
     }
-
-    const stat = fs.statSync(filePath);
-    const total = stat.size;
-    const mime = getMimeType(filePath);
+    const targetUrl = buildLocalMediaUrl(filePath);
+    const headers = new Headers();
     const range = request.headers.get('range');
-    const isHead = request.method === 'HEAD';
-
-    const baseHeaders: Record<string, string> = {
-      'Accept-Ranges': 'bytes',
-      'Content-Type': mime,
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Expose-Headers': 'Content-Range, Accept-Ranges, Content-Length',
-      'Cache-Control': 'no-cache',
-    };
-
-    if (range) {
-      const match = range.match(/bytes=(\d*)-(\d*)/);
-      const start = match && match[1] ? Math.max(0, parseInt(match[1], 10)) : 0;
-      const explicitEnd = match && match[2] ? parseInt(match[2], 10) : NaN;
-      const end = Number.isFinite(explicitEnd)
-        ? Math.min(total - 1, explicitEnd)
-        : Math.min(total - 1, start + OPEN_RANGE_CHUNK_BYTES - 1);
-
-      if (start > end || start >= total) {
-        return new Response('Range Not Satisfiable', {
-          status: 416,
-          headers: { ...baseHeaders, 'Content-Range': `bytes */${total}` },
-        });
-      }
-
-      const chunkSize = end - start + 1;
-      const headers = {
-        ...baseHeaders,
-        'Content-Range': `bytes ${start}-${end}/${total}`,
-        'Content-Length': String(chunkSize),
-      };
-
-      if (isHead) {
-        return new Response(null, { status: 206, headers });
-      }
-
-      const webStream = createSafeFileReadableStream(filePath, start, end);
-      return new Response(webStream, { status: 206, headers });
-    }
-
-    const headers = {
-      ...baseHeaders,
-      'Content-Length': String(total),
-    };
-
-    if (isHead) {
-      return new Response(null, { status: 200, headers });
-    }
-
-    const webStream = createSafeFileReadableStream(filePath);
-    return new Response(webStream, { status: 200, headers });
+    if (range) headers.set('range', range);
+    return net.fetch(targetUrl, {
+      method: request.method,
+      headers,
+    });
   });
 }
 
@@ -252,6 +132,9 @@ function registerIpcHandlers() {
   ipcMain.handle('media:filmstrip', (_e, filePath: string, duration: number, count = 8) =>
     extractVideoFilmstrip(filePath, duration, count)
   );
+  ipcMain.handle('media:createPreviewProxy', (_e, filePath: string, hasAudio = true) =>
+    createPreviewProxy(filePath, hasAudio)
+  );
   ipcMain.handle('sfx:materialize', (_e, sfxId: string) => materializeBuiltInSfx(sfxId));
   ipcMain.handle('ai:detectSilence', (_e, filePath: string, noiseDb: number, minDuration: number) =>
     detectSilence(filePath, noiseDb, minDuration)
@@ -267,7 +150,21 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('project:read', (_e, filePath: string) => {
-    return fs.readFileSync(filePath, 'utf-8');
+    const raw = fs.readFileSync(filePath, 'utf-8');
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed?.mediaAssets)) {
+        for (const asset of parsed.mediaAssets) {
+          if (asset && typeof asset.filePath === 'string' && fs.existsSync(asset.filePath)) {
+            asset.url = buildLocalMediaUrl(asset.filePath);
+          }
+        }
+        return JSON.stringify(parsed);
+      }
+    } catch {
+      // fall back to raw content
+    }
+    return raw;
   });
 
   ipcMain.handle('export:start', async (_e, payload: { project: any; settings: any }) => {
@@ -304,14 +201,19 @@ function registerIpcHandlers() {
   });
 }
 
-app.whenReady().then(() => {
-  registerMediaProtocol();
+app.whenReady().then(async () => {
+  await startLocalMediaServer();
+  registerLegacyMediaProtocol();
   registerIpcHandlers();
   createWindow();
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
+});
+
+app.on('before-quit', () => {
+  stopLocalMediaServer();
 });
 
 app.on('window-all-closed', () => {
