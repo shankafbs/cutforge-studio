@@ -124,6 +124,61 @@ export async function extractWaveform(filePath: string, samples = 64): Promise<n
   });
 }
 
+export function extractSingleThumbnail(
+  filePath: string,
+  atSeconds = 0.1,
+  width = 240
+): Promise<string | undefined> {
+  const ffmpeg = resolveBinary('ffmpeg');
+  return new Promise((resolve) => {
+    const proc = spawn(ffmpeg, [
+      '-ss',
+      Math.max(0, atSeconds).toFixed(3),
+      '-i',
+      filePath,
+      '-vframes',
+      '1',
+      '-vf',
+      `scale=${width}:-2`,
+      '-q:v',
+      '6',
+      '-f',
+      'image2pipe',
+      '-vcodec',
+      'mjpeg',
+      'pipe:1',
+    ]);
+    const chunks: Buffer[] = [];
+    proc.stdout.on('data', (d: Buffer) => chunks.push(d));
+    proc.on('error', () => resolve(undefined));
+    proc.on('close', (code) => {
+      const buf = Buffer.concat(chunks);
+      if (code === 0 && buf.length > 100) {
+        resolve(`data:image/jpeg;base64,${buf.toString('base64')}`);
+      } else {
+        resolve(undefined);
+      }
+    });
+  });
+}
+
+export async function extractVideoFilmstrip(
+  filePath: string,
+  duration: number,
+  count = 8
+): Promise<string[]> {
+  if (!fs.existsSync(filePath)) return [];
+  const safeDur = Math.max(0.2, Number(duration) || 1);
+  const frameCount = Math.max(1, Math.min(12, count));
+  const timestamps: number[] = [];
+  for (let i = 0; i < frameCount; i++) {
+    const t = frameCount === 1 ? Math.min(0.1, safeDur * 0.5) : ((i + 0.5) / frameCount) * safeDur;
+    timestamps.push(Math.max(0, Math.min(safeDur - 0.05, t)));
+  }
+  const results = await Promise.all(timestamps.map((t) => extractSingleThumbnail(filePath, t, 140)));
+  return results.filter((u): u is string => Boolean(u));
+}
+
 export async function probeMediaFile(filePath: string) {
   const ffprobe = resolveBinary('ffprobe');
   const stat = fs.statSync(filePath);
@@ -151,29 +206,32 @@ export async function probeMediaFile(filePath: string) {
   else if (!videoStream && audioStream) type = 'audio';
 
   const duration = isImage ? 5 : Number(info.format?.duration || videoStream?.duration || audioStream?.duration || 5);
+  const safeDuration = Number.isFinite(duration) && duration > 0 ? duration : 5;
+
   let fps = 30;
   if (videoStream?.r_frame_rate && videoStream.r_frame_rate.includes('/')) {
     const [num, den] = videoStream.r_frame_rate.split('/').map(Number);
     if (den > 0 && num > 0) fps = Math.round(num / den);
   }
 
-  let waveform: number[] | undefined;
-  if (audioStream) {
-    waveform = await extractWaveform(filePath, 64);
-  }
+  const [waveform, thumbnailUrl] = await Promise.all([
+    audioStream ? extractWaveform(filePath, 120) : Promise.resolve(undefined),
+    type === 'video' ? extractSingleThumbnail(filePath, Math.min(0.25, safeDuration * 0.1), 240) : Promise.resolve(undefined),
+  ]);
 
   return {
     filePath,
     name: path.basename(filePath),
     type,
     url: makeMediaUrl(filePath),
-    duration: Number.isFinite(duration) && duration > 0 ? duration : 5,
+    duration: safeDuration,
     width: videoStream?.width,
     height: videoStream?.height,
     fps,
     size: stat.size,
     hasAudio: Boolean(audioStream),
     waveform,
+    thumbnailUrl,
   };
 }
 
@@ -281,10 +339,18 @@ export async function generateWindowsTTS(text: string, voice: string, rate = 0) 
   return probeMediaFile(wavPath);
 }
 
-function getTargetDimensions(aspectRatio: { width: number; height: number }, resolution: string): [number, number] {
+function getTargetDimensions(
+  aspectRatio: { width: number; height: number },
+  resolution: string,
+  customWidth?: number,
+  customHeight?: number
+): [number, number] {
+  if (customWidth && customHeight && customWidth >= 320 && customHeight >= 320) {
+    const w = Math.max(2, Math.round(customWidth) - (Math.round(customWidth) % 2));
+    const h = Math.max(2, Math.round(customHeight) - (Math.round(customHeight) % 2));
+    return [w, h];
+  }
   const heightMap: Record<string, number> = {
-    '480p': 480,
-    '720p': 720,
     '1080p': 1080,
     '2k': 1440,
     '4k': 2160,
@@ -318,7 +384,12 @@ export function exportProjectWithFfmpeg(
   onProgress: (ev: { percent: number; timeText: string; status: string }) => void
 ): Promise<{ success: boolean; outputPath?: string; error?: string }> {
   const ffmpeg = resolveBinary('ffmpeg');
-  const [outW, outH] = getTargetDimensions(project.aspectRatio || { width: 1920, height: 1080 }, settings.resolution);
+  const [outW, outH] = getTargetDimensions(
+    project.aspectRatio || { width: 1920, height: 1080 },
+    settings.resolution,
+    settings.customWidth,
+    settings.customHeight
+  );
   const fps = settings.fps || 30;
   const totalDuration = Math.max(0.5, Number(project.totalDuration || 5));
 
@@ -332,7 +403,7 @@ export function exportProjectWithFfmpeg(
 
   for (const track of orderedTracks) {
     const tClips = (project.clips || [])
-      .filter((c: any) => c.trackId === track.id)
+      .filter((c: any) => c.trackId === track.id && !c.disabled)
       .sort((a: any, b: any) => a.startTime - b.startTime);
 
     for (const c of tClips) {
@@ -418,7 +489,7 @@ export function exportProjectWithFfmpeg(
     const scaleMult = Math.max(0.1, Number(clip.transform?.scale || 1));
     const sw = Math.max(2, Math.round(outW * scaleMult));
     const sh = Math.max(2, Math.round(outH * scaleMult));
-    chain.push(`scale=${sw}:${sh}:force_original_aspect_ratio=decrease`);
+    chain.push(`scale=${sw}:${sh}:force_original_aspect_ratio=decrease:flags=lanczos`, 'setsar=1');
 
     if (clip.transform?.flipH) chain.push('hflip');
     if (clip.transform?.flipV) chain.push('vflip');
@@ -447,7 +518,7 @@ export function exportProjectWithFfmpeg(
       chain.push(`vignette=angle=${angle}`);
     }
 
-    // Convert to RGBA right before alpha-aware filters (colorkey, rotate, opacity, overlay)
+    // Convert to RGBA right before alpha-aware filters (colorkey, rotate, opacity, fade, overlay)
     chain.push('format=rgba');
 
     if (clip.chromaKey?.enabled) {
@@ -465,6 +536,11 @@ export function exportProjectWithFfmpeg(
     const opacity = clip.transform?.opacity ?? 1;
     if (opacity < 0.99) {
       chain.push(`colorchannelmixer=aa=${Math.max(0, opacity).toFixed(2)}`);
+    }
+
+    if (clip.transitionIn && (clip.transitionIn.id === 'fade' || clip.transitionIn.id === 'dissolve')) {
+      const d = Math.min(clip.duration * 0.5, Math.max(0.1, Number(clip.transitionIn.duration || 0.5)));
+      chain.push(`fade=t=in:st=0:d=${d.toFixed(2)}:alpha=1`);
     }
 
     // Shift presentation timestamps to timeline startTime
@@ -531,7 +607,7 @@ export function exportProjectWithFfmpeg(
 
   // Audio mixing with atempo speed sync, reverse, noise reduction, fade, and delay
   const audioLabels: string[] = [];
-  if (settings.format !== 'gif' && settings.includeAudio) {
+  if (settings.includeAudio) {
     audioClips.forEach((item, idx) => {
       const { clip, asset } = item;
       if (clip.frozen) return; // frozen frames are silent
@@ -591,23 +667,42 @@ export function exportProjectWithFfmpeg(
 
   args.push('-t', totalDuration.toFixed(3), '-r', String(fps));
 
-  const crfMap: Record<string, string> = {
-    low: '28',
-    medium: '23',
-    high: '18',
-    ultra: '14',
+  // Pro-only quality tiers (no low/blurry output)
+  const qualityConfig: Record<string, { crf: string; preset: string }> = {
+    high: { crf: '17', preset: 'medium' },
+    ultra: { crf: '14', preset: 'medium' },
+    master: { crf: '11', preset: 'slow' },
   };
-  const crf = crfMap[settings.quality] || '18';
+  const q = qualityConfig[settings.quality] || qualityConfig.ultra;
+  const audioBitrate = settings.audioBitrate === '256k' ? '256k' : '320k';
 
-  if (settings.format === 'gif') {
-    args.push('-loop', '0');
-  } else if (settings.format === 'webm') {
-    args.push('-c:v', 'libvpx-vp9', '-crf', crf, '-b:v', '0');
-    if (finalAudioLabel) args.push('-c:a', 'libopus', '-b:a', '160k');
+  const videoCodec = settings.codec === 'libx265' ? 'libx265' : 'libx264';
+  args.push(
+    '-c:v',
+    videoCodec,
+    '-preset',
+    q.preset,
+    '-crf',
+    q.crf,
+    '-pix_fmt',
+    'yuv420p',
+    '-color_primaries',
+    'bt709',
+    '-color_trc',
+    'bt709',
+    '-colorspace',
+    'bt709',
+    '-movflags',
+    '+faststart'
+  );
+  if (videoCodec === 'libx264') {
+    args.push('-profile:v', 'high');
   } else {
-    const videoCodec = settings.codec === 'libx265' ? 'libx265' : 'libx264';
-    args.push('-c:v', videoCodec, '-preset', 'veryfast', '-crf', crf, '-pix_fmt', 'yuv420p', '-movflags', '+faststart');
-    if (finalAudioLabel) args.push('-c:a', 'aac', '-b:a', '192k');
+    args.push('-tag:v', 'hvc1');
+  }
+
+  if (finalAudioLabel) {
+    args.push('-c:a', 'aac', '-b:a', audioBitrate, '-ar', '48000', '-ac', '2');
   }
 
   args.push(settings.outputPath);

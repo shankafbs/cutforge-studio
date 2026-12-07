@@ -1,34 +1,91 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ArrowLeftToLine,
+  ArrowRightToLine,
   Copy,
   Eye,
   EyeOff,
+  FlipHorizontal2,
+  FlipVertical2,
+  Gauge,
+  Group,
   Lock,
   Magnet,
+  Maximize2,
   MousePointer2,
+  Music,
   Plus,
+  RotateCcw,
+  RotateCw,
   Scissors,
+  Snowflake,
   Trash2,
   Unlock,
   Volume2,
   VolumeX,
   ZoomIn,
   ZoomOut,
-  ArrowLeftToLine,
 } from 'lucide-react';
 import { useEditorStore } from '../store/editorStore';
-import { formatShortTime } from '../utils/format';
+import { clamp, formatShortTime, formatTimecode } from '../utils/format';
 import { TimelineClip } from '../types/editor';
+import { ContextMenuState, TimelineContextMenu } from './TimelineContextMenu';
 
-const TRACK_HEADER_W = 165;
+const TRACK_HEADER_W = 168;
+const RULER_H = 28;
 
 const CLIP_COLORS: Record<TimelineClip['type'], { bg: string; border: string; header: string }> = {
-  video: { bg: '#183742', border: '#00d4e5', header: '#0f2830' },
-  image: { bg: '#213a36', border: '#2ec4b6', header: '#162926' },
-  audio: { bg: '#153b2e', border: '#10b981', header: '#0e281f' },
-  text: { bg: '#32224d', border: '#a855f7', header: '#231736' },
-  caption: { bg: '#3c254f', border: '#d946ef', header: '#281736' },
-  sticker: { bg: '#453118', border: '#f59e0b', header: '#2f200e' },
+  video: { bg: '#152e38', border: '#00d4e5', header: 'rgba(10, 24, 30, 0.78)' },
+  image: { bg: '#1c3531', border: '#2ec4b6', header: 'rgba(15, 32, 29, 0.78)' },
+  audio: { bg: '#123328', border: '#10b981', header: 'rgba(9, 28, 21, 0.8)' },
+  text: { bg: '#2f1f48', border: '#a855f7', header: 'rgba(28, 17, 46, 0.82)' },
+  caption: { bg: '#3b214d', border: '#d946ef', header: 'rgba(35, 18, 48, 0.82)' },
+  sticker: { bg: '#422e15', border: '#f59e0b', header: 'rgba(42, 27, 10, 0.82)' },
+};
+
+/**
+ * Isolated Playhead component: updates smoothly at 60fps without re-rendering any timeline tracks/clips!
+ */
+const TimelinePlayhead: React.FC<{
+  zoom: number;
+  onStartScrub: (e: React.MouseEvent) => void;
+}> = ({ zoom, onStartScrub }) => {
+  const currentTime = useEditorStore((s) => s.currentTime);
+  const left = currentTime * zoom;
+
+  return (
+    <div
+      style={{
+        position: 'absolute',
+        left: 0,
+        top: 0,
+        bottom: 0,
+        transform: `translateX(${left}px)`,
+        width: 2,
+        background: '#00d4e5',
+        zIndex: 35,
+        pointerEvents: 'none',
+        boxShadow: '0 0 10px rgba(0, 212, 229, 0.75)',
+        willChange: 'transform',
+      }}
+    >
+      <div
+        onMouseDown={onStartScrub}
+        title="Oynatma Çubuğunu Sürükle"
+        style={{
+          position: 'absolute',
+          top: 0,
+          left: -7,
+          width: 16,
+          height: 16,
+          background: '#00d4e5',
+          clipPath: 'polygon(0 0, 100% 0, 100% 56%, 50% 100%, 0 56%)',
+          pointerEvents: 'auto',
+          cursor: 'ew-resize',
+        }}
+      />
+    </div>
+  );
 };
 
 export const Timeline: React.FC = () => {
@@ -38,93 +95,167 @@ export const Timeline: React.FC = () => {
   const tracks = useEditorStore((s) => s.tracks);
   const clips = useEditorStore((s) => s.clips);
   const mediaAssets = useEditorStore((s) => s.mediaAssets);
-  const currentTime = useEditorStore((s) => s.currentTime);
+  const fps = useEditorStore((s) => s.fps);
   const zoom = useEditorStore((s) => s.zoom);
   const snapEnabled = useEditorStore((s) => s.snapEnabled);
   const rippleMode = useEditorStore((s) => s.rippleMode);
   const toolMode = useEditorStore((s) => s.toolMode);
   const selectedClipId = useEditorStore((s) => s.selectedClipId);
+  const selectedClipIds = useEditorStore((s) => s.selectedClipIds);
 
   const setCurrentTime = useEditorStore((s) => s.setCurrentTime);
+  const setIsPlaying = useEditorStore((s) => s.setIsPlaying);
   const setZoom = useEditorStore((s) => s.setZoom);
   const setSnapEnabled = useEditorStore((s) => s.setSnapEnabled);
   const setRippleMode = useEditorStore((s) => s.setRippleMode);
   const setToolMode = useEditorStore((s) => s.setToolMode);
   const setSelectedClipId = useEditorStore((s) => s.setSelectedClipId);
+  const setSelectedClipIds = useEditorStore((s) => s.setSelectedClipIds);
+  const toggleSelectClip = useEditorStore((s) => s.toggleSelectClip);
   const addTrack = useEditorStore((s) => s.addTrack);
+  const addAssetToTimeline = useEditorStore((s) => s.addAssetToTimeline);
   const toggleTrackMute = useEditorStore((s) => s.toggleTrackMute);
   const toggleTrackHidden = useEditorStore((s) => s.toggleTrackHidden);
   const toggleTrackLock = useEditorStore((s) => s.toggleTrackLock);
   const splitClipAtPlayhead = useEditorStore((s) => s.splitClipAtPlayhead);
-  const deleteClip = useEditorStore((s) => s.deleteClip);
+  const splitClipAtTime = useEditorStore((s) => s.splitClipAtTime);
+  const trimStartToPlayhead = useEditorStore((s) => s.trimStartToPlayhead);
+  const trimEndToPlayhead = useEditorStore((s) => s.trimEndToPlayhead);
+  const deleteClips = useEditorStore((s) => s.deleteClips);
   const duplicateClip = useEditorStore((s) => s.duplicateClip);
-  const moveClip = useEditorStore((s) => s.moveClip);
+  const moveClipsBatch = useEditorStore((s) => s.moveClipsBatch);
   const trimClipLeft = useEditorStore((s) => s.trimClipLeft);
   const trimClipRight = useEditorStore((s) => s.trimClipRight);
+  const toggleClipReverse = useEditorStore((s) => s.toggleClipReverse);
+  const toggleClipFlipH = useEditorStore((s) => s.toggleClipFlipH);
+  const toggleClipFlipV = useEditorStore((s) => s.toggleClipFlipV);
+  const rotateClip90 = useEditorStore((s) => s.rotateClip90);
+  const toggleClipMute = useEditorStore((s) => s.toggleClipMute);
+  const setClipSpeed = useEditorStore((s) => s.setClipSpeed);
+  const extractAudioFromClip = useEditorStore((s) => s.extractAudioFromClip);
+  const freezeFrameAtPlayhead = useEditorStore((s) => s.freezeFrameAtPlayhead);
+  const mergeClips = useEditorStore((s) => s.mergeClips);
   const pushHistory = useEditorStore((s) => s.pushHistory);
   const getTotalDuration = useEditorStore((s) => s.getTotalDuration);
 
-  const totalDuration = Math.max(30, getTotalDuration() + 15);
-  const timelineWidth = Math.max(900, Math.ceil(totalDuration * zoom));
+  const selectedClip = clips.find((c) => c.id === selectedClipId) || null;
+  const totalContentDuration = getTotalDuration();
+  const totalDuration = Math.max(30, totalContentDuration + 20);
+  const timelineWidth = Math.max(960, Math.ceil(totalDuration * zoom));
+
+  const [timelineHeight, setTimelineHeight] = useState(315);
+  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const [speedMenuOpen, setSpeedMenuOpen] = useState(false);
+  const [hoverTime, setHoverTime] = useState<number | null>(null);
+  const [snapGuideTime, setSnapGuideTime] = useState<number | null>(null);
+  const [dragTooltip, setDragTooltip] = useState<{ x: number; y: number; text: string } | null>(null);
+  const [marquee, setMarquee] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
 
   const [dragState, setDragState] = useState<{
-    mode: 'move' | 'trim-left' | 'trim-right' | 'scrub';
+    mode: 'move' | 'trim-left' | 'trim-right' | 'scrub' | 'marquee' | 'resize-height';
     clipId?: string;
     startX: number;
+    startY: number;
     initialStart?: number;
     initialDuration?: number;
+    initialStarts?: Record<string, number>;
+    initialHeight?: number;
   } | null>(null);
 
-  const getSnapTime = (rawTime: number, excludeClipId?: string): number => {
-    if (!snapEnabled) return Math.max(0, rawTime);
-    const snapThreshold = 10 / zoom; // 10px in seconds
-    const points = [0, currentTime];
-    for (const c of clips) {
-      if (c.id === excludeClipId) continue;
-      points.push(c.startTime, c.startTime + c.duration);
-    }
-    let best = rawTime;
-    let bestDist = snapThreshold;
-    for (const p of points) {
-      const d = Math.abs(rawTime - p);
-      if (d < bestDist) {
-        bestDist = d;
-        best = p;
+  const getSnapTime = useCallback(
+    (rawTime: number, excludeIds: Set<string>): { time: number; snappedTo: number | null } => {
+      if (!snapEnabled) return { time: Math.max(0, rawTime), snappedTo: null };
+      const snapThreshold = 10 / zoom;
+      const st = useEditorStore.getState();
+      const points = [0, st.currentTime];
+      for (const c of st.clips) {
+        if (excludeIds.has(c.id)) continue;
+        points.push(c.startTime, c.startTime + c.duration);
       }
-    }
-    return Math.max(0, best);
-  };
+      let best = rawTime;
+      let bestDist = snapThreshold;
+      let snappedTo: number | null = null;
+      for (const p of points) {
+        const d = Math.abs(rawTime - p);
+        if (d < bestDist) {
+          bestDist = d;
+          best = p;
+          snappedTo = p;
+        }
+      }
+      return { time: Math.max(0, best), snappedTo };
+    },
+    [snapEnabled, zoom]
+  );
 
+  // Global mouse listeners for drag / trim / scrub / marquee / timeline-height resize
   useEffect(() => {
     if (!dragState) return;
 
     const handleMouseMove = (e: MouseEvent) => {
+      if (dragState.mode === 'resize-height') {
+        const dy = dragState.startY - e.clientY;
+        setTimelineHeight(clamp((dragState.initialHeight ?? 315) + dy, 210, 540));
+        return;
+      }
+
       if (dragState.mode === 'scrub') {
         if (!scrollRef.current) return;
         const rect = scrollRef.current.getBoundingClientRect();
         const x = e.clientX - rect.left + scrollRef.current.scrollLeft;
-        setCurrentTime(Math.max(0, x / zoom));
+        const t = Math.max(0, x / zoom);
+        setCurrentTime(t);
+        setDragTooltip({ x: e.clientX, y: e.clientY - 34, text: formatTimecode(t, fps) });
         return;
       }
+
+      if (dragState.mode === 'marquee') {
+        if (!scrollRef.current) return;
+        const rect = scrollRef.current.getBoundingClientRect();
+        const x2 = e.clientX - rect.left + scrollRef.current.scrollLeft;
+        const y2 = e.clientY - rect.top + scrollRef.current.scrollTop;
+        setMarquee((prev) => (prev ? { ...prev, x2, y2 } : null));
+        return;
+      }
+
       if (!dragState.clipId) return;
       const dxSec = (e.clientX - dragState.startX) / zoom;
 
-      if (dragState.mode === 'move') {
-        const nextStart = getSnapTime((dragState.initialStart ?? 0) + dxSec, dragState.clipId);
-        // Determine target compatible track under cursor Y
+      if (dragState.mode === 'move' && dragState.initialStarts) {
+        const movingIds = new Set(Object.keys(dragState.initialStarts));
+        const primaryInit = dragState.initialStarts[dragState.clipId] ?? 0;
+        const rawPrimaryStart = primaryInit + dxSec;
+        const snapStart = getSnapTime(rawPrimaryStart, movingIds);
+
+        // Also check snapping the right edge of the primary clip
+        const primaryClip = useEditorStore.getState().clips.find((c) => c.id === dragState.clipId);
+        let finalStart = snapStart.time;
+        let guide = snapStart.snappedTo;
+
+        if (primaryClip && guide === null) {
+          const snapEnd = getSnapTime(rawPrimaryStart + primaryClip.duration, movingIds);
+          if (snapEnd.snappedTo !== null) {
+            finalStart = Math.max(0, snapEnd.time - primaryClip.duration);
+            guide = snapEnd.snappedTo;
+          }
+        }
+
+        setSnapGuideTime(guide);
+        const delta = finalStart - primaryInit;
+
+        // Detect compatible target track when dragging a single clip
         let targetTrackId: string | undefined;
-        if (scrollRef.current) {
+        if (movingIds.size === 1 && scrollRef.current && primaryClip) {
           const rect = scrollRef.current.getBoundingClientRect();
-          const relY = e.clientY - rect.top + scrollRef.current.scrollTop - 26; // subtract ruler height
-          const movingClip = clips.find((c) => c.id === dragState.clipId);
-          if (movingClip && relY >= 0) {
+          const relY = e.clientY - rect.top + scrollRef.current.scrollTop - RULER_H;
+          if (relY >= 0) {
             let accY = 0;
             for (const tr of tracks) {
               if (relY >= accY && relY < accY + tr.height && !tr.locked) {
                 const compat =
-                  (movingClip.type === 'audio' && tr.type === 'audio') ||
-                  ((movingClip.type === 'video' || movingClip.type === 'image') && tr.type === 'video') ||
-                  ((movingClip.type === 'text' || movingClip.type === 'caption' || movingClip.type === 'sticker') &&
+                  (primaryClip.type === 'audio' && tr.type === 'audio') ||
+                  ((primaryClip.type === 'video' || primaryClip.type === 'image') && tr.type === 'video') ||
+                  ((primaryClip.type === 'text' || primaryClip.type === 'caption' || primaryClip.type === 'sticker') &&
                     tr.type === 'text');
                 if (compat) targetTrackId = tr.id;
                 break;
@@ -133,35 +264,125 @@ export const Timeline: React.FC = () => {
             }
           }
         }
-        moveClip(dragState.clipId, nextStart, targetTrackId);
+
+        moveClipsBatch(dragState.initialStarts, delta, dragState.clipId, targetTrackId);
+        setDragTooltip({ x: e.clientX, y: e.clientY - 34, text: `Başlangıç: ${formatTimecode(finalStart, fps)}` });
       } else if (dragState.mode === 'trim-left') {
-        const nextStart = getSnapTime((dragState.initialStart ?? 0) + dxSec, dragState.clipId);
-        trimClipLeft(dragState.clipId, nextStart);
+        const rawStart = (dragState.initialStart ?? 0) + dxSec;
+        const snap = getSnapTime(rawStart, new Set([dragState.clipId]));
+        setSnapGuideTime(snap.snappedTo);
+        trimClipLeft(dragState.clipId, snap.time);
+        const updated = useEditorStore.getState().clips.find((c) => c.id === dragState.clipId);
+        if (updated) {
+          setDragTooltip({
+            x: e.clientX,
+            y: e.clientY - 34,
+            text: `Süre: ${updated.duration.toFixed(2)}s`,
+          });
+        }
       } else if (dragState.mode === 'trim-right') {
-        const nextDur = Math.max(0.15, (dragState.initialDuration ?? 1) + dxSec);
+        const initStart = dragState.initialStart ?? 0;
+        const rawEnd = initStart + (dragState.initialDuration ?? 1) + dxSec;
+        const snap = getSnapTime(rawEnd, new Set([dragState.clipId]));
+        setSnapGuideTime(snap.snappedTo);
+        const nextDur = Math.max(0.1, snap.time - initStart);
         trimClipRight(dragState.clipId, nextDur);
+        const updated = useEditorStore.getState().clips.find((c) => c.id === dragState.clipId);
+        if (updated) {
+          setDragTooltip({
+            x: e.clientX,
+            y: e.clientY - 34,
+            text: `Süre: ${updated.duration.toFixed(2)}s`,
+          });
+        }
       }
     };
 
-    const handleMouseUp = () => setDragState(null);
+    const handleMouseUp = () => {
+      if (dragState.mode === 'marquee' && marquee) {
+        const minX = Math.min(marquee.x1, marquee.x2);
+        const maxX = Math.max(marquee.x1, marquee.x2);
+        const minY = Math.min(marquee.y1, marquee.y2);
+        const maxY = Math.max(marquee.y1, marquee.y2);
+        if (maxX - minX > 6 || maxY - minY > 6) {
+          const hitIds: string[] = [];
+          let accY = RULER_H;
+          for (const tr of tracks) {
+            const trTop = accY;
+            const trBottom = accY + tr.height;
+            if (trBottom >= minY && trTop <= maxY) {
+              for (const c of clips) {
+                if (c.trackId !== tr.id) continue;
+                const cx1 = c.startTime * zoom;
+                const cx2 = (c.startTime + c.duration) * zoom;
+                if (cx2 >= minX && cx1 <= maxX) {
+                  hitIds.push(c.id);
+                }
+              }
+            }
+            accY += tr.height;
+          }
+          setSelectedClipIds(hitIds);
+        }
+      }
+      setMarquee(null);
+      setSnapGuideTime(null);
+      setDragTooltip(null);
+      setDragState(null);
+    };
+
     window.addEventListener('mousemove', handleMouseMove);
     window.addEventListener('mouseup', handleMouseUp);
     return () => {
       window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('mouseup', handleMouseUp);
     };
-  }, [dragState, zoom, snapEnabled, clips, currentTime]);
+  }, [dragState, zoom, tracks, clips, fps, marquee, getSnapTime, moveClipsBatch, trimClipLeft, trimClipRight, setCurrentTime, setSelectedClipIds]);
 
-  const handleRulerMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+  const startScrubAtEvent = (e: React.MouseEvent) => {
     if (!scrollRef.current) return;
+    setIsPlaying(false);
     const rect = scrollRef.current.getBoundingClientRect();
     const x = e.clientX - rect.left + scrollRef.current.scrollLeft;
     setCurrentTime(Math.max(0, x / zoom));
-    setDragState({ mode: 'scrub', startX: e.clientX });
+    setDragState({ mode: 'scrub', startX: e.clientX, startY: e.clientY });
+  };
+
+  // Ctrl + Mouse Wheel smooth zoom like CapCut Web
+  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.15 : 0.87;
+      setZoom(Math.round(zoom * factor));
+    }
+  };
+
+  const handleFitZoom = () => {
+    if (!scrollRef.current) return;
+    const availW = Math.max(400, scrollRef.current.clientWidth - 40);
+    const dur = Math.max(5, getTotalDuration() + 2);
+    setZoom(clamp(Math.floor(availW / dur), 14, 260));
+  };
+
+  // Drop media directly from LeftSidebar onto a specific timeline track & time!
+  const handleLaneDrop = (e: React.DragEvent<HTMLDivElement>, trackId: string, trackType: string) => {
+    const assetId = e.dataTransfer.getData('application/x-cutforge-asset');
+    if (!assetId) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const asset = mediaAssets.find((a) => a.id === assetId);
+    if (!asset || !scrollRef.current) return;
+    const compat =
+      (asset.type === 'audio' && trackType === 'audio') ||
+      ((asset.type === 'video' || asset.type === 'image') && trackType === 'video');
+    const rect = scrollRef.current.getBoundingClientRect();
+    const dropTime = Math.max(0, (e.clientX - rect.left + scrollRef.current.scrollLeft) / zoom);
+    addAssetToTimeline(asset, dropTime, compat ? trackId : undefined);
   };
 
   // Ruler ticks
-  const tickStep = zoom >= 120 ? 1 : zoom >= 50 ? 2 : 5;
+  const tickStep = zoom >= 140 ? 1 : zoom >= 65 ? 2 : zoom >= 30 ? 5 : 10;
+  const subDivisions = zoom >= 90 ? 5 : 2;
   const ticks: number[] = [];
   for (let t = 0; t <= totalDuration; t += tickStep) {
     ticks.push(t);
@@ -170,26 +391,55 @@ export const Timeline: React.FC = () => {
   return (
     <section
       style={{
-        height: 290,
+        height: timelineHeight,
         display: 'flex',
         flexDirection: 'column',
         background: '#111317',
         flexShrink: 0,
+        position: 'relative',
       }}
     >
-      {/* Timeline Toolbar (CapCut Style) */}
+      {/* Draggable Top Resize Bar */}
+      <div
+        title="Zaman çizelgesi yüksekliğini ayarla"
+        onMouseDown={(e) => {
+          e.preventDefault();
+          setDragState({
+            mode: 'resize-height',
+            startX: e.clientX,
+            startY: e.clientY,
+            initialHeight: timelineHeight,
+          });
+        }}
+        style={{
+          height: 5,
+          cursor: 'ns-resize',
+          background: '#161920',
+          borderTop: '1px solid #232834',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        <div style={{ width: 42, height: 2, borderRadius: 2, background: '#363d4f' }} />
+      </div>
+
+      {/* CapCut Web+ Direct Editing Toolbar */}
       <div
         style={{
-          height: 36,
+          height: 38,
           borderBottom: '1px solid #222630',
           padding: '0 10px',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          background: '#14161b',
+          background: '#14171d',
+          gap: 8,
+          overflowX: 'auto',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+        {/* Left: Core Direct Clip Actions */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 3, flexShrink: 0 }}>
           <button
             className={`btn-icon ${toolMode === 'select' ? 'active' : ''}`}
             title="Seçim Aracı (V)"
@@ -199,13 +449,13 @@ export const Timeline: React.FC = () => {
           </button>
           <button
             className={`btn-icon ${toolMode === 'blade' ? 'active' : ''}`}
-            title="Bölme / Jilet Aracı (B)"
+            title="Jilet / Tıklayarak Böl Aracı (B)"
             onClick={() => setToolMode('blade')}
           >
             <Scissors size={14} />
           </button>
 
-          <div style={{ width: 1, height: 16, background: '#272c38', margin: '0 4px' }} />
+          <div className="tl-sep" />
 
           <button
             className="btn-secondary"
@@ -217,67 +467,206 @@ export const Timeline: React.FC = () => {
           </button>
           <button
             className="btn-icon"
-            title="Klibi Çoğalt (Ctrl+D)"
-            disabled={!selectedClipId}
+            title="Soldakini Sil / Kırp (Q)"
+            disabled={!selectedClip}
+            onClick={() => trimStartToPlayhead()}
+          >
+            <ArrowLeftToLine size={14} />
+          </button>
+          <button
+            className="btn-icon"
+            title="Sağdakini Sil / Kırp (W)"
+            disabled={!selectedClip}
+            onClick={() => trimEndToPlayhead()}
+          >
+            <ArrowRightToLine size={14} />
+          </button>
+
+          <div className="tl-sep" />
+
+          <button
+            className="btn-icon"
+            title="Birleştir / Grupla (Ctrl+G) — 2+ klip seçin veya yan yana klipleri birleştirin"
+            disabled={!selectedClip}
+            onClick={() => mergeClips()}
+          >
+            <Group size={14} />
+          </button>
+          <button
+            className={`btn-icon ${selectedClip?.reversed ? 'active' : ''}`}
+            title="Ters Çevir / Geri Oynat (R)"
+            disabled={!selectedClip || (selectedClip.type !== 'video' && selectedClip.type !== 'audio')}
+            onClick={() => toggleClipReverse()}
+          >
+            <RotateCcw size={14} />
+          </button>
+          <button
+            className={`btn-icon ${selectedClip?.transform.flipH ? 'active' : ''}`}
+            title="Yatay Aynala / Mirror (H)"
+            disabled={!selectedClip || selectedClip.type === 'audio'}
+            onClick={() => toggleClipFlipH()}
+          >
+            <FlipHorizontal2 size={14} />
+          </button>
+          <button
+            className={`btn-icon ${selectedClip?.transform.flipV ? 'active' : ''}`}
+            title="Dikey Çevir"
+            disabled={!selectedClip || selectedClip.type === 'audio'}
+            onClick={() => toggleClipFlipV()}
+          >
+            <FlipVertical2 size={14} />
+          </button>
+          <button
+            className="btn-icon"
+            title="90° Sağa Döndür"
+            disabled={!selectedClip || selectedClip.type === 'audio'}
+            onClick={() => rotateClip90()}
+          >
+            <RotateCw size={14} />
+          </button>
+          <button
+            className={`btn-icon ${selectedClip?.frozen ? 'active' : ''}`}
+            title="Kareyi Dondur (Freeze Frame)"
+            disabled={!selectedClip || selectedClip.type !== 'video'}
+            onClick={() => freezeFrameAtPlayhead()}
+          >
+            <Snowflake size={14} />
+          </button>
+
+          {/* Quick Speed Popover */}
+          <div style={{ position: 'relative' }}>
+            <button
+              className={`btn-icon ${selectedClip && selectedClip.speed !== 1 ? 'active' : ''}`}
+              title="Oynatma Hızı"
+              disabled={!selectedClip || (selectedClip.type !== 'video' && selectedClip.type !== 'audio')}
+              onClick={() => setSpeedMenuOpen((v) => !v)}
+            >
+              <Gauge size={14} />
+            </button>
+            {speedMenuOpen && selectedClip && (
+              <div
+                onMouseLeave={() => setSpeedMenuOpen(false)}
+                style={{
+                  position: 'absolute',
+                  bottom: 32,
+                  left: 0,
+                  background: '#171a21',
+                  border: '1px solid #2e3444',
+                  borderRadius: 8,
+                  padding: 4,
+                  display: 'flex',
+                  gap: 3,
+                  zIndex: 400,
+                  boxShadow: '0 10px 28px rgba(0,0,0,0.6)',
+                }}
+              >
+                {[0.25, 0.5, 1, 1.5, 2, 3, 4].map((sp) => (
+                  <button
+                    key={sp}
+                    className="btn-secondary"
+                    style={{
+                      padding: '3px 7px',
+                      fontSize: 10,
+                      borderColor: Math.abs(selectedClip.speed - sp) < 0.01 ? '#00d4e5' : undefined,
+                      color: Math.abs(selectedClip.speed - sp) < 0.01 ? '#00d4e5' : undefined,
+                    }}
+                    onClick={() => {
+                      setClipSpeed(selectedClip.id, sp);
+                      setSpeedMenuOpen(false);
+                    }}
+                  >
+                    {sp}x
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <button
+            className="btn-icon"
+            title="Sesi Ayır (Extract Audio)"
+            disabled={!selectedClip || selectedClip.type !== 'video'}
+            onClick={() => extractAudioFromClip()}
+          >
+            <Music size={14} />
+          </button>
+          <button
+            className={`btn-icon ${selectedClip?.audio.muted ? 'active' : ''}`}
+            title="Klip Sesini Kapat / Aç (M)"
+            disabled={!selectedClip || (selectedClip.type !== 'video' && selectedClip.type !== 'audio')}
+            onClick={() => toggleClipMute()}
+          >
+            {selectedClip?.audio.muted ? <VolumeX size={14} color="#ff6b7a" /> : <Volume2 size={14} />}
+          </button>
+
+          <div className="tl-sep" />
+
+          <button
+            className="btn-icon"
+            title="Çoğalt (Ctrl+D)"
+            disabled={!selectedClip}
             onClick={() => duplicateClip()}
           >
             <Copy size={14} />
           </button>
           <button
             className="btn-icon"
-            title="Klibi Sil (Delete)"
-            disabled={!selectedClipId}
-            onClick={() => deleteClip()}
-            style={{ color: selectedClipId ? '#ff6b7a' : undefined }}
+            title="Sil (Delete)"
+            disabled={selectedClipIds.length === 0}
+            onClick={() => deleteClips()}
+            style={{ color: selectedClipIds.length > 0 ? '#ff6b7a' : undefined }}
           >
             <Trash2 size={14} />
           </button>
+        </div>
 
-          <div style={{ width: 1, height: 16, background: '#272c38', margin: '0 4px' }} />
+        {/* Center: Add Track Quick Buttons */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
+          <button className="btn-secondary" style={{ padding: '3px 7px', fontSize: 10 }} onClick={() => addTrack('video')}>
+            <Plus size={11} /> Video
+          </button>
+          <button className="btn-secondary" style={{ padding: '3px 7px', fontSize: 10 }} onClick={() => addTrack('audio')}>
+            <Plus size={11} /> Ses
+          </button>
+          <button className="btn-secondary" style={{ padding: '3px 7px', fontSize: 10 }} onClick={() => addTrack('text')}>
+            <Plus size={11} /> Metin
+          </button>
+        </div>
 
+        {/* Right: Snap, Ripple, Fit & Zoom Controls */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
           <button
             className={`btn-icon ${snapEnabled ? 'active' : ''}`}
-            title="Mıknatıs / Hizalama"
+            title="Otomatik Mıknatıs / Hizalama"
             onClick={() => setSnapEnabled(!snapEnabled)}
           >
             <Magnet size={14} />
           </button>
           <button
             className={`btn-icon ${rippleMode ? 'active' : ''}`}
-            title="Silince Boşluğu Otomatik Kapat (Ripple)"
+            title="Otomatik Boşluk Kapatma (Ripple)"
             onClick={() => setRippleMode(!rippleMode)}
           >
             <ArrowLeftToLine size={14} />
           </button>
-        </div>
 
-        {/* Center: Add Track Quick Buttons */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <button className="btn-secondary" style={{ padding: '3px 8px', fontSize: 10 }} onClick={() => addTrack('video')}>
-            <Plus size={11} /> Video Katmanı
-          </button>
-          <button className="btn-secondary" style={{ padding: '3px 8px', fontSize: 10 }} onClick={() => addTrack('audio')}>
-            <Plus size={11} /> Ses Katmanı
-          </button>
-          <button className="btn-secondary" style={{ padding: '3px 8px', fontSize: 10 }} onClick={() => addTrack('text')}>
-            <Plus size={11} /> Metin Katmanı
-          </button>
-        </div>
+          <div className="tl-sep" />
 
-        {/* Right: Zoom Controls */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <button className="btn-icon" title="Uzaklaştır" onClick={() => setZoom(zoom - 15)}>
+          <button className="btn-icon" title="Zaman Çizelgesini Ekrana Sığdır" onClick={handleFitZoom}>
+            <Maximize2 size={13} />
+          </button>
+          <button className="btn-icon" title="Uzaklaştır" onClick={() => setZoom(zoom - 16)}>
             <ZoomOut size={14} />
           </button>
           <input
             type="range"
-            min={18}
-            max={260}
+            min={14}
+            max={280}
             value={zoom}
             onChange={(e) => setZoom(Number(e.target.value))}
-            style={{ width: 92 }}
+            style={{ width: 84 }}
           />
-          <button className="btn-icon" title="Yakınlaştır" onClick={() => setZoom(zoom + 15)}>
+          <button className="btn-icon" title="Yakınlaştır" onClick={() => setZoom(zoom + 16)}>
             <ZoomIn size={14} />
           </button>
         </div>
@@ -296,20 +685,24 @@ export const Timeline: React.FC = () => {
             flexDirection: 'column',
           }}
         >
-          {/* Ruler corner */}
           <div
             style={{
-              height: 26,
+              height: RULER_H,
               borderBottom: '1px solid #222630',
               display: 'flex',
               alignItems: 'center',
-              paddingLeft: 10,
+              justifyContent: 'space-between',
+              padding: '0 10px',
               fontSize: 10,
               color: '#6e7787',
-              fontWeight: 600,
+              fontWeight: 700,
+              letterSpacing: '0.4px',
             }}
           >
-            KATMANLAR
+            <span>KATMANLAR</span>
+            {selectedClipIds.length > 1 && (
+              <span style={{ color: '#00d4e5', fontSize: 9 }}>{selectedClipIds.length} seçili</span>
+            )}
           </div>
           <div ref={headerScrollRef} style={{ flex: 1, overflowY: 'hidden' }}>
             {tracks.map((track) => (
@@ -323,6 +716,7 @@ export const Timeline: React.FC = () => {
                   alignItems: 'center',
                   justifyContent: 'space-between',
                   gap: 4,
+                  background: track.id === 'track_video_1' ? 'rgba(0, 212, 229, 0.03)' : 'transparent',
                 }}
               >
                 <span
@@ -373,52 +767,78 @@ export const Timeline: React.FC = () => {
         {/* Right Scrollable Tracks & Playhead */}
         <div
           ref={scrollRef}
+          onWheel={handleWheel}
           onScroll={(e) => {
             if (headerScrollRef.current) {
               headerScrollRef.current.scrollTop = e.currentTarget.scrollTop;
             }
           }}
+          onMouseMove={(e) => {
+            if (!scrollRef.current) return;
+            const rect = scrollRef.current.getBoundingClientRect();
+            const x = e.clientX - rect.left + scrollRef.current.scrollLeft;
+            setHoverTime(Math.max(0, x / zoom));
+          }}
+          onMouseLeave={() => setHoverTime(null)}
           style={{
             flex: 1,
             overflowX: 'auto',
             overflowY: 'auto',
             position: 'relative',
-            background: '#0e1014',
+            background: '#0d0f13',
           }}
         >
           <div style={{ width: timelineWidth, minHeight: '100%', position: 'relative' }}>
             {/* Time Ruler */}
             <div
-              onMouseDown={handleRulerMouseDown}
+              onMouseDown={startScrubAtEvent}
               style={{
-                height: 26,
-                borderBottom: '1px solid #222630',
-                background: '#13151a',
+                height: RULER_H,
+                borderBottom: '1px solid #232834',
+                background: '#13161c',
                 position: 'sticky',
                 top: 0,
-                zIndex: 20,
+                zIndex: 25,
                 cursor: 'ew-resize',
               }}
             >
               {ticks.map((t) => (
-                <div
-                  key={t}
-                  style={{
-                    position: 'absolute',
-                    left: t * zoom,
-                    top: 0,
-                    height: '100%',
-                    borderLeft: '1px solid #2c313f',
-                    paddingLeft: 4,
-                    fontSize: 10,
-                    color: '#7a8394',
-                    fontFamily: 'monospace',
-                    lineHeight: '22px',
-                    pointerEvents: 'none',
-                  }}
-                >
-                  {formatShortTime(t)}
-                </div>
+                <React.Fragment key={t}>
+                  <div
+                    style={{
+                      position: 'absolute',
+                      left: t * zoom,
+                      top: 0,
+                      height: '100%',
+                      borderLeft: '1px solid #323848',
+                      paddingLeft: 4,
+                      fontSize: 10,
+                      color: '#8c95a6',
+                      fontFamily: 'monospace',
+                      lineHeight: '22px',
+                      pointerEvents: 'none',
+                    }}
+                  >
+                    {formatShortTime(t)}
+                  </div>
+                  {Array.from({ length: subDivisions - 1 }).map((_, idx) => {
+                    const subT = t + ((idx + 1) * tickStep) / subDivisions;
+                    if (subT > totalDuration) return null;
+                    return (
+                      <div
+                        key={idx}
+                        style={{
+                          position: 'absolute',
+                          left: subT * zoom,
+                          bottom: 0,
+                          height: 6,
+                          borderLeft: '1px solid #242936',
+                          pointerEvents: 'none',
+                        }}
+                      />
+                    );
+                  })}
+                </React.Fragment>
               ))}
             </div>
 
@@ -428,47 +848,159 @@ export const Timeline: React.FC = () => {
               return (
                 <div
                   key={track.id}
-                  onMouseDown={(e) => {
-                    if (e.target === e.currentTarget) {
-                      setSelectedClipId(null);
+                  onDragOver={(e) => {
+                    if (e.dataTransfer.types.includes('application/x-cutforge-asset')) {
+                      e.preventDefault();
                     }
+                  }}
+                  onDrop={(e) => handleLaneDrop(e, track.id, track.type)}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    if (!scrollRef.current) return;
+                    const rect = scrollRef.current.getBoundingClientRect();
+                    const clickTime = Math.max(0, (e.clientX - rect.left + scrollRef.current.scrollLeft) / zoom);
+                    setContextMenu({
+                      x: e.clientX,
+                      y: e.clientY,
+                      clipId: null,
+                      trackId: track.id,
+                      clickTime,
+                    });
+                  }}
+                  onMouseDown={(e) => {
+                    if (e.button !== 0) return;
+                    if (e.target !== e.currentTarget || !scrollRef.current) return;
+                    setContextMenu(null);
+                    setSelectedClipId(null);
+                    const rect = scrollRef.current.getBoundingClientRect();
+                    const x = e.clientX - rect.left + scrollRef.current.scrollLeft;
+                    const y = e.clientY - rect.top + scrollRef.current.scrollTop;
+                    // Immediately move playhead to clicked position so user sees exact frame!
+                    setIsPlaying(false);
+                    setCurrentTime(Math.max(0, x / zoom));
+                    // Also allow dragging for marquee box multi-selection
+                    setMarquee({ x1: x, y1: y, x2: x, y2: y });
+                    setDragState({ mode: 'marquee', startX: e.clientX, startY: e.clientY });
                   }}
                   style={{
                     height: track.height,
-                    borderBottom: '1px solid #1a1e26',
+                    borderBottom: '1px solid #1b1f29',
                     position: 'relative',
-                    background: track.locked ? 'rgba(245, 158, 11, 0.03)' : 'transparent',
+                    background: track.locked
+                      ? 'repeating-linear-gradient(135deg, rgba(245,158,11,0.03), rgba(245,158,11,0.03) 8px, transparent 8px, transparent 16px)'
+                      : track.id === 'track_video_1'
+                      ? 'rgba(0, 212, 229, 0.02)'
+                      : 'transparent',
                   }}
                 >
                   {trackClips.map((clip) => {
                     const left = clip.startTime * zoom;
-                    const width = Math.max(16, clip.duration * zoom);
-                    const selected = clip.id === selectedClipId;
+                    const width = Math.max(18, clip.duration * zoom);
+                    const isSelected = selectedClipIds.includes(clip.id);
+                    const isPrimary = clip.id === selectedClipId;
                     const palette = CLIP_COLORS[clip.type];
                     const asset = clip.assetId ? mediaAssets.find((a) => a.id === clip.assetId) : undefined;
+
+                    // Compute exact waveform slice matching clip.sourceStart & clip.duration
+                    let slicedWave: number[] = [];
+                    if (asset?.waveform && asset.waveform.length > 0 && asset.duration > 0) {
+                      const wf = asset.waveform;
+                      const startRatio = clamp(clip.sourceStart / asset.duration, 0, 1);
+                      const endRatio = clamp((clip.sourceStart + clip.duration * clip.speed) / asset.duration, startRatio, 1);
+                      const iStart = Math.floor(startRatio * wf.length);
+                      const iEnd = Math.max(iStart + 1, Math.ceil(endRatio * wf.length));
+                      const seg = wf.slice(iStart, iEnd);
+                      const targetBars = Math.min(110, Math.max(8, Math.floor(width / 4)));
+                      if (seg.length <= targetBars) {
+                        slicedWave = seg;
+                      } else {
+                        const step = seg.length / targetBars;
+                        for (let i = 0; i < targetBars; i++) {
+                          slicedWave.push(seg[Math.floor(i * step)]);
+                        }
+                      }
+                    }
+
+                    // Filmstrip frames for video clips
+                    const thumbs =
+                      clip.type === 'video'
+                        ? asset?.thumbnails && asset.thumbnails.length > 0
+                          ? asset.thumbnails
+                          : asset?.thumbnailUrl
+                          ? [asset.thumbnailUrl]
+                          : []
+                        : clip.type === 'image' && asset?.url
+                        ? [asset.url]
+                        : [];
 
                     return (
                       <div
                         key={clip.id}
-                        onMouseDown={(e) => {
+                        onContextMenu={(e) => {
+                          e.preventDefault();
                           e.stopPropagation();
+                          if (!scrollRef.current) return;
+                          if (!selectedClipIds.includes(clip.id)) {
+                            setSelectedClipId(clip.id);
+                          }
+                          const rect = scrollRef.current.getBoundingClientRect();
+                          const clickTime = Math.max(0, (e.clientX - rect.left + scrollRef.current.scrollLeft) / zoom);
+                          setContextMenu({
+                            x: e.clientX,
+                            y: e.clientY,
+                            clipId: clip.id,
+                            trackId: track.id,
+                            clickTime,
+                          });
+                        }}
+                        onMouseDown={(e) => {
+                          if (e.button !== 0) return;
+                          e.stopPropagation();
+                          setContextMenu(null);
                           if (track.locked) return;
-                          setSelectedClipId(clip.id);
+
                           if (toolMode === 'blade') {
                             if (scrollRef.current) {
                               const rect = scrollRef.current.getBoundingClientRect();
                               const clickX = e.clientX - rect.left + scrollRef.current.scrollLeft;
-                              setCurrentTime(Math.max(0, clickX / zoom));
-                              setTimeout(() => splitClipAtPlayhead(clip.id), 0);
+                              const splitT = Math.max(0, clickX / zoom);
+                              setIsPlaying(false);
+                              setCurrentTime(splitT);
+                              splitClipAtTime(splitT, clip.id);
                             }
                             return;
                           }
+
+                          if (e.ctrlKey || e.metaKey || e.shiftKey) {
+                            toggleSelectClip(clip.id);
+                            return;
+                          }
+
+                          // Select clip (or keep multi-selection if clicking an already-selected clip)
+                          let activeSelection = selectedClipIds;
+                          if (!selectedClipIds.includes(clip.id)) {
+                            setSelectedClipId(clip.id);
+                            activeSelection = useEditorStore.getState().selectedClipIds;
+                          }
+
                           pushHistory();
+                          const initialStarts: Record<string, number> = {};
+                          for (const c of useEditorStore.getState().clips) {
+                            if (activeSelection.includes(c.id)) {
+                              initialStarts[c.id] = c.startTime;
+                            }
+                          }
+                          if (initialStarts[clip.id] === undefined) {
+                            initialStarts[clip.id] = clip.startTime;
+                          }
+
                           setDragState({
                             mode: 'move',
                             clipId: clip.id,
                             startX: e.clientX,
+                            startY: e.clientY,
                             initialStart: clip.startTime,
+                            initialStarts,
                           });
                         }}
                         style={{
@@ -478,21 +1010,65 @@ export const Timeline: React.FC = () => {
                           width,
                           height: track.height - 8,
                           background: palette.bg,
-                          border: selected ? '2px solid #ffffff' : `1px solid ${palette.border}`,
-                          borderRadius: 6,
+                          border: isPrimary
+                            ? '2px solid #ffffff'
+                            : isSelected
+                            ? '2px solid #00d4e5'
+                            : `1px solid ${palette.border}`,
+                          borderRadius: 7,
                           overflow: 'hidden',
                           cursor: track.locked ? 'not-allowed' : toolMode === 'blade' ? 'crosshair' : 'grab',
-                          boxShadow: selected ? '0 0 0 2px rgba(0,212,229,0.4)' : 'none',
+                          boxShadow: isSelected ? '0 0 0 2px rgba(0,212,229,0.35)' : 'none',
+                          opacity: clip.disabled ? 0.38 : 1,
                           display: 'flex',
                           flexDirection: 'column',
                           justifyContent: 'space-between',
                         }}
                       >
-                        {/* Clip Top Label */}
+                        {/* Filmstrip Background for Video / Image */}
+                        {thumbs.length > 0 && (
+                          <div
+                            style={{
+                              position: 'absolute',
+                              inset: 0,
+                              display: 'flex',
+                              pointerEvents: 'none',
+                              opacity: 0.65,
+                            }}
+                          >
+                            {Array.from({ length: Math.max(1, Math.min(20, Math.ceil(width / 64))) }).map((_, i, arr) => {
+                              const thumbIdx = Math.min(
+                                thumbs.length - 1,
+                                Math.floor((i / Math.max(1, arr.length)) * thumbs.length)
+                              );
+                              return (
+                                <img
+                                  key={i}
+                                  src={thumbs[thumbIdx]}
+                                  alt=""
+                                  draggable={false}
+                                  style={{
+                                    flex: 1,
+                                    minWidth: 0,
+                                    height: '100%',
+                                    objectFit: 'cover',
+                                    borderRight: '1px solid rgba(0,0,0,0.25)',
+                                    transform: `${clip.transform.flipH ? 'scaleX(-1)' : ''} ${clip.transform.flipV ? 'scaleY(-1)' : ''}`.trim() || undefined,
+                                  }}
+                                />
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        {/* Clip Top Header + Status Badges */}
                         <div
                           style={{
-                            padding: '2px 7px',
+                            position: 'relative',
+                            zIndex: 2,
+                            padding: '2px 8px',
                             background: palette.header,
+                            backdropFilter: 'blur(2px)',
                             fontSize: 10,
                             fontWeight: 600,
                             whiteSpace: 'nowrap',
@@ -504,32 +1080,69 @@ export const Timeline: React.FC = () => {
                             gap: 4,
                           }}
                         >
-                          <span>{clip.name}</span>
-                          {clip.speed !== 1 && (
-                            <span style={{ color: '#00d4e5', fontSize: 9 }}>{clip.speed.toFixed(1)}x</span>
-                          )}
+                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{clip.name}</span>
+                          <span style={{ display: 'flex', alignItems: 'center', gap: 3, flexShrink: 0 }}>
+                            {clip.groupId && (
+                              <span className="clip-pill" style={{ background: '#00d4e5', color: '#071318' }}>
+                                GRUP
+                              </span>
+                            )}
+                            {clip.reversed && (
+                              <span className="clip-pill" style={{ background: '#a855f7', color: '#fff' }}>
+                                ⟲ TERS
+                              </span>
+                            )}
+                            {clip.transform.flipH && (
+                              <span className="clip-pill" style={{ background: '#0ea5e9', color: '#fff' }}>
+                                ⇄ AYNA
+                              </span>
+                            )}
+                            {clip.frozen && (
+                              <span className="clip-pill" style={{ background: '#38bdf8', color: '#082032' }}>
+                                ❄ DONUK
+                              </span>
+                            )}
+                            {clip.speed !== 1 && (
+                              <span className="clip-pill" style={{ background: '#22c55e', color: '#052e16' }}>
+                                {clip.speed.toFixed(1)}x
+                              </span>
+                            )}
+                            {clip.audio.muted && (clip.type === 'video' || clip.type === 'audio') && (
+                              <span className="clip-pill" style={{ background: '#ef4444', color: '#fff' }}>
+                                🔇
+                              </span>
+                            )}
+                            {clip.disabled && (
+                              <span className="clip-pill" style={{ background: '#475569', color: '#fff' }}>
+                                KAPALI
+                              </span>
+                            )}
+                          </span>
                         </div>
 
-                        {/* Waveform visualization for audio / video */}
-                        {asset?.waveform && asset.waveform.length > 0 && (
+                        {/* Accurate Sliced Audio Waveform */}
+                        {slicedWave.length > 0 && !clip.audio.muted && (
                           <div
                             style={{
-                              flex: 1,
+                              position: 'relative',
+                              zIndex: 2,
+                              height: clip.type === 'audio' ? '68%' : 18,
                               display: 'flex',
                               alignItems: 'flex-end',
                               gap: 1,
-                              padding: '2px 4px',
-                              opacity: 0.7,
+                              padding: '1px 4px 2px',
+                              background: clip.type === 'video' ? 'linear-gradient(transparent, rgba(0,0,0,0.62))' : 'transparent',
                               pointerEvents: 'none',
                             }}
                           >
-                            {asset.waveform.slice(0, Math.min(80, Math.max(8, Math.floor(width / 4)))).map((amp, idx) => (
+                            {slicedWave.map((amp, idx) => (
                               <div
                                 key={idx}
                                 style={{
                                   flex: 1,
-                                  height: `${Math.max(12, Math.round(amp * 100))}%`,
-                                  background: palette.border,
+                                  height: `${Math.max(14, Math.round(amp * 100))}%`,
+                                  background: clip.type === 'audio' ? '#34d399' : '#00d4e5',
+                                  opacity: 0.82,
                                   borderRadius: 1,
                                 }}
                               />
@@ -543,9 +1156,10 @@ export const Timeline: React.FC = () => {
                             title={`Geçiş: ${clip.transitionIn.name}`}
                             style={{
                               position: 'absolute',
-                              left: 2,
-                              bottom: 2,
-                              background: 'rgba(0, 212, 229, 0.85)',
+                              left: 4,
+                              bottom: 3,
+                              zIndex: 4,
+                              background: 'rgba(0, 212, 229, 0.92)',
                               color: '#071318',
                               fontSize: 9,
                               fontWeight: 800,
@@ -557,9 +1171,11 @@ export const Timeline: React.FC = () => {
                           </div>
                         )}
 
-                        {/* Left Trim Handle */}
+                        {/* Left Trim Handle (CapCut Pill Style) */}
                         <div
+                          title="Sol kenardan kısalt / uzat"
                           onMouseDown={(e) => {
+                            if (e.button !== 0) return;
                             e.stopPropagation();
                             if (track.locked) return;
                             pushHistory();
@@ -568,23 +1184,24 @@ export const Timeline: React.FC = () => {
                               mode: 'trim-left',
                               clipId: clip.id,
                               startX: e.clientX,
+                              startY: e.clientY,
                               initialStart: clip.startTime,
+                              initialDuration: clip.duration,
                             });
                           }}
+                          className="clip-trim-handle left"
                           style={{
-                            position: 'absolute',
-                            left: 0,
-                            top: 0,
-                            bottom: 0,
-                            width: 7,
-                            cursor: 'ew-resize',
-                            background: selected ? 'rgba(255,255,255,0.35)' : 'transparent',
+                            background: isSelected ? 'rgba(255,255,255,0.9)' : undefined,
                           }}
-                        />
+                        >
+                          {isSelected && <div className="clip-trim-grip" />}
+                        </div>
 
-                        {/* Right Trim Handle */}
+                        {/* Right Trim Handle (CapCut Pill Style) */}
                         <div
+                          title="Sağ kenardan kısalt / uzat"
                           onMouseDown={(e) => {
+                            if (e.button !== 0) return;
                             e.stopPropagation();
                             if (track.locked) return;
                             pushHistory();
@@ -593,19 +1210,18 @@ export const Timeline: React.FC = () => {
                               mode: 'trim-right',
                               clipId: clip.id,
                               startX: e.clientX,
+                              startY: e.clientY,
+                              initialStart: clip.startTime,
                               initialDuration: clip.duration,
                             });
                           }}
+                          className="clip-trim-handle right"
                           style={{
-                            position: 'absolute',
-                            right: 0,
-                            top: 0,
-                            bottom: 0,
-                            width: 7,
-                            cursor: 'ew-resize',
-                            background: selected ? 'rgba(255,255,255,0.35)' : 'transparent',
+                            background: isSelected ? 'rgba(255,255,255,0.9)' : undefined,
                           }}
-                        />
+                        >
+                          {isSelected && <div className="clip-trim-grip" />}
+                        </div>
                       </div>
                     );
                   })}
@@ -613,35 +1229,89 @@ export const Timeline: React.FC = () => {
               );
             })}
 
-            {/* Playhead Line */}
-            <div
-              style={{
-                position: 'absolute',
-                left: currentTime * zoom,
-                top: 0,
-                bottom: 0,
-                width: 2,
-                background: '#00d4e5',
-                zIndex: 30,
-                pointerEvents: 'none',
-                boxShadow: '0 0 8px rgba(0,212,229,0.7)',
-              }}
-            >
+            {/* Hover Ghost Line (CapCut Web style) */}
+            {hoverTime !== null && !dragState && (
               <div
                 style={{
                   position: 'absolute',
+                  left: hoverTime * zoom,
                   top: 0,
-                  left: -6,
-                  width: 14,
-                  height: 14,
-                  background: '#00d4e5',
-                  clipPath: 'polygon(0 0, 100% 0, 100% 55%, 50% 100%, 0 55%)',
+                  bottom: 0,
+                  width: 1,
+                  background: 'rgba(255, 255, 255, 0.18)',
+                  pointerEvents: 'none',
+                  zIndex: 20,
                 }}
               />
-            </div>
+            )}
+
+            {/* Magnetic Snap Guide Line */}
+            {snapGuideTime !== null && (
+              <div
+                style={{
+                  position: 'absolute',
+                  left: snapGuideTime * zoom,
+                  top: 0,
+                  bottom: 0,
+                  width: 1.5,
+                  background: '#ffe600',
+                  boxShadow: '0 0 8px rgba(255, 230, 0, 0.8)',
+                  pointerEvents: 'none',
+                  zIndex: 32,
+                }}
+              />
+            )}
+
+            {/* Marquee Selection Box */}
+            {marquee && (
+              <div
+                style={{
+                  position: 'absolute',
+                  left: Math.min(marquee.x1, marquee.x2),
+                  top: Math.min(marquee.y1, marquee.y2),
+                  width: Math.abs(marquee.x2 - marquee.x1),
+                  height: Math.abs(marquee.y2 - marquee.y1),
+                  background: 'rgba(0, 212, 229, 0.14)',
+                  border: '1px solid #00d4e5',
+                  borderRadius: 3,
+                  pointerEvents: 'none',
+                  zIndex: 34,
+                }}
+              />
+            )}
+
+            {/* Isolated 60fps Playhead */}
+            <TimelinePlayhead zoom={zoom} onStartScrub={startScrubAtEvent} />
           </div>
         </div>
       </div>
+
+      {/* Live Drag / Trim Floating Tooltip */}
+      {dragTooltip && (
+        <div
+          style={{
+            position: 'fixed',
+            left: dragTooltip.x + 12,
+            top: dragTooltip.y,
+            background: '#0e1117',
+            border: '1px solid #00d4e5',
+            color: '#00d4e5',
+            padding: '3px 8px',
+            borderRadius: 6,
+            fontSize: 11,
+            fontFamily: 'monospace',
+            fontWeight: 700,
+            pointerEvents: 'none',
+            zIndex: 3500,
+            boxShadow: '0 6px 18px rgba(0,0,0,0.6)',
+          }}
+        >
+          {dragTooltip.text}
+        </div>
+      )}
+
+      {/* Full CapCut Pro Right-Click Context Menu */}
+      <TimelineContextMenu menu={contextMenu} onClose={() => setContextMenu(null)} />
     </section>
   );
 };

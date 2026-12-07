@@ -12,6 +12,7 @@ export interface ProbedMedia {
   size: number;
   hasAudio?: boolean;
   waveform?: number[];
+  thumbnailUrl?: string;
 }
 
 export interface SilenceInterval {
@@ -33,6 +34,7 @@ export interface CutForgeAPI {
   saveExportDialog: (defaultName: string, format: string) => Promise<string | null>;
   getPathForFile?: (file: File) => string;
   probeMedia: (filePath: string) => Promise<ProbedMedia>;
+  extractFilmstrip: (filePath: string, duration: number, count?: number) => Promise<string[]>;
   detectSilence: (filePath: string, noiseDb: number, minDuration: number) => Promise<SilenceInterval[]>;
   generateTTS: (text: string, voice: string, rate: number) => Promise<ProbedMedia>;
   listVoices: () => Promise<string[]>;

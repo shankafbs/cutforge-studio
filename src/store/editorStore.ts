@@ -28,6 +28,11 @@ export interface ToastMessage {
   type: 'info' | 'success' | 'error';
 }
 
+type CopiedAttributes = Pick<
+  TimelineClip,
+  'transform' | 'adjustments' | 'filterId' | 'filterIntensity' | 'effects' | 'audio'
+>;
+
 interface EditorState {
   projectName: string;
   aspectRatio: AspectRatioPreset;
@@ -40,13 +45,16 @@ interface EditorState {
 
   currentTime: number;
   isPlaying: boolean;
-  zoom: number; // pixels per second (20..260)
+  zoom: number; // pixels per second (14..280)
   snapEnabled: boolean;
   rippleMode: boolean;
   toolMode: 'select' | 'blade';
 
   selectedClipId: string | null;
+  selectedClipIds: string[];
   selectedTrackId: string | null;
+  clipboardClips: TimelineClip[];
+  copiedAttributes: CopiedAttributes | null;
   leftTab: LeftTab;
   inspectorTab: InspectorTab;
   showExportModal: boolean;
@@ -69,6 +77,9 @@ interface EditorState {
   setRippleMode: (enabled: boolean) => void;
   setToolMode: (mode: 'select' | 'blade') => void;
   setSelectedClipId: (id: string | null) => void;
+  setSelectedClipIds: (ids: string[]) => void;
+  toggleSelectClip: (id: string) => void;
+  selectAllClips: () => void;
   setLeftTab: (tab: LeftTab) => void;
   setInspectorTab: (tab: InspectorTab) => void;
   setShowExportModal: (show: boolean) => void;
@@ -76,6 +87,7 @@ interface EditorState {
 
   // Media
   addMediaAssets: (assets: MediaAsset[]) => void;
+  updateMediaAssetThumbnails: (assetId: string, thumbnails: string[]) => void;
   removeMediaAsset: (assetId: string) => void;
 
   // Tracks
@@ -84,19 +96,45 @@ interface EditorState {
   toggleTrackHidden: (trackId: string) => void;
   toggleTrackLock: (trackId: string) => void;
 
-  // Clips
+  // Clips — Basic
   addAssetToTimeline: (asset: MediaAsset, startTime?: number, trackId?: string) => void;
   addTextClip: (textPartial?: Partial<TextSettings>, startTime?: number, duration?: number, name?: string) => void;
   addStickerClip: (emoji: string, name: string, startTime?: number) => void;
   addCaptionsBatch: (items: { start: number; end: number; text: string }[], style?: Partial<TextSettings>) => void;
   updateClip: (clipId: string, updater: (clip: TimelineClip) => TimelineClip, recordHistory?: boolean) => void;
   moveClip: (clipId: string, newStartTime: number, newTrackId?: string) => void;
+  moveClipsBatch: (initialStarts: Record<string, number>, deltaTime: number, primaryClipId?: string, newTrackId?: string) => void;
   trimClipLeft: (clipId: string, newStartTime: number) => void;
   trimClipRight: (clipId: string, newDuration: number) => void;
   splitClipAtPlayhead: (clipId?: string) => void;
+  splitClipAtTime: (time: number, clipId?: string) => void;
   deleteClip: (clipId?: string, ripple?: boolean) => void;
+  deleteClips: (clipIds?: string[], ripple?: boolean) => void;
   duplicateClip: (clipId?: string) => void;
   applySilenceCutToClip: (clipId: string, silentIntervals: { start: number; end: number }[]) => void;
+
+  // Clips — CapCut Pro Timeline & Context Menu Operations
+  trimStartToPlayhead: (clipId?: string) => void;
+  trimEndToPlayhead: (clipId?: string) => void;
+  copyClips: (clipIds?: string[]) => void;
+  cutClips: (clipIds?: string[]) => void;
+  pasteClips: (atTime?: number) => void;
+  toggleClipReverse: (clipIds?: string[]) => void;
+  toggleClipFlipH: (clipIds?: string[]) => void;
+  toggleClipFlipV: (clipIds?: string[]) => void;
+  rotateClip90: (clipIds?: string[]) => void;
+  fitClipToCanvas: (clipId?: string) => void;
+  toggleClipMute: (clipIds?: string[]) => void;
+  toggleClipDisabled: (clipIds?: string[]) => void;
+  setClipSpeed: (clipId: string, speed: number) => void;
+  extractAudioFromClip: (clipId?: string) => void;
+  freezeFrameAtPlayhead: (clipId?: string) => void;
+  mergeClips: (clipIds?: string[]) => void;
+  ungroupClips: (clipIds?: string[]) => void;
+  closeGapOnTrack: (trackId: string, atTime: number) => void;
+  copyClipAttributes: (clipId?: string) => void;
+  pasteClipAttributes: (clipIds?: string[]) => void;
+  replaceClipMedia: (clipId: string, asset: MediaAsset) => void;
 
   // History
   pushHistory: () => void;
@@ -116,9 +154,9 @@ interface EditorState {
 }
 
 const DEFAULT_TRACKS: TimelineTrack[] = [
-  { id: 'track_text_1', name: 'Metin / Altyazı', type: 'text', muted: false, hidden: false, locked: false, height: 46 },
-  { id: 'track_video_2', name: 'Katman Video', type: 'video', muted: false, hidden: false, locked: false, height: 58 },
-  { id: 'track_video_1', name: 'Ana Video', type: 'video', muted: false, hidden: false, locked: false, height: 64 },
+  { id: 'track_text_1', name: 'Metin / Altyazı', type: 'text', muted: false, hidden: false, locked: false, height: 44 },
+  { id: 'track_video_2', name: 'Katman Video', type: 'video', muted: false, hidden: false, locked: false, height: 60 },
+  { id: 'track_video_1', name: 'Ana Video', type: 'video', muted: false, hidden: false, locked: false, height: 70 },
   { id: 'track_audio_1', name: 'Ses / Müzik', type: 'audio', muted: false, hidden: false, locked: false, height: 52 },
 ];
 
@@ -138,11 +176,16 @@ function loadAISettings(): AISettings {
   };
 }
 
-function createBaseClip(partial: Partial<TimelineClip> & Pick<TimelineClip, 'id' | 'trackId' | 'type' | 'name' | 'startTime' | 'duration' | 'sourceStart' | 'sourceDuration'>): TimelineClip {
+function createBaseClip(
+  partial: Partial<TimelineClip> &
+    Pick<TimelineClip, 'id' | 'trackId' | 'type' | 'name' | 'startTime' | 'duration' | 'sourceStart' | 'sourceDuration'>
+): TimelineClip {
   return {
     speed: 1,
     reversed: false,
     frozen: false,
+    disabled: false,
+    groupId: null,
     transform: { ...DEFAULT_TRANSFORM },
     adjustments: { ...DEFAULT_ADJUSTMENTS },
     filterId: null,
@@ -155,6 +198,27 @@ function createBaseClip(partial: Partial<TimelineClip> & Pick<TimelineClip, 'id'
     audio: { volume: 1, muted: false, fadeIn: 0, fadeOut: 0, noiseReduction: false, pitch: 1 },
     ...partial,
   };
+}
+
+function resolveTargetIds(state: EditorState, clipIds?: string[]): string[] {
+  if (clipIds && clipIds.length > 0) return clipIds;
+  if (state.selectedClipIds.length > 0) return state.selectedClipIds;
+  if (state.selectedClipId) return [state.selectedClipId];
+  return [];
+}
+
+function expandGroupMemberIds(clips: TimelineClip[], ids: string[]): string[] {
+  const idSet = new Set(ids);
+  const groupIds = new Set<string>();
+  for (const c of clips) {
+    if (idSet.has(c.id) && c.groupId) groupIds.add(c.groupId);
+  }
+  if (groupIds.size > 0) {
+    for (const c of clips) {
+      if (c.groupId && groupIds.has(c.groupId)) idSet.add(c.id);
+    }
+  }
+  return Array.from(idSet);
 }
 
 export const useEditorStore = create<EditorState>((set, get) => ({
@@ -175,7 +239,10 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   toolMode: 'select',
 
   selectedClipId: null,
+  selectedClipIds: [],
   selectedTrackId: null,
+  clipboardClips: [],
+  copiedAttributes: null,
   leftTab: 'media',
   inspectorTab: 'video',
   showExportModal: false,
@@ -200,19 +267,44 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       set({ isPlaying: !state.isPlaying });
     }
   },
-  setZoom: (zoom) => set({ zoom: clamp(zoom, 18, 280) }),
+  setZoom: (zoom) => set({ zoom: clamp(zoom, 14, 280) }),
   setSnapEnabled: (snapEnabled) => set({ snapEnabled }),
   setRippleMode: (rippleMode) => set({ rippleMode }),
   setToolMode: (toolMode) => set({ toolMode }),
   setSelectedClipId: (selectedClipId) => {
-    const clip = get().clips.find((c) => c.id === selectedClipId);
+    const clips = get().clips;
+    const clip = clips.find((c) => c.id === selectedClipId);
     let inspectorTab = get().inspectorTab;
     if (clip) {
       if (clip.type === 'text' || clip.type === 'caption') inspectorTab = 'text';
       else if (clip.type === 'audio') inspectorTab = 'audio';
       else inspectorTab = 'video';
     }
-    set({ selectedClipId, inspectorTab });
+    const expanded = selectedClipId ? expandGroupMemberIds(clips, [selectedClipId]) : [];
+    set({ selectedClipId, selectedClipIds: expanded, inspectorTab });
+  },
+  setSelectedClipIds: (ids) => {
+    const clips = get().clips;
+    const unique = Array.from(new Set(ids)).filter((id) => clips.some((c) => c.id === id));
+    const primary = unique[unique.length - 1] ?? null;
+    const clip = clips.find((c) => c.id === primary);
+    let inspectorTab = get().inspectorTab;
+    if (clip) {
+      if (clip.type === 'text' || clip.type === 'caption') inspectorTab = 'text';
+      else if (clip.type === 'audio') inspectorTab = 'audio';
+      else inspectorTab = 'video';
+    }
+    set({ selectedClipIds: unique, selectedClipId: primary, inspectorTab });
+  },
+  toggleSelectClip: (id) => {
+    const { selectedClipIds } = get();
+    const exists = selectedClipIds.includes(id);
+    const next = exists ? selectedClipIds.filter((cid) => cid !== id) : [...selectedClipIds, id];
+    get().setSelectedClipIds(next);
+  },
+  selectAllClips: () => {
+    const allIds = get().clips.map((c) => c.id);
+    get().setSelectedClipIds(allIds);
   },
   setLeftTab: (leftTab) => set({ leftTab }),
   setInspectorTab: (inspectorTab) => set({ inspectorTab }),
@@ -226,7 +318,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       clips: structuredClone(clips),
     };
     set({
-      historyPast: [...historyPast.slice(-39), snapshot],
+      historyPast: [...historyPast.slice(-49), snapshot],
       historyFuture: [],
     });
   },
@@ -239,7 +331,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       tracks: prev.tracks,
       clips: prev.clips,
       historyPast: historyPast.slice(0, -1),
-      historyFuture: [{ tracks: structuredClone(tracks), clips: structuredClone(clips) }, ...historyFuture.slice(0, 39)],
+      historyFuture: [{ tracks: structuredClone(tracks), clips: structuredClone(clips) }, ...historyFuture.slice(0, 49)],
     });
   },
 
@@ -258,6 +350,11 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   addMediaAssets: (assets) =>
     set((state) => ({
       mediaAssets: [...state.mediaAssets, ...assets],
+    })),
+
+  updateMediaAssetThumbnails: (assetId, thumbnails) =>
+    set((state) => ({
+      mediaAssets: state.mediaAssets.map((a) => (a.id === assetId ? { ...a, thumbnails } : a)),
     })),
 
   removeMediaAsset: (assetId) =>
@@ -282,7 +379,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       muted: false,
       hidden: false,
       locked: false,
-      height: type === 'video' ? 58 : 48,
+      height: type === 'video' ? 62 : 48,
     };
     set((state) => ({
       tracks: type === 'audio' ? [...state.tracks, newTrack] : [newTrack, ...state.tracks],
@@ -341,6 +438,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     set((s) => ({
       clips: [...s.clips, clip],
       selectedClipId: clip.id,
+      selectedClipIds: [clip.id],
       inspectorTab: asset.type === 'audio' ? 'audio' : 'video',
     }));
   },
@@ -368,6 +466,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     set((s) => ({
       clips: [...s.clips, clip],
       selectedClipId: clip.id,
+      selectedClipIds: [clip.id],
       inspectorTab: 'text',
     }));
   },
@@ -401,6 +500,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     set((s) => ({
       clips: [...s.clips, clip],
       selectedClipId: clip.id,
+      selectedClipIds: [clip.id],
       inspectorTab: 'video',
     }));
   },
@@ -441,6 +541,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     set((s) => ({
       clips: [...s.clips, ...newClips],
       selectedClipId: newClips[0].id,
+      selectedClipIds: [newClips[0].id],
       inspectorTab: 'text',
     }));
   },
@@ -466,18 +567,40 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }));
   },
 
+  moveClipsBatch: (initialStarts, deltaTime, primaryClipId, newTrackId) => {
+    const ids = Object.keys(initialStarts);
+    if (ids.length === 0) return;
+    // Prevent any clip in the batch from going below 0s
+    let minInitial = Infinity;
+    for (const id of ids) {
+      if (initialStarts[id] < minInitial) minInitial = initialStarts[id];
+    }
+    const clampedDelta = Math.max(-minInitial, deltaTime);
+
+    set((state) => ({
+      clips: state.clips.map((c) => {
+        if (initialStarts[c.id] === undefined) return c;
+        return {
+          ...c,
+          startTime: Math.max(0, initialStarts[c.id] + clampedDelta),
+          trackId: c.id === primaryClipId && newTrackId && ids.length === 1 ? newTrackId : c.trackId,
+        };
+      }),
+    }));
+  },
+
   trimClipLeft: (clipId, newStartTime) => {
     set((state) => ({
       clips: state.clips.map((c) => {
         if (c.id !== clipId) return c;
         const minAllowedStart =
-          c.type === 'video' || c.type === 'audio'
+          (c.type === 'video' || c.type === 'audio') && !c.frozen
             ? Math.max(0, c.startTime - c.sourceStart / c.speed)
             : 0;
-        const clampedStart = clamp(newStartTime, minAllowedStart, c.startTime + c.duration - 0.15);
+        const clampedStart = clamp(newStartTime, minAllowedStart, c.startTime + c.duration - 0.1);
         const delta = clampedStart - c.startTime;
-        const newSourceStart = Math.max(0, c.sourceStart + delta * c.speed);
-        const newDuration = Math.max(0.15, c.duration - delta);
+        const newSourceStart = c.frozen ? c.sourceStart : Math.max(0, c.sourceStart + delta * c.speed);
+        const newDuration = Math.max(0.1, c.duration - delta);
         return {
           ...c,
           startTime: clampedStart,
@@ -493,25 +616,28 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       clips: state.clips.map((c) => {
         if (c.id !== clipId) return c;
         const maxDur =
-          c.type === 'video' || c.type === 'audio'
-            ? Math.max(0.15, (c.sourceDuration - c.sourceStart) / c.speed)
-            : 300;
+          (c.type === 'video' || c.type === 'audio') && !c.frozen
+            ? Math.max(0.1, (c.sourceDuration - c.sourceStart) / c.speed)
+            : 600;
         return {
           ...c,
-          duration: clamp(newDuration, 0.15, maxDur),
+          duration: clamp(newDuration, 0.1, maxDur),
         };
       }),
     }));
   },
 
   splitClipAtPlayhead: (clipId) => {
+    get().splitClipAtTime(get().currentTime, clipId);
+  },
+
+  splitClipAtTime: (t, clipId) => {
     const state = get();
     const targetId = clipId ?? state.selectedClipId;
-    const t = state.currentTime;
 
     const candidates = targetId
-      ? state.clips.filter((c) => c.id === targetId && t > c.startTime + 0.08 && t < c.startTime + c.duration - 0.08)
-      : state.clips.filter((c) => t > c.startTime + 0.08 && t < c.startTime + c.duration - 0.08);
+      ? state.clips.filter((c) => c.id === targetId && t > c.startTime + 0.06 && t < c.startTime + c.duration - 0.06)
+      : state.clips.filter((c) => t > c.startTime + 0.06 && t < c.startTime + c.duration - 0.06);
 
     if (candidates.length === 0) {
       state.notify('Bölmek için oynatma çubuğunu klibin içine getirin.', 'info');
@@ -530,58 +656,673 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         ...clip,
         duration: splitOffset,
         transitionOut: null,
+        groupId: null,
       };
       const rightClip: TimelineClip = {
         ...structuredClone(clip),
         id: createId('clip'),
         startTime: t,
         duration: clip.duration - splitOffset,
-        sourceStart: clip.sourceStart + splitOffset * clip.speed,
+        sourceStart: clip.frozen ? clip.sourceStart : clip.sourceStart + splitOffset * clip.speed,
         transitionIn: null,
+        groupId: null,
       };
       newClips.splice(idx, 1, leftClip, rightClip);
       lastCreatedId = rightClip.id;
     }
 
-    set({ clips: newClips, selectedClipId: lastCreatedId ?? state.selectedClipId });
+    set({
+      clips: newClips,
+      selectedClipId: lastCreatedId ?? state.selectedClipId,
+      selectedClipIds: lastCreatedId ? [lastCreatedId] : state.selectedClipIds,
+    });
+  },
+
+  trimStartToPlayhead: (clipId) => {
+    const state = get();
+    const t = state.currentTime;
+    const targetId = clipId ?? state.selectedClipId;
+    const clip = targetId
+      ? state.clips.find((c) => c.id === targetId)
+      : state.clips.find((c) => t > c.startTime + 0.06 && t < c.startTime + c.duration - 0.06);
+
+    if (!clip || t <= clip.startTime + 0.05 || t >= clip.startTime + clip.duration - 0.05) {
+      state.notify('Soldakini silmek için oynatma çubuğu klibin içinde olmalı.', 'info');
+      return;
+    }
+
+    state.pushHistory();
+    const cutAmt = t - clip.startTime;
+    const useRipple = state.rippleMode;
+
+    set((s) => ({
+      clips: s.clips.map((c) => {
+        if (c.id === clip.id) {
+          return {
+            ...c,
+            startTime: useRipple ? clip.startTime : t,
+            duration: Math.max(0.1, c.duration - cutAmt),
+            sourceStart: c.frozen ? c.sourceStart : c.sourceStart + cutAmt * c.speed,
+          };
+        }
+        if (useRipple && c.trackId === clip.trackId && c.startTime > clip.startTime) {
+          return { ...c, startTime: Math.max(0, c.startTime - cutAmt) };
+        }
+        return c;
+      }),
+      currentTime: useRipple ? clip.startTime : t,
+    }));
+    state.notify('Sol kısım kırpıldı.', 'success');
+  },
+
+  trimEndToPlayhead: (clipId) => {
+    const state = get();
+    const t = state.currentTime;
+    const targetId = clipId ?? state.selectedClipId;
+    const clip = targetId
+      ? state.clips.find((c) => c.id === targetId)
+      : state.clips.find((c) => t > c.startTime + 0.06 && t < c.startTime + c.duration - 0.06);
+
+    if (!clip || t <= clip.startTime + 0.05 || t >= clip.startTime + clip.duration - 0.05) {
+      state.notify('Sağdakini silmek için oynatma çubuğu klibin içinde olmalı.', 'info');
+      return;
+    }
+
+    state.pushHistory();
+    const oldEnd = clip.startTime + clip.duration;
+    const cutAmt = oldEnd - t;
+    const useRipple = state.rippleMode;
+
+    set((s) => ({
+      clips: s.clips.map((c) => {
+        if (c.id === clip.id) {
+          return { ...c, duration: Math.max(0.1, t - c.startTime) };
+        }
+        if (useRipple && c.trackId === clip.trackId && c.startTime >= oldEnd - 0.02) {
+          return { ...c, startTime: Math.max(0, c.startTime - cutAmt) };
+        }
+        return c;
+      }),
+    }));
+    state.notify('Sağ kısım kırpıldı.', 'success');
   },
 
   deleteClip: (clipId, ripple) => {
     const state = get();
-    const id = clipId ?? state.selectedClipId;
-    if (!id) return;
-    const target = state.clips.find((c) => c.id === id);
-    if (!target) return;
+    const ids = clipId ? [clipId] : resolveTargetIds(state);
+    state.deleteClips(ids, ripple);
+  },
+
+  deleteClips: (clipIds, ripple) => {
+    const state = get();
+    const ids = resolveTargetIds(state, clipIds);
+    if (ids.length === 0) return;
+
+    const idSet = new Set(ids);
+    const targets = state.clips.filter((c) => idSet.has(c.id));
+    if (targets.length === 0) return;
 
     state.pushHistory();
     const useRipple = ripple ?? state.rippleMode;
-    let remaining = state.clips.filter((c) => c.id !== id);
+    let remaining = state.clips.filter((c) => !idSet.has(c.id));
+
     if (useRipple) {
-      remaining = remaining.map((c) =>
-        c.trackId === target.trackId && c.startTime >= target.startTime + target.duration - 0.01
-          ? { ...c, startTime: Math.max(0, c.startTime - target.duration) }
-          : c
-      );
+      // Shift clips to the left per track for each deleted clip
+      const sortedTargets = [...targets].sort((a, b) => b.startTime - a.startTime);
+      for (const target of sortedTargets) {
+        remaining = remaining.map((c) =>
+          c.trackId === target.trackId && c.startTime >= target.startTime + target.duration - 0.02
+            ? { ...c, startTime: Math.max(0, c.startTime - target.duration) }
+            : c
+        );
+      }
     }
+
     set({
       clips: remaining,
-      selectedClipId: state.selectedClipId === id ? null : state.selectedClipId,
+      selectedClipId: null,
+      selectedClipIds: [],
     });
   },
 
   duplicateClip: (clipId) => {
     const state = get();
+    const ids = clipId ? [clipId] : resolveTargetIds(state);
+    if (ids.length === 0) return;
+    const targets = state.clips.filter((c) => ids.includes(c.id));
+    if (targets.length === 0) return;
+
+    state.pushHistory();
+    const maxEnd = targets.reduce((m, c) => Math.max(m, c.startTime + c.duration), 0);
+    const minStart = targets.reduce((m, c) => Math.min(m, c.startTime), Infinity);
+    const shift = maxEnd - minStart + 0.05;
+    const newGroupId = targets.length > 1 ? createId('grp') : null;
+
+    const copies: TimelineClip[] = targets.map((t) => ({
+      ...structuredClone(t),
+      id: createId('clip'),
+      startTime: t.startTime + shift,
+      groupId: newGroupId,
+    }));
+
+    set({
+      clips: [...state.clips, ...copies],
+      selectedClipId: copies[copies.length - 1].id,
+      selectedClipIds: copies.map((c) => c.id),
+    });
+  },
+
+  copyClips: (clipIds) => {
+    const state = get();
+    const ids = resolveTargetIds(state, clipIds);
+    if (ids.length === 0) return;
+    const targets = state.clips.filter((c) => ids.includes(c.id)).map((c) => structuredClone(c));
+    set({ clipboardClips: targets });
+    state.notify(`${targets.length} klip kopyalandı.`, 'info');
+  },
+
+  cutClips: (clipIds) => {
+    const state = get();
+    const ids = resolveTargetIds(state, clipIds);
+    if (ids.length === 0) return;
+    state.copyClips(ids);
+    state.deleteClips(ids, state.rippleMode);
+  },
+
+  pasteClips: (atTime) => {
+    const state = get();
+    if (state.clipboardClips.length === 0) {
+      state.notify('Panoda yapıştırılacak klip yok.', 'info');
+      return;
+    }
+    state.pushHistory();
+    const baseTime = atTime ?? state.currentTime;
+    const minStart = state.clipboardClips.reduce((m, c) => Math.min(m, c.startTime), Infinity);
+    const pasted: TimelineClip[] = state.clipboardClips.map((c) => ({
+      ...structuredClone(c),
+      id: createId('clip'),
+      startTime: Math.max(0, baseTime + (c.startTime - minStart)),
+      groupId: null,
+    }));
+
+    set({
+      clips: [...state.clips, ...pasted],
+      selectedClipId: pasted[pasted.length - 1].id,
+      selectedClipIds: pasted.map((c) => c.id),
+    });
+    state.notify(`${pasted.length} klip yapıştırıldı.`, 'success');
+  },
+
+  toggleClipReverse: (clipIds) => {
+    const state = get();
+    const ids = resolveTargetIds(state, clipIds);
+    if (ids.length === 0) return;
+    state.pushHistory();
+    const idSet = new Set(ids);
+    let nextRev = false;
+    set((s) => ({
+      clips: s.clips.map((c) => {
+        if (!idSet.has(c.id)) return c;
+        nextRev = !c.reversed;
+        return { ...c, reversed: !c.reversed };
+      }),
+    }));
+    state.notify(nextRev ? 'Klip ters çevrildi (Geri Oynatma aktif).' : 'Normal oynatma yönüne dönüldü.', 'success');
+  },
+
+  toggleClipFlipH: (clipIds) => {
+    const state = get();
+    const ids = resolveTargetIds(state, clipIds);
+    if (ids.length === 0) return;
+    state.pushHistory();
+    const idSet = new Set(ids);
+    let active = false;
+    set((s) => ({
+      clips: s.clips.map((c) => {
+        if (!idSet.has(c.id)) return c;
+        active = !c.transform.flipH;
+        return { ...c, transform: { ...c.transform, flipH: !c.transform.flipH } };
+      }),
+    }));
+    state.notify(active ? 'Yatay aynalama (Mirror) uygulandı.' : 'Yatay aynalama kaldırıldı.', 'success');
+  },
+
+  toggleClipFlipV: (clipIds) => {
+    const state = get();
+    const ids = resolveTargetIds(state, clipIds);
+    if (ids.length === 0) return;
+    state.pushHistory();
+    const idSet = new Set(ids);
+    set((s) => ({
+      clips: s.clips.map((c) =>
+        idSet.has(c.id) ? { ...c, transform: { ...c.transform, flipV: !c.transform.flipV } } : c
+      ),
+    }));
+    state.notify('Dikey çevirme uygulandı.', 'success');
+  },
+
+  rotateClip90: (clipIds) => {
+    const state = get();
+    const ids = resolveTargetIds(state, clipIds);
+    if (ids.length === 0) return;
+    state.pushHistory();
+    const idSet = new Set(ids);
+    set((s) => ({
+      clips: s.clips.map((c) => {
+        if (!idSet.has(c.id)) return c;
+        const nextRot = ((c.transform.rotation + 90 + 180) % 360) - 180;
+        return { ...c, transform: { ...c.transform, rotation: nextRot === -180 ? 180 : nextRot } };
+      }),
+    }));
+    state.notify('90° döndürüldü.', 'success');
+  },
+
+  fitClipToCanvas: (clipId) => {
+    const state = get();
     const id = clipId ?? state.selectedClipId;
     if (!id) return;
-    const target = state.clips.find((c) => c.id === id);
-    if (!target) return;
     state.pushHistory();
-    const copy: TimelineClip = {
-      ...structuredClone(target),
-      id: createId('clip'),
-      startTime: target.startTime + target.duration + 0.05,
+    set((s) => ({
+      clips: s.clips.map((c) =>
+        c.id === id
+          ? {
+              ...c,
+              transform: {
+                ...c.transform,
+                x: 0,
+                y: 0,
+                scale: 1,
+                rotation: 0,
+              },
+            }
+          : c
+      ),
+    }));
+    state.notify('Klip tuvale ortalandı ve sıfırlandı.', 'info');
+  },
+
+  toggleClipMute: (clipIds) => {
+    const state = get();
+    const ids = resolveTargetIds(state, clipIds);
+    if (ids.length === 0) return;
+    state.pushHistory();
+    const idSet = new Set(ids);
+    let mutedNow = false;
+    set((s) => ({
+      clips: s.clips.map((c) => {
+        if (!idSet.has(c.id)) return c;
+        mutedNow = !c.audio.muted;
+        return { ...c, audio: { ...c.audio, muted: !c.audio.muted } };
+      }),
+    }));
+    state.notify(mutedNow ? 'Klip sesi kapatıldı.' : 'Klip sesi açıldı.', 'info');
+  },
+
+  toggleClipDisabled: (clipIds) => {
+    const state = get();
+    const ids = resolveTargetIds(state, clipIds);
+    if (ids.length === 0) return;
+    state.pushHistory();
+    const idSet = new Set(ids);
+    let disabledNow = false;
+    set((s) => ({
+      clips: s.clips.map((c) => {
+        if (!idSet.has(c.id)) return c;
+        disabledNow = !c.disabled;
+        return { ...c, disabled: !c.disabled };
+      }),
+    }));
+    state.notify(disabledNow ? 'Klip devre dışı bırakıldı.' : 'Klip etkinleştirildi.', 'info');
+  },
+
+  setClipSpeed: (clipId, speed) => {
+    const clamped = clamp(speed, 0.25, 8);
+    get().pushHistory();
+    set((s) => ({
+      clips: s.clips.map((c) => {
+        if (c.id !== clipId) return c;
+        const nextDur = Math.max(0.15, (c.duration * c.speed) / clamped);
+        return { ...c, speed: clamped, duration: nextDur };
+      }),
+    }));
+    get().notify(`Hız ${clamped}x olarak ayarlandı.`, 'success');
+  },
+
+  extractAudioFromClip: (clipId) => {
+    const state = get();
+    const id = clipId ?? state.selectedClipId;
+    if (!id) return;
+    const clip = state.clips.find((c) => c.id === id);
+    if (!clip || clip.type !== 'video' || !clip.assetId) {
+      state.notify('Ses ayırmak için bir video klibi seçin.', 'info');
+      return;
+    }
+
+    state.pushHistory();
+    let audioTrack = state.tracks.find((t) => t.type === 'audio');
+    if (!audioTrack) {
+      const tid = state.addTrack('audio');
+      audioTrack = get().tracks.find((t) => t.id === tid)!;
+    }
+
+    const audioClip: TimelineClip = createBaseClip({
+      id: createId('aud'),
+      trackId: audioTrack.id,
+      assetId: clip.assetId,
+      type: 'audio',
+      name: `${clip.name} (Ses)`,
+      startTime: clip.startTime,
+      duration: clip.duration,
+      sourceStart: clip.sourceStart,
+      sourceDuration: clip.sourceDuration,
+      speed: clip.speed,
+      reversed: clip.reversed,
+      audio: { ...clip.audio, muted: false },
+    });
+
+    set((s) => ({
+      clips: [
+        ...s.clips.map((c) => (c.id === clip.id ? { ...c, audio: { ...c.audio, muted: true } } : c)),
+        audioClip,
+      ],
+      selectedClipId: audioClip.id,
+      selectedClipIds: [audioClip.id],
+      inspectorTab: 'audio',
+    }));
+    state.notify('Ses videodan başarıyla ayrıldı!', 'success');
+  },
+
+  freezeFrameAtPlayhead: (clipId) => {
+    const state = get();
+    const id = clipId ?? state.selectedClipId;
+    if (!id) return;
+    const clip = state.clips.find((c) => c.id === id);
+    if (!clip || clip.type !== 'video') {
+      state.notify('Kare dondurmak için bir video klibi seçin.', 'info');
+      return;
+    }
+
+    const t = clamp(state.currentTime, clip.startTime, clip.startTime + clip.duration);
+    const localOffset = t - clip.startTime;
+    const freezeDur = 3.0;
+    const freezeSourceTime = clip.reversed
+      ? Math.max(0, clip.sourceStart + clip.duration * clip.speed - localOffset * clip.speed)
+      : clip.sourceStart + localOffset * clip.speed;
+
+    state.pushHistory();
+
+    const freezeClip: TimelineClip = {
+      ...structuredClone(clip),
+      id: createId('freeze'),
+      name: `${clip.name} (Dondurulmuş)`,
+      startTime: t,
+      duration: freezeDur,
+      sourceStart: freezeSourceTime,
+      frozen: true,
+      reversed: false,
+      groupId: null,
+      audio: { ...clip.audio, muted: true },
     };
-    set({ clips: [...state.clips, copy], selectedClipId: copy.id });
+
+    const nextClips: TimelineClip[] = [];
+    for (const c of state.clips) {
+      if (c.id === clip.id) {
+        if (localOffset > 0.08 && localOffset < clip.duration - 0.08) {
+          // Split into left + freeze + right
+          nextClips.push({ ...c, duration: localOffset, transitionOut: null, groupId: null });
+          nextClips.push(freezeClip);
+          nextClips.push({
+            ...structuredClone(c),
+            id: createId('clip'),
+            startTime: t + freezeDur,
+            duration: clip.duration - localOffset,
+            sourceStart: clip.sourceStart + localOffset * clip.speed,
+            transitionIn: null,
+            groupId: null,
+          });
+        } else {
+          // Append freeze right after clip
+          freezeClip.startTime = clip.startTime + clip.duration;
+          nextClips.push(c, freezeClip);
+        }
+      } else if (c.trackId === clip.trackId && c.startTime >= t - 0.01) {
+        nextClips.push({ ...c, startTime: c.startTime + freezeDur });
+      } else {
+        nextClips.push(c);
+      }
+    }
+
+    set({
+      clips: nextClips,
+      selectedClipId: freezeClip.id,
+      selectedClipIds: [freezeClip.id],
+    });
+    state.notify('3 saniyelik dondurulmuş kare eklendi!', 'success');
+  },
+
+  mergeClips: (clipIds) => {
+    const state = get();
+    let ids = resolveTargetIds(state, clipIds);
+
+    // If only 1 clip is selected, automatically find the immediate right neighbor on the same track
+    if (ids.length === 1) {
+      const single = state.clips.find((c) => c.id === ids[0]);
+      if (single) {
+        const rightNeighbor = state.clips
+          .filter((c) => c.id !== single.id && c.trackId === single.trackId && c.startTime >= single.startTime + single.duration - 0.5)
+          .sort((a, b) => a.startTime - b.startTime)[0];
+        if (rightNeighbor) {
+          ids = [single.id, rightNeighbor.id];
+        }
+      }
+    }
+
+    if (ids.length < 2) {
+      state.notify('Birleştirmek için en az 2 klip seçin (Ctrl+Tık) veya yan yana klip bulundurun.', 'info');
+      return;
+    }
+
+    const targets = state.clips
+      .filter((c) => ids.includes(c.id))
+      .sort((a, b) => a.startTime - b.startTime);
+
+    if (targets.length < 2) return;
+
+    // Check if all selected clips are contiguous segments of the SAME media on the same track
+    const first = targets[0];
+    const sameTrack = targets.every((c) => c.trackId === first.trackId);
+    const sameAsset =
+      Boolean(first.assetId) &&
+      targets.every(
+        (c) =>
+          c.assetId === first.assetId &&
+          c.type === first.type &&
+          Math.abs(c.speed - first.speed) < 0.01 &&
+          c.reversed === first.reversed &&
+          !c.frozen
+      );
+
+    let sourceContinuous = sameTrack && sameAsset;
+    if (sourceContinuous) {
+      for (let i = 1; i < targets.length; i++) {
+        const prev = targets[i - 1];
+        const curr = targets[i];
+        const expectedSrc = prev.sourceStart + prev.duration * prev.speed;
+        if (Math.abs(curr.sourceStart - expectedSrc) > 0.25) {
+          sourceContinuous = false;
+          break;
+        }
+      }
+    }
+
+    state.pushHistory();
+
+    if (sourceContinuous) {
+      // Seamless true single-clip merge!
+      const totalDur = targets.reduce((sum, c) => sum + c.duration, 0);
+      const merged: TimelineClip = {
+        ...structuredClone(first),
+        duration: totalDur,
+        transitionOut: targets[targets.length - 1].transitionOut,
+        groupId: null,
+      };
+      const removeSet = new Set(targets.map((c) => c.id));
+      set({
+        clips: [...state.clips.filter((c) => !removeSet.has(c.id)), merged],
+        selectedClipId: merged.id,
+        selectedClipIds: [merged.id],
+      });
+      state.notify(`${targets.length} parça tek klipte birleştirildi!`, 'success');
+      return;
+    }
+
+    // Otherwise: snap clips tightly end-to-end (if same track) and bind into a Compound Group
+    const groupId = createId('grp');
+    const targetIds = new Set(targets.map((c) => c.id));
+    const newStartMap = new Map<string, number>();
+
+    if (sameTrack) {
+      let cursor = first.startTime;
+      for (const t of targets) {
+        newStartMap.set(t.id, cursor);
+        cursor += t.duration;
+      }
+    }
+
+    set({
+      clips: state.clips.map((c) =>
+        targetIds.has(c.id)
+          ? {
+              ...c,
+              startTime: newStartMap.has(c.id) ? newStartMap.get(c.id)! : c.startTime,
+              groupId,
+            }
+          : c
+      ),
+      selectedClipId: first.id,
+      selectedClipIds: targets.map((c) => c.id),
+    });
+    state.notify(
+      sameTrack
+        ? `${targets.length} klip boşluksuz bitiştirildi ve gruplandı!`
+        : `${targets.length} klip bileşik grup olarak bağlandı!`,
+      'success'
+    );
+  },
+
+  ungroupClips: (clipIds) => {
+    const state = get();
+    const ids = resolveTargetIds(state, clipIds);
+    if (ids.length === 0) return;
+    const expanded = expandGroupMemberIds(state.clips, ids);
+    const idSet = new Set(expanded);
+    state.pushHistory();
+    set((s) => ({
+      clips: s.clips.map((c) => (idSet.has(c.id) ? { ...c, groupId: null } : c)),
+    }));
+    state.notify('Klip grubu çözüldü.', 'info');
+  },
+
+  closeGapOnTrack: (trackId, atTime) => {
+    const state = get();
+    const laneClips = state.clips
+      .filter((c) => c.trackId === trackId)
+      .sort((a, b) => a.startTime - b.startTime);
+
+    const prevEnd = laneClips
+      .filter((c) => c.startTime + c.duration <= atTime + 0.02)
+      .reduce((max, c) => Math.max(max, c.startTime + c.duration), 0);
+
+    const nextClip = laneClips.find((c) => c.startTime > atTime - 0.02);
+    if (!nextClip) {
+      state.notify('Bu noktadan sonra kapatılacak boşluk yok.', 'info');
+      return;
+    }
+
+    const gap = nextClip.startTime - prevEnd;
+    if (gap <= 0.02) return;
+
+    state.pushHistory();
+    set((s) => ({
+      clips: s.clips.map((c) =>
+        c.trackId === trackId && c.startTime >= nextClip.startTime - 0.01
+          ? { ...c, startTime: Math.max(0, c.startTime - gap) }
+          : c
+      ),
+    }));
+    state.notify(`${gap.toFixed(2)}s boşluk kapatıldı.`, 'success');
+  },
+
+  copyClipAttributes: (clipId) => {
+    const state = get();
+    const id = clipId ?? state.selectedClipId;
+    if (!id) return;
+    const clip = state.clips.find((c) => c.id === id);
+    if (!clip) return;
+    set({
+      copiedAttributes: {
+        transform: structuredClone(clip.transform),
+        adjustments: structuredClone(clip.adjustments),
+        filterId: clip.filterId,
+        filterIntensity: clip.filterIntensity,
+        effects: structuredClone(clip.effects),
+        audio: structuredClone(clip.audio),
+      },
+    });
+    state.notify('Klip özellikleri (renk, efekt, ses, dönüştürme) kopyalandı.', 'info');
+  },
+
+  pasteClipAttributes: (clipIds) => {
+    const state = get();
+    if (!state.copiedAttributes) {
+      state.notify('Önce bir klipten "Özellikleri Kopyala" yapın.', 'info');
+      return;
+    }
+    const ids = resolveTargetIds(state, clipIds);
+    if (ids.length === 0) return;
+    const idSet = new Set(ids);
+    const attrs = state.copiedAttributes;
+    state.pushHistory();
+    set((s) => ({
+      clips: s.clips.map((c) =>
+        idSet.has(c.id)
+          ? {
+              ...c,
+              transform: structuredClone(attrs.transform),
+              adjustments: structuredClone(attrs.adjustments),
+              filterId: attrs.filterId,
+              filterIntensity: attrs.filterIntensity,
+              effects: structuredClone(attrs.effects),
+              audio: structuredClone(attrs.audio),
+            }
+          : c
+      ),
+    }));
+    state.notify('Özellikler yapıştırıldı!', 'success');
+  },
+
+  replaceClipMedia: (clipId, asset) => {
+    const state = get();
+    state.pushHistory();
+    set((s) => ({
+      clips: s.clips.map((c) =>
+        c.id === clipId
+          ? {
+              ...c,
+              assetId: asset.id,
+              name: asset.name,
+              type: asset.type,
+              sourceStart: 0,
+              sourceDuration: asset.type === 'image' ? Math.max(5, c.duration) : Math.max(0.5, asset.duration || 5),
+              duration:
+                asset.type === 'image'
+                  ? c.duration
+                  : Math.min(c.duration, Math.max(0.5, (asset.duration || 5) / c.speed)),
+            }
+          : c
+      ),
+    }));
+    state.notify(`Klip "${asset.name}" ile değiştirildi.`, 'success');
   },
 
   applySilenceCutToClip: (clipId, silentIntervals) => {
@@ -589,7 +1330,6 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const target = state.clips.find((c) => c.id === clipId);
     if (!target || silentIntervals.length === 0) return;
 
-    // Build speech segments within clip's source window [sourceStart, sourceStart + duration * speed]
     const winStart = target.sourceStart;
     const winEnd = target.sourceStart + target.duration * target.speed;
     const sorted = [...silentIntervals]
@@ -626,6 +1366,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         startTime: timelineCursor,
         duration: dur,
         sourceStart: seg.start,
+        groupId: null,
       };
       timelineCursor += dur;
       return c;
@@ -635,6 +1376,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     set((s) => ({
       clips: [...s.clips.filter((c) => c.id !== clipId), ...generatedClips],
       selectedClipId: generatedClips[0].id,
+      selectedClipIds: [generatedClips[0].id],
     }));
     state.notify(
       `Sessizlikler kesildi! ${generatedClips.length} akıcı parça oluşturuldu (${removedTotal.toFixed(1)}s boşluk temizlendi).`,
@@ -680,6 +1422,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       currentTime: 0,
       isPlaying: false,
       selectedClipId: null,
+      selectedClipIds: [],
       historyPast: [],
       historyFuture: [],
     });
@@ -697,6 +1440,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       currentTime: 0,
       isPlaying: false,
       selectedClipId: null,
+      selectedClipIds: [],
       historyPast: [],
       historyFuture: [],
     });
@@ -707,7 +1451,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     set((s) => ({ toasts: [...s.toasts.slice(-3), { id, text, type }] }));
     setTimeout(() => {
       get().dismissToast(id);
-    }, 4200);
+    }, 3600);
   },
 
   dismissToast: (id) =>

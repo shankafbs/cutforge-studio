@@ -1,30 +1,45 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, Download, FolderOpen, Sparkles, X } from 'lucide-react';
+import { CheckCircle2, Download, Film, FolderOpen, Sparkles, X } from 'lucide-react';
 import { useEditorStore } from '../store/editorStore';
-import { ExportSettings } from '../types/editor';
+import { ExportPlatformPreset, ExportSettings } from '../types/editor';
+import { ASPECT_RATIOS, EXPORT_PLATFORM_PRESETS } from '../utils/presets';
 
 export const ExportModal: React.FC = () => {
   const showExportModal = useEditorStore((s) => s.showExportModal);
   const setShowExportModal = useEditorStore((s) => s.setShowExportModal);
   const projectName = useEditorStore((s) => s.projectName);
   const aspectRatio = useEditorStore((s) => s.aspectRatio);
+  const setAspectRatio = useEditorStore((s) => s.setAspectRatio);
   const mediaAssets = useEditorStore((s) => s.mediaAssets);
   const tracks = useEditorStore((s) => s.tracks);
   const clips = useEditorStore((s) => s.clips);
   const getTotalDuration = useEditorStore((s) => s.getTotalDuration);
   const notify = useEditorStore((s) => s.notify);
 
+  const [selectedPresetId, setSelectedPresetId] = useState<string>('instagram_reels');
   const [format, setFormat] = useState<ExportSettings['format']>('mp4');
   const [resolution, setResolution] = useState<ExportSettings['resolution']>('1080p');
-  const [fps, setFps] = useState<ExportSettings['fps']>(30);
-  const [quality, setQuality] = useState<ExportSettings['quality']>('high');
+  const [customWidth, setCustomWidth] = useState<number>(1080);
+  const [customHeight, setCustomHeight] = useState<number>(1920);
+  const [fps, setFps] = useState<ExportSettings['fps']>(60);
+  const [quality, setQuality] = useState<ExportSettings['quality']>('ultra');
   const [codec, setCodec] = useState<ExportSettings['codec']>('libx264');
+  const [audioBitrate, setAudioBitrate] = useState<ExportSettings['audioBitrate']>('320k');
   const [includeAudio, setIncludeAudio] = useState(true);
 
   const [exporting, setExporting] = useState(false);
   const [progress, setProgress] = useState(0);
   const [statusText, setStatusText] = useState('');
   const [completedPath, setCompletedPath] = useState<string | null>(null);
+
+  // Auto-pick best matching platform preset when opening the modal based on current project aspect ratio
+  useEffect(() => {
+    if (!showExportModal) return;
+    const match =
+      EXPORT_PLATFORM_PRESETS.find((p) => p.aspectRatioId === aspectRatio.id) ||
+      EXPORT_PLATFORM_PRESETS[0];
+    applyPreset(match, false);
+  }, [showExportModal]);
 
   useEffect(() => {
     if (!window.cutforge) return;
@@ -35,9 +50,50 @@ export const ExportModal: React.FC = () => {
     return unsub;
   }, []);
 
+  const applyPreset = (preset: ExportPlatformPreset, syncCanvas = true) => {
+    setSelectedPresetId(preset.id);
+    setFormat(preset.format);
+    setResolution(preset.resolution);
+    setCustomWidth(preset.width);
+    setCustomHeight(preset.height);
+    setFps(preset.fps);
+    setQuality(preset.quality);
+    setCodec(preset.codec);
+    setAudioBitrate(preset.audioBitrate);
+    if (syncCanvas) {
+      const ar = ASPECT_RATIOS.find((a) => a.id === preset.aspectRatioId);
+      if (ar && ar.id !== aspectRatio.id) {
+        setAspectRatio(ar);
+      }
+    }
+  };
+
   if (!showExportModal) return null;
 
   const totalDur = getTotalDuration();
+  const activePreset = EXPORT_PLATFORM_PRESETS.find((p) => p.id === selectedPresetId);
+
+  // Recalculate dimensions when user manually switches resolution while keeping current orientation
+  const handleResolutionChange = (nextRes: ExportSettings['resolution']) => {
+    setResolution(nextRes);
+    const shortEdge = nextRes === '4k' ? 2160 : nextRes === '2k' ? 1440 : 1080;
+    const isLandscape = customWidth >= customHeight;
+    if (isLandscape) {
+      const h = shortEdge;
+      const w = Math.round((shortEdge * customWidth) / Math.max(1, customHeight));
+      setCustomWidth(w - (w % 2));
+      setCustomHeight(h);
+    } else {
+      const w = shortEdge;
+      const h = Math.round((shortEdge * customHeight) / Math.max(1, customWidth));
+      setCustomWidth(w);
+      setCustomHeight(h - (h % 2));
+    }
+  };
+
+  const qualityMbpsMult = quality === 'master' ? 1.45 : quality === 'ultra' ? 1.0 : 0.72;
+  const baseMbps = activePreset ? activePreset.estMbps : resolution === '4k' ? 45 : resolution === '2k' ? 26 : 18;
+  const estSizeMb = Math.max(0.5, ((baseMbps * qualityMbpsMult * (fps / 60 + 0.35)) * Math.max(1, totalDur)) / 8);
 
   const handleStartExport = async () => {
     if (clips.length === 0) {
@@ -49,19 +105,24 @@ export const ExportModal: React.FC = () => {
       return;
     }
 
-    const outputPath = await window.cutforge.saveExportDialog(projectName || 'video', format);
+    const presetSlug = activePreset ? `_${activePreset.id}` : '';
+    const outputPath = await window.cutforge.saveExportDialog(`${projectName || 'video'}${presetSlug}`, format);
     if (!outputPath) return;
 
     setExporting(true);
     setProgress(2);
-    setStatusText('FFmpeg render motoru başlatılıyor...');
+    setStatusText('Pro FFmpeg render motoru başlatılıyor...');
     setCompletedPath(null);
 
     try {
       const result = await window.cutforge.exportVideo({
         project: {
           projectName,
-          aspectRatio,
+          aspectRatio: {
+            ...aspectRatio,
+            width: customWidth,
+            height: customHeight,
+          },
           fps,
           mediaAssets,
           tracks,
@@ -70,18 +131,22 @@ export const ExportModal: React.FC = () => {
         },
         settings: {
           outputPath,
+          platformPresetId: selectedPresetId,
           format,
           resolution,
+          customWidth,
+          customHeight,
           fps,
           quality,
           codec,
+          audioBitrate,
           includeAudio,
         },
       });
 
       if (result.success && result.outputPath) {
         setProgress(100);
-        setStatusText('Dışa aktarma tamamlandı! Filigransız 100% Pro kalite.');
+        setStatusText('Dışa aktarma tamamlandı! Platforma yüklemeye hazır Pro kalite.');
         setCompletedPath(result.outputPath);
         notify('Video başarıyla dışa aktarıldı!', 'success');
       } else {
@@ -101,8 +166,8 @@ export const ExportModal: React.FC = () => {
       style={{
         position: 'fixed',
         inset: 0,
-        background: 'rgba(0, 0, 0, 0.72)',
-        backdropFilter: 'blur(4px)',
+        background: 'rgba(0, 0, 0, 0.76)',
+        backdropFilter: 'blur(6px)',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
@@ -111,29 +176,34 @@ export const ExportModal: React.FC = () => {
     >
       <div
         style={{
-          width: 460,
-          background: '#161920',
-          border: '1px solid #2b3140',
-          borderRadius: 12,
+          width: 650,
+          maxWidth: '94vw',
+          maxHeight: '92vh',
+          background: '#151820',
+          border: '1px solid #2c3242',
+          borderRadius: 14,
           overflow: 'hidden',
-          boxShadow: '0 24px 60px rgba(0,0,0,0.65)',
+          display: 'flex',
+          flexDirection: 'column',
+          boxShadow: '0 28px 70px rgba(0,0,0,0.72)',
         }}
       >
         {/* Header */}
         <div
           style={{
-            padding: '12px 16px',
-            borderBottom: '1px solid #242936',
+            padding: '13px 18px',
+            borderBottom: '1px solid #232836',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
+            background: '#11141b',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Download size={16} color="#00d4e5" />
-            <span style={{ fontWeight: 700, fontSize: 14 }}>Dışa Aktar</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+            <Download size={17} color="#00d4e5" />
+            <span style={{ fontWeight: 700, fontSize: 15 }}>Pro Dışa Aktar</span>
             <span className="badge-free-pro">
-              <Sparkles size={9} /> FİLİGRANSIZ 4K
+              <Sparkles size={9} /> FİLİGRANSIZ • BT.709 • 4K 60FPS
             </span>
           </div>
           <button
@@ -146,21 +216,72 @@ export const ExportModal: React.FC = () => {
         </div>
 
         {/* Body */}
-        <div style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+        <div style={{ padding: 16, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {/* Platform Presets Grid */}
+          <div>
+            <div style={{ fontSize: 11, fontWeight: 700, color: '#9aa2b1', marginBottom: 8, letterSpacing: '0.3px' }}>
+              PLATFORM UYUMLU HAZIR AYARLAR (YÜKSEK KALİTE)
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
+              {EXPORT_PLATFORM_PRESETS.map((preset) => {
+                const isSelected = selectedPresetId === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    disabled={exporting}
+                    onClick={() => applyPreset(preset, true)}
+                    style={{
+                      textAlign: 'left',
+                      padding: '9px 10px',
+                      borderRadius: 9,
+                      border: isSelected ? `1.5px solid ${preset.accentColor}` : '1px solid #272d3a',
+                      background: isSelected
+                        ? `linear-gradient(135deg, ${preset.accentColor}22, #181c26)`
+                        : '#1a1e27',
+                      cursor: exporting ? 'not-allowed' : 'pointer',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 4,
+                      transition: 'all 0.12s',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
+                      <span style={{ fontWeight: 700, fontSize: 12, color: '#f1f4f9' }}>{preset.name}</span>
+                      <span
+                        style={{
+                          fontSize: 9,
+                          fontWeight: 800,
+                          padding: '1px 5px',
+                          borderRadius: 4,
+                          background: `${preset.accentColor}28`,
+                          color: preset.accentColor,
+                          border: `1px solid ${preset.accentColor}55`,
+                        }}
+                      >
+                        {preset.badge}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: 10, color: '#8f98a8', lineHeight: 1.3 }}>{preset.subtitle}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Fine-tune Pro Settings (No low-quality options) */}
+          <div className="panel-card" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10 }}>
             <div>
               <label style={{ fontSize: 11, color: '#9aa2b1', display: 'block', marginBottom: 4 }}>Çözünürlük</label>
               <select
                 className="input-dark"
                 value={resolution}
                 disabled={exporting}
-                onChange={(e) => setResolution(e.target.value as ExportSettings['resolution'])}
+                onChange={(e) => handleResolutionChange(e.target.value as ExportSettings['resolution'])}
               >
-                <option value="480p">480p (SD)</option>
-                <option value="720p">720p (HD)</option>
-                <option value="1080p">1080p (Full HD)</option>
-                <option value="2k">2K (QHD Pro)</option>
-                <option value="4k">4K (Ultra HD Pro)</option>
+                <option value="1080p">1080p Full HD (Pro)</option>
+                <option value="2k">2K QHD (1440p Pro)</option>
+                <option value="4k">4K Ultra HD (2160p Pro)</option>
               </select>
             </div>
 
@@ -173,8 +294,22 @@ export const ExportModal: React.FC = () => {
                 onChange={(e) => setFps(Number(e.target.value) as 24 | 30 | 60)}
               >
                 <option value={24}>24 FPS (Sinema)</option>
-                <option value={30}>30 FPS (Standart)</option>
-                <option value={60}>60 FPS (Akıcı Pro)</option>
+                <option value={30}>30 FPS (Akış / Feed)</option>
+                <option value={60}>60 FPS (Akıcı Reels / 4K)</option>
+              </select>
+            </div>
+
+            <div>
+              <label style={{ fontSize: 11, color: '#9aa2b1', display: 'block', marginBottom: 4 }}>Kalite Profili</label>
+              <select
+                className="input-dark"
+                value={quality}
+                disabled={exporting}
+                onChange={(e) => setQuality(e.target.value as ExportSettings['quality'])}
+              >
+                <option value="high">Yüksek Kalite (CRF 17)</option>
+                <option value="ultra">Stüdyo Ultra (CRF 14 • Önerilen)</option>
+                <option value="master">Master Kayıpsıza Yakın (CRF 11)</option>
               </select>
             </div>
 
@@ -186,30 +321,11 @@ export const ExportModal: React.FC = () => {
                 disabled={exporting}
                 onChange={(e) => setFormat(e.target.value as ExportSettings['format'])}
               >
-                <option value="mp4">MP4 (En Uyumlu)</option>
-                <option value="mov">MOV (Yüksek Kalite)</option>
-                <option value="webm">WebM (Web / Hafif)</option>
-                <option value="gif">GIF (Animasyon)</option>
+                <option value="mp4">MP4 (Reels / TikTok / YouTube)</option>
+                <option value="mov">MOV (Apple / Sinema Master)</option>
               </select>
             </div>
 
-            <div>
-              <label style={{ fontSize: 11, color: '#9aa2b1', display: 'block', marginBottom: 4 }}>Kalite / Bitrate</label>
-              <select
-                className="input-dark"
-                value={quality}
-                disabled={exporting}
-                onChange={(e) => setQuality(e.target.value as ExportSettings['quality'])}
-              >
-                <option value="low">Düşük (Küçük Dosya)</option>
-                <option value="medium">Orta (Dengeli)</option>
-                <option value="high">Yüksek (Önerilen)</option>
-                <option value="ultra">Ultra (Kayıpsıza Yakın)</option>
-              </select>
-            </div>
-          </div>
-
-          {(format === 'mp4' || format === 'mov') && (
             <div>
               <label style={{ fontSize: 11, color: '#9aa2b1', display: 'block', marginBottom: 4 }}>Video Kodek</label>
               <select
@@ -218,25 +334,66 @@ export const ExportModal: React.FC = () => {
                 disabled={exporting}
                 onChange={(e) => setCodec(e.target.value as ExportSettings['codec'])}
               >
-                <option value="libx264">H.264 (En Yüksek Uyumluluk / Hızlı)</option>
-                <option value="libx265">H.265 HEVC (Daha Küçük Dosya / 4K Pro)</option>
+                <option value="libx264">H.264 High (En Uyumlu / Net)</option>
+                <option value="libx265">H.265 HEVC (4K Pro / Verimli)</option>
               </select>
             </div>
-          )}
 
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
-              <input
-                type="checkbox"
-                checked={includeAudio}
-                disabled={exporting || format === 'gif'}
-                onChange={(e) => setIncludeAudio(e.target.checked)}
-              />
-              <span>Sesi Dahil Et (AAC 192 kbps)</span>
-            </label>
-            <span style={{ fontSize: 11, color: '#8f98a8' }}>
-              Süre: <strong style={{ color: '#eef0f4' }}>{totalDur.toFixed(1)} sn</strong>
-            </span>
+            <div>
+              <label style={{ fontSize: 11, color: '#9aa2b1', display: 'block', marginBottom: 4 }}>Ses Kalitesi</label>
+              <select
+                className="input-dark"
+                value={audioBitrate}
+                disabled={exporting || !includeAudio}
+                onChange={(e) => setAudioBitrate(e.target.value as '256k' | '320k')}
+              >
+                <option value="320k">AAC 320 kbps • 48 kHz (Stüdyo)</option>
+                <option value="256k">AAC 256 kbps • 48 kHz (Yüksek)</option>
+              </select>
+            </div>
+          </div>
+
+          {/* Technical Output Summary Bar */}
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              padding: '9px 12px',
+              borderRadius: 8,
+              background: '#11141b',
+              border: '1px solid #242a38',
+              fontSize: 11,
+              color: '#a9b2c2',
+              flexWrap: 'wrap',
+              gap: 8,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Film size={14} color="#00d4e5" />
+              <span>
+                Çıktı: <strong style={{ color: '#eef0f4' }}>{customWidth}×{customHeight}</strong> •{' '}
+                <strong style={{ color: '#eef0f4' }}>{fps} FPS</strong> •{' '}
+                <strong style={{ color: '#00d4e5' }}>{codec === 'libx265' ? 'HEVC' : 'H.264 High'}</strong> • BT.709
+              </span>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={includeAudio}
+                  disabled={exporting}
+                  onChange={(e) => setIncludeAudio(e.target.checked)}
+                />
+                <span>Ses Dahil</span>
+              </label>
+              <span>
+                Süre: <strong style={{ color: '#eef0f4' }}>{totalDur.toFixed(1)}s</strong>
+              </span>
+              <span>
+                ~<strong style={{ color: '#eef0f4' }}>{estSizeMb.toFixed(1)} MB</strong>
+              </span>
+            </div>
           </div>
 
           {/* Progress Area */}
@@ -265,7 +422,7 @@ export const ExportModal: React.FC = () => {
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
-                padding: '8px 10px',
+                padding: '9px 12px',
                 borderRadius: 8,
                 background: 'rgba(46, 196, 182, 0.14)',
                 border: '1px solid rgba(46, 196, 182, 0.4)',
@@ -288,12 +445,12 @@ export const ExportModal: React.FC = () => {
         {/* Footer */}
         <div
           style={{
-            padding: '12px 16px',
-            borderTop: '1px solid #242936',
+            padding: '12px 18px',
+            borderTop: '1px solid #232836',
             display: 'flex',
             justifyContent: 'flex-end',
             gap: 8,
-            background: '#12141a',
+            background: '#11141b',
           }}
         >
           {exporting ? (
@@ -311,7 +468,7 @@ export const ExportModal: React.FC = () => {
           )}
           <button className="btn-primary" disabled={exporting} onClick={handleStartExport}>
             <Download size={14} />
-            {exporting ? 'İşleniyor...' : 'Dışa Aktarmayı Başlat'}
+            {exporting ? 'Render Ediliyor...' : 'Yüksek Kalitede Dışa Aktar'}
           </button>
         </div>
       </div>

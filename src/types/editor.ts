@@ -22,6 +22,7 @@ export interface MediaAsset {
   fps?: number;
   size: number;
   thumbnailUrl?: string;
+  thumbnails?: string[]; // filmstrip thumbnails for timeline
   waveform?: number[]; // normalized 0..1 amplitude peaks
   hasAudio?: boolean;
 }
@@ -117,6 +118,8 @@ export interface TimelineClip {
   speed: number; // 0.25 to 8.0
   reversed: boolean;
   frozen: boolean;
+  disabled?: boolean;
+  groupId?: string | null;
   colorTag?: string;
 
   transform: TransformSettings;
@@ -152,12 +155,34 @@ export interface AISettings {
 
 export interface ExportSettings {
   outputPath: string;
-  format: 'mp4' | 'webm' | 'mov' | 'gif';
-  resolution: '480p' | '720p' | '1080p' | '2k' | '4k';
+  platformPresetId?: string;
+  format: 'mp4' | 'mov';
+  resolution: '1080p' | '2k' | '4k';
+  customWidth?: number;
+  customHeight?: number;
   fps: 24 | 30 | 60;
-  quality: 'low' | 'medium' | 'high' | 'ultra';
-  codec: 'libx264' | 'libx265' | 'libvpx-vp9';
+  quality: 'high' | 'ultra' | 'master';
+  codec: 'libx264' | 'libx265';
+  audioBitrate: '256k' | '320k';
   includeAudio: boolean;
+}
+
+export interface ExportPlatformPreset {
+  id: string;
+  name: string;
+  subtitle: string;
+  badge: string;
+  accentColor: string;
+  aspectRatioId: string;
+  width: number;
+  height: number;
+  resolution: ExportSettings['resolution'];
+  fps: ExportSettings['fps'];
+  format: ExportSettings['format'];
+  codec: ExportSettings['codec'];
+  quality: ExportSettings['quality'];
+  audioBitrate: ExportSettings['audioBitrate'];
+  estMbps: number;
 }
 
 export interface EditorProject {

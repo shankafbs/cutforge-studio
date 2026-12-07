@@ -1,12 +1,12 @@
 import { app, BrowserWindow, dialog, ipcMain, protocol, shell } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
-import { Readable } from 'node:stream';
 import {
   cancelActiveExport,
   checkFfmpegAvailable,
   detectSilence,
   exportProjectWithFfmpeg,
+  extractVideoFilmstrip,
   generateWindowsTTS,
   listWindowsVoices,
   probeMediaFile,
@@ -56,6 +56,63 @@ function getMimeType(filePath: string): string {
   return map[ext] || 'application/octet-stream';
 }
 
+function createSafeFileReadableStream(filePath: string, start?: number, end?: number): ReadableStream<Uint8Array> {
+  let nodeStream: fs.ReadStream | null = null;
+  let closed = false;
+
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      nodeStream = fs.createReadStream(
+        filePath,
+        start !== undefined && end !== undefined
+          ? { start, end, highWaterMark: 256 * 1024 }
+          : { highWaterMark: 256 * 1024 }
+      );
+
+      nodeStream.on('data', (chunk: Buffer | string) => {
+        if (closed) return;
+        try {
+          const bytes = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
+          controller.enqueue(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength));
+        } catch {
+          closed = true;
+          nodeStream?.destroy();
+        }
+      });
+
+      nodeStream.on('end', () => {
+        if (closed) return;
+        closed = true;
+        try {
+          controller.close();
+        } catch {
+          // controller already closed
+        }
+      });
+
+      nodeStream.on('error', (err) => {
+        if (closed) return;
+        closed = true;
+        try {
+          controller.error(err);
+        } catch {
+          // ignore if already canceled
+        }
+      });
+    },
+    cancel() {
+      closed = true;
+      if (nodeStream) {
+        nodeStream.destroy();
+        nodeStream = null;
+      }
+    },
+  });
+}
+
+// 8 MB cap on open-ended Range requests keeps 4K video scrubbing instantaneous
+const OPEN_RANGE_CHUNK_BYTES = 8 * 1024 * 1024;
+
 function registerMediaProtocol() {
   protocol.handle('cutforge-media', (request) => {
     const urlObj = new URL(request.url);
@@ -68,43 +125,57 @@ function registerMediaProtocol() {
     const total = stat.size;
     const mime = getMimeType(filePath);
     const range = request.headers.get('range');
+    const isHead = request.method === 'HEAD';
+
+    const baseHeaders: Record<string, string> = {
+      'Accept-Ranges': 'bytes',
+      'Content-Type': mime,
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Expose-Headers': 'Content-Range, Accept-Ranges, Content-Length',
+      'Cache-Control': 'no-cache',
+    };
 
     if (range) {
-      const parts = range.replace(/bytes=/, '').split('-');
-      const start = Math.max(0, parseInt(parts[0], 10) || 0);
-      const rawEnd = parts[1] ? parseInt(parts[1], 10) : total - 1;
-      const end = Math.min(total - 1, Number.isFinite(rawEnd) ? rawEnd : total - 1);
+      const match = range.match(/bytes=(\d*)-(\d*)/);
+      const start = match && match[1] ? Math.max(0, parseInt(match[1], 10)) : 0;
+      const explicitEnd = match && match[2] ? parseInt(match[2], 10) : NaN;
+      const end = Number.isFinite(explicitEnd)
+        ? Math.min(total - 1, explicitEnd)
+        : Math.min(total - 1, start + OPEN_RANGE_CHUNK_BYTES - 1);
+
       if (start > end || start >= total) {
         return new Response('Range Not Satisfiable', {
           status: 416,
-          headers: { 'Content-Range': `bytes */${total}` },
+          headers: { ...baseHeaders, 'Content-Range': `bytes */${total}` },
         });
       }
-      const chunkSize = end - start + 1;
-      const nodeStream = fs.createReadStream(filePath, { start, end });
-      const webStream = Readable.toWeb(nodeStream) as ReadableStream;
 
-      return new Response(webStream, {
-        status: 206,
-        headers: {
-          'Content-Range': `bytes ${start}-${end}/${total}`,
-          'Accept-Ranges': 'bytes',
-          'Content-Length': String(chunkSize),
-          'Content-Type': mime,
-        },
-      });
+      const chunkSize = end - start + 1;
+      const headers = {
+        ...baseHeaders,
+        'Content-Range': `bytes ${start}-${end}/${total}`,
+        'Content-Length': String(chunkSize),
+      };
+
+      if (isHead) {
+        return new Response(null, { status: 206, headers });
+      }
+
+      const webStream = createSafeFileReadableStream(filePath, start, end);
+      return new Response(webStream, { status: 206, headers });
     }
 
-    const nodeStream = fs.createReadStream(filePath);
-    const webStream = Readable.toWeb(nodeStream) as ReadableStream;
-    return new Response(webStream, {
-      status: 200,
-      headers: {
-        'Content-Length': String(total),
-        'Content-Type': mime,
-        'Accept-Ranges': 'bytes',
-      },
-    });
+    const headers = {
+      ...baseHeaders,
+      'Content-Length': String(total),
+    };
+
+    if (isHead) {
+      return new Response(null, { status: 200, headers });
+    }
+
+    const webStream = createSafeFileReadableStream(filePath);
+    return new Response(webStream, { status: 200, headers });
   });
 }
 
@@ -177,6 +248,9 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('media:probe', (_e, filePath: string) => probeMediaFile(filePath));
+  ipcMain.handle('media:filmstrip', (_e, filePath: string, duration: number, count = 8) =>
+    extractVideoFilmstrip(filePath, duration, count)
+  );
   ipcMain.handle('ai:detectSilence', (_e, filePath: string, noiseDb: number, minDuration: number) =>
     detectSilence(filePath, noiseDb, minDuration)
   );

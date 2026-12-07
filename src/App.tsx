@@ -50,10 +50,52 @@ export const App: React.FC = () => {
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
         e.preventDefault();
         state.duplicateClip();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') {
+        if (state.selectedClipIds.length > 0) {
+          e.preventDefault();
+          state.copyClips();
+        }
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'x') {
+        if (state.selectedClipIds.length > 0) {
+          e.preventDefault();
+          state.cutClips();
+        }
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') {
+        if (state.clipboardClips.length > 0) {
+          e.preventDefault();
+          state.pasteClips();
+        }
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+        e.preventDefault();
+        state.selectAllClips();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'g') {
+        e.preventDefault();
+        state.mergeClips();
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
+        if (state.selectedClipIds.length > 0) {
+          e.preventDefault();
+          state.deleteClips(undefined, e.shiftKey ? true : undefined);
+        }
+      } else if (e.key.toLowerCase() === 'q') {
+        e.preventDefault();
+        state.trimStartToPlayhead();
+      } else if (e.key.toLowerCase() === 'w') {
+        e.preventDefault();
+        state.trimEndToPlayhead();
+      } else if (e.key.toLowerCase() === 'r') {
         if (state.selectedClipId) {
           e.preventDefault();
-          state.deleteClip();
+          state.toggleClipReverse();
+        }
+      } else if (e.key.toLowerCase() === 'h') {
+        if (state.selectedClipId) {
+          e.preventDefault();
+          state.toggleClipFlipH();
+        }
+      } else if (e.key.toLowerCase() === 'm') {
+        if (state.selectedClipId) {
+          e.preventDefault();
+          state.toggleClipMute();
         }
       } else if (e.key.toLowerCase() === 'v') {
         state.setToolMode('select');
@@ -61,10 +103,12 @@ export const App: React.FC = () => {
         state.setToolMode('blade');
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault();
-        state.setCurrentTime(Math.max(0, state.currentTime - 1 / state.fps));
+        state.setIsPlaying(false);
+        state.setCurrentTime(Math.max(0, state.currentTime - (e.shiftKey ? 1 : 1 / state.fps)));
       } else if (e.key === 'ArrowRight') {
         e.preventDefault();
-        state.setCurrentTime(state.currentTime + 1 / state.fps);
+        state.setIsPlaying(false);
+        state.setCurrentTime(state.currentTime + (e.shiftKey ? 1 : 1 / state.fps));
       }
     };
 
@@ -112,6 +156,15 @@ export const App: React.FC = () => {
     if (loaded.length > 0) {
       state.addMediaAssets(loaded);
       state.notify(`${loaded.length} dosya sürükle-bırak ile içe aktarıldı!`, 'success');
+      for (const asset of loaded) {
+        if (asset.type === 'video' && window.cutforge?.extractFilmstrip) {
+          window.cutforge.extractFilmstrip(asset.filePath, asset.duration, 8).then((thumbs) => {
+            if (thumbs.length > 0) {
+              useEditorStore.getState().updateMediaAssetThumbnails(asset.id, thumbs);
+            }
+          });
+        }
+      }
     }
   };
 

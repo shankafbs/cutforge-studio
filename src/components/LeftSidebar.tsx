@@ -67,6 +67,15 @@ export const LeftSidebar: React.FC = () => {
       if (loaded.length > 0) {
         addMediaAssets(loaded);
         notify(`${loaded.length} dosya içe aktarıldı.`, 'success');
+        for (const asset of loaded) {
+          if (asset.type === 'video' && window.cutforge.extractFilmstrip) {
+            window.cutforge.extractFilmstrip(asset.filePath, asset.duration, 8).then((thumbs) => {
+              if (thumbs.length > 0) {
+                useEditorStore.getState().updateMediaAssetThumbnails(asset.id, thumbs);
+              }
+            });
+          }
+        }
       }
     } else {
       // Browser fallback
@@ -249,6 +258,13 @@ export const LeftSidebar: React.FC = () => {
                 {mediaAssets.map((asset) => (
                   <div
                     key={asset.id}
+                    draggable
+                    onDragStart={(e) => {
+                      e.dataTransfer.setData('application/x-cutforge-asset', asset.id);
+                      e.dataTransfer.effectAllowed = 'copy';
+                    }}
+                    onDoubleClick={() => addAssetToTimeline(asset)}
+                    title="Zaman çizelgesine sürükleyin veya çift tıklayın"
                     style={{
                       background: '#1b1e25',
                       border: '1px solid #282d38',
@@ -256,6 +272,7 @@ export const LeftSidebar: React.FC = () => {
                       overflow: 'hidden',
                       display: 'flex',
                       flexDirection: 'column',
+                      cursor: 'grab',
                     }}
                   >
                     <div
@@ -270,9 +287,13 @@ export const LeftSidebar: React.FC = () => {
                       }}
                     >
                       {asset.type === 'image' ? (
-                        <img src={asset.url} alt={asset.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                        <img src={asset.url} alt={asset.name} draggable={false} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                       ) : asset.type === 'video' ? (
-                        <video src={asset.url} muted style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                        asset.thumbnailUrl ? (
+                          <img src={asset.thumbnailUrl} alt={asset.name} draggable={false} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                        ) : (
+                          <video src={asset.url} preload="metadata" muted style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                        )
                       ) : (
                         <Music size={24} color="#00d4e5" />
                       )}
