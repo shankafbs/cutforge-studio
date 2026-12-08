@@ -6,6 +6,7 @@ import {
   Maximize,
   Pause,
   Play,
+  RotateCcw,
   SkipBack,
   SkipForward,
   Volume2,
@@ -143,6 +144,7 @@ interface SeekState {
 
 export const VideoPreview: React.FC = () => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const offscreenRef = useRef<HTMLCanvasElement | null>(null);
   const mediaHostRef = useRef<HTMLDivElement | null>(null);
 
@@ -172,12 +174,80 @@ export const VideoPreview: React.FC = () => {
   const togglePlay = useEditorStore((s) => s.togglePlay);
   const setCurrentTime = useEditorStore((s) => s.setCurrentTime);
   const setShowSafeZones = useEditorStore((s) => s.setShowSafeZones);
+  const setSelectedClipId = useEditorStore((s) => s.setSelectedClipId);
+  const pushHistory = useEditorStore((s) => s.pushHistory);
+  const fitClipToCanvas = useEditorStore((s) => s.fitClipToCanvas);
   const updateClip = useEditorStore((s) => s.updateClip);
 
+  // Boolean-only playhead selector so VideoPreview does NOT re-render at 60fps during playback!
+  const isSelectedVisibleAtPlayhead = useEditorStore((s) => {
+    if (!s.selectedClipId) return false;
+    const c = s.clips.find((x) => x.id === s.selectedClipId);
+    if (!c || c.disabled || c.type === 'audio') return false;
+    const tr = s.tracks.find((t) => t.id === c.trackId);
+    if (tr?.hidden) return false;
+    return s.currentTime >= c.startTime - 0.05 && s.currentTime <= c.startTime + c.duration + 0.05;
+  });
+
   const [masterMuted, setMasterMuted] = useState(false);
-  const [draggingCanvas, setDraggingCanvas] = useState(false);
+  const [previewZoom, setPreviewZoom] = useState<number>(1);
+  const [canvasBox, setCanvasBox] = useState<{ left: number; top: number; width: number; height: number }>({
+    left: 0,
+    top: 0,
+    width: 0,
+    height: 0,
+  });
+  const [snapGuides, setSnapGuides] = useState<{ x: boolean; y: boolean }>({ x: false, y: false });
   const [proxyStatus, setProxyStatus] = useState<string | null>(null);
-  const dragStartRef = useRef<{ mx: number; my: number; cx: number; cy: number } | null>(null);
+  const [transformDrag, setTransformDrag] = useState<{
+    mode: 'move' | 'scale-corner' | 'scale-x' | 'scale-y' | 'rotate';
+    handle?: 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
+    clipId: string;
+    startMx: number;
+    startMy: number;
+    centerScreenX: number;
+    centerScreenY: number;
+    initX: number;
+    initY: number;
+    initScale: number;
+    initRotation: number;
+    initDist: number;
+    initAngle: number;
+    canvasW: number;
+    canvasH: number;
+    baseW: number;
+    baseH: number;
+  } | null>(null);
+
+  useEffect(() => {
+    const el = canvasRef.current;
+    const stage = stageRef.current;
+    if (!el || !stage) return;
+    const syncSize = () => {
+      const cr = el.getBoundingClientRect();
+      const sr = stage.getBoundingClientRect();
+      const next = {
+        left: cr.left - sr.left,
+        top: cr.top - sr.top,
+        width: cr.width,
+        height: cr.height,
+      };
+      setCanvasBox((prev) =>
+        Math.abs(prev.left - next.left) < 0.5 &&
+        Math.abs(prev.top - next.top) < 0.5 &&
+        Math.abs(prev.width - next.width) < 0.5 &&
+        Math.abs(prev.height - next.height) < 0.5
+          ? prev
+          : next
+      );
+    };
+    syncSize();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(syncSize);
+    ro.observe(el);
+    ro.observe(stage);
+    return () => ro.disconnect();
+  }, [aspectRatio, previewZoom]);
 
   useEffect(() => {
     masterMutedRef.current = masterMuted;
@@ -1610,49 +1680,251 @@ export const VideoPreview: React.FC = () => {
     };
   }, [isPlaying, drawCanvas, snapshotVideoFrame, syncPausedAtTime, triggerPreviewProxy]);
 
+  /**
+   * Computes the base (unscaled) CSS pixel dimensions of a visual clip inside the rendered canvas.
+   */
+  const getClipBaseBox = useCallback(
+    (clip: TimelineClip, canvasW: number, canvasH: number): { baseW: number; baseH: number } => {
+      if (canvasW <= 0 || canvasH <= 0) return { baseW: 0, baseH: 0 };
+      if (clip.type === 'video' || clip.type === 'image') {
+        let natW = 0;
+        let natH = 0;
+        if (clip.type === 'video') {
+          const el = clipMediaRef.current.get(clip.id);
+          if (el instanceof HTMLVideoElement && el.videoWidth > 0 && el.videoHeight > 0) {
+            natW = el.videoWidth;
+            natH = el.videoHeight;
+          } else {
+            const cached = lastFrameCacheRef.current.get(clip.id);
+            if (cached && cached.width > 0 && cached.height > 0) {
+              natW = cached.width;
+              natH = cached.height;
+            }
+          }
+        } else if (clip.assetId) {
+          const img = imageCacheRef.current.get(clip.assetId);
+          if (img && img.naturalWidth > 0 && img.naturalHeight > 0) {
+            natW = img.naturalWidth;
+            natH = img.naturalHeight;
+          }
+        }
+        if (natW <= 0 || natH <= 0) {
+          const asset = clip.assetId ? mediaAssets.find((a) => a.id === clip.assetId) : undefined;
+          natW = asset?.width || aspectRatio.width;
+          natH = asset?.height || aspectRatio.height;
+        }
+        const fitScale = Math.min(canvasW / Math.max(1, natW), canvasH / Math.max(1, natH));
+        return { baseW: natW * fitScale, baseH: natH * fitScale };
+      }
+
+      // Text / Caption / Sticker box estimate relative to 960px canvas scale
+      const previewLong = 960;
+      const cssScale = Math.max(canvasW, canvasH) / previewLong;
+      const fontSize = (clip.text?.fontSize || 48) * cssScale;
+      const lines = (clip.text?.content || 'Metin').split('\n');
+      const longest = Math.max(1, ...lines.map((l) => l.length));
+      const estW = Math.max(fontSize * 1.4, Math.min(canvasW * 0.92, longest * fontSize * 0.62 + 28));
+      const estH = Math.max(fontSize * 1.35, lines.length * fontSize * 1.3 + 18);
+      return { baseW: estW, baseH: estH };
+    },
+    [mediaAssets, aspectRatio]
+  );
+
+  const startTransformInteraction = (
+    e: React.MouseEvent,
+    clip: TimelineClip,
+    mode: 'move' | 'scale-corner' | 'scale-x' | 'scale-y' | 'rotate',
+    handle?: 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w'
+  ) => {
+    if (e.button !== 0 || !canvasRef.current) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const rect = canvasRef.current.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+
+    pushHistory();
+    const { baseW, baseH } = getClipBaseBox(clip, rect.width, rect.height);
+    const centerScreenX = rect.left + rect.width / 2 + (clip.transform.x / 100) * rect.width;
+    const centerScreenY = rect.top + rect.height / 2 + (clip.transform.y / 100) * rect.height;
+    const initDist = Math.hypot(e.clientX - centerScreenX, e.clientY - centerScreenY);
+    const initAngle = Math.atan2(e.clientY - centerScreenY, e.clientX - centerScreenX);
+
+    setTransformDrag({
+      mode,
+      handle,
+      clipId: clip.id,
+      startMx: e.clientX,
+      startMy: e.clientY,
+      centerScreenX,
+      centerScreenY,
+      initX: clip.transform.x,
+      initY: clip.transform.y,
+      initScale: clip.transform.scale,
+      initRotation: clip.transform.rotation,
+      initDist,
+      initAngle,
+      canvasW: rect.width,
+      canvasH: rect.height,
+      baseW,
+      baseH,
+    });
+  };
+
   const handleCanvasMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    if (!selectedClipId) return;
-    const clip = clips.find((c) => c.id === selectedClipId);
-    if (!clip) return;
-    setDraggingCanvas(true);
-    dragStartRef.current = {
-      mx: e.clientX,
-      my: e.clientY,
-      cx: clip.transform.x,
-      cy: clip.transform.y,
-    };
+    if (e.button !== 0 || !canvasRef.current) return;
+    const st = useEditorStore.getState();
+    const t = st.currentTime;
+
+    // Prefer already-selected visual clip if visible at playhead; otherwise auto-select topmost visible visual clip!
+    let target: TimelineClip | undefined = st.selectedClipId
+      ? st.clips.find(
+          (c) =>
+            c.id === st.selectedClipId &&
+            !c.disabled &&
+            c.type !== 'audio' &&
+            t >= c.startTime - 0.05 &&
+            t <= c.startTime + c.duration + 0.05
+        )
+      : undefined;
+
+    if (!target) {
+      const hiddenTracks = new Set(st.tracks.filter((tr) => tr.hidden).map((tr) => tr.id));
+      const trackOrder = new Map(st.tracks.map((tr, idx) => [tr.id, idx]));
+      const visible = st.clips
+        .filter(
+          (c) =>
+            !c.disabled &&
+            c.type !== 'audio' &&
+            !hiddenTracks.has(c.trackId) &&
+            t >= c.startTime - 0.05 &&
+            t <= c.startTime + c.duration + 0.05
+        )
+        .sort((a, b) => (trackOrder.get(a.trackId) ?? 99) - (trackOrder.get(b.trackId) ?? 99));
+      target = visible[0];
+      if (target) {
+        setSelectedClipId(target.id);
+      }
+    }
+
+    if (!target) return;
+    startTransformInteraction(e, target, 'move');
   };
 
   useEffect(() => {
-    if (!draggingCanvas) return;
+    if (!transformDrag) return;
+    const d = transformDrag;
+
     const handleMove = (e: MouseEvent) => {
-      if (!dragStartRef.current || !selectedClipId || !canvasRef.current) return;
-      const rect = canvasRef.current.getBoundingClientRect();
-      const dxPct = ((e.clientX - dragStartRef.current.mx) / rect.width) * 100;
-      const dyPct = ((e.clientY - dragStartRef.current.my) / rect.height) * 100;
-      updateClip(selectedClipId, (c) => ({
-        ...c,
-        transform: {
-          ...c.transform,
-          x: Math.round((dragStartRef.current!.cx + dxPct) * 10) / 10,
-          y: Math.round((dragStartRef.current!.cy + dyPct) * 10) / 10,
-        },
-      }));
+      if (d.mode === 'move') {
+        const dxPct = ((e.clientX - d.startMx) / Math.max(1, d.canvasW)) * 100;
+        const dyPct = ((e.clientY - d.startMy) / Math.max(1, d.canvasH)) * 100;
+        let nextX = Math.max(-200, Math.min(200, d.initX + dxPct));
+        let nextY = Math.max(-200, Math.min(200, d.initY + dyPct));
+
+        let snapX = false;
+        let snapY = false;
+        if (!e.altKey) {
+          if (Math.abs(nextX) < 1.8) {
+            nextX = 0;
+            snapX = true;
+          }
+          if (Math.abs(nextY) < 1.8) {
+            nextY = 0;
+            snapY = true;
+          }
+        }
+        setSnapGuides({ x: snapX, y: snapY });
+        updateClip(d.clipId, (c) => ({
+          ...c,
+          transform: {
+            ...c.transform,
+            x: Math.round(nextX * 10) / 10,
+            y: Math.round(nextY * 10) / 10,
+          },
+        }));
+      } else if (d.mode === 'scale-corner') {
+        const currDist = Math.hypot(e.clientX - d.centerScreenX, e.clientY - d.centerScreenY);
+        const rawScale = d.initScale * (currDist / Math.max(14, d.initDist));
+        const nextScale = Math.round(Math.max(0.1, Math.min(5, rawScale)) * 1000) / 1000;
+        updateClip(d.clipId, (c) => ({
+          ...c,
+          transform: { ...c.transform, scale: nextScale },
+        }));
+      } else if (d.mode === 'scale-x') {
+        const rad = (d.initRotation * Math.PI) / 180;
+        const sign = d.handle === 'e' ? 1 : -1;
+        const vx = e.clientX - d.centerScreenX;
+        const vy = e.clientY - d.centerScreenY;
+        const proj = (vx * Math.cos(rad) + vy * Math.sin(rad)) * sign;
+        const initHalfW = Math.max(14, (d.baseW * d.initScale) / 2);
+        const rawScale = d.initScale * (Math.max(10, proj) / initHalfW);
+        const nextScale = Math.round(Math.max(0.1, Math.min(5, rawScale)) * 1000) / 1000;
+        updateClip(d.clipId, (c) => ({
+          ...c,
+          transform: { ...c.transform, scale: nextScale },
+        }));
+      } else if (d.mode === 'scale-y') {
+        const rad = (d.initRotation * Math.PI) / 180;
+        const sign = d.handle === 's' ? 1 : -1;
+        const vx = e.clientX - d.centerScreenX;
+        const vy = e.clientY - d.centerScreenY;
+        const proj = (-vx * Math.sin(rad) + vy * Math.cos(rad)) * sign;
+        const initHalfH = Math.max(14, (d.baseH * d.initScale) / 2);
+        const rawScale = d.initScale * (Math.max(10, proj) / initHalfH);
+        const nextScale = Math.round(Math.max(0.1, Math.min(5, rawScale)) * 1000) / 1000;
+        updateClip(d.clipId, (c) => ({
+          ...c,
+          transform: { ...c.transform, scale: nextScale },
+        }));
+      } else if (d.mode === 'rotate') {
+        const currAngle = Math.atan2(e.clientY - d.centerScreenY, e.clientX - d.centerScreenX);
+        let deg = d.initRotation + ((currAngle - d.initAngle) * 180) / Math.PI;
+        while (deg > 180) deg -= 360;
+        while (deg < -180) deg += 360;
+        for (const snapDeg of [-180, -90, 0, 90, 180]) {
+          if (Math.abs(deg - snapDeg) < 3.5) {
+            deg = snapDeg;
+            break;
+          }
+        }
+        updateClip(d.clipId, (c) => ({
+          ...c,
+          transform: { ...c.transform, rotation: Math.round(deg) },
+        }));
+      }
     };
-    const handleUp = () => setDraggingCanvas(false);
+
+    const handleUp = () => {
+      setTransformDrag(null);
+      setSnapGuides({ x: false, y: false });
+    };
+
     window.addEventListener('mousemove', handleMove);
     window.addEventListener('mouseup', handleUp);
     return () => {
       window.removeEventListener('mousemove', handleMove);
       window.removeEventListener('mouseup', handleUp);
     };
-  }, [draggingCanvas, selectedClipId, updateClip]);
+  }, [transformDrag, updateClip]);
 
   const stepFrame = (dir: -1 | 1) => {
     const state = useEditorStore.getState();
     if (state.isPlaying) state.setIsPlaying(false);
     state.setCurrentTime(Math.max(0, state.currentTime + (dir * 1) / state.fps));
   };
+
+  const activeSelectedClip =
+    isSelectedVisibleAtPlayhead && selectedClipId
+      ? clips.find((c) => c.id === selectedClipId) || null
+      : null;
+
+  const isClipTransformed = Boolean(
+    activeSelectedClip &&
+      (Math.abs(activeSelectedClip.transform.scale - 1) > 0.005 ||
+        Math.abs(activeSelectedClip.transform.x) > 0.1 ||
+        Math.abs(activeSelectedClip.transform.y) > 0.1 ||
+        Math.abs(activeSelectedClip.transform.rotation) > 0.1)
+  );
 
   return (
     <section
@@ -1676,12 +1948,75 @@ export const VideoPreview: React.FC = () => {
           background: '#111317',
           fontSize: 11,
           color: '#8f98a8',
+          gap: 8,
         }}
       >
-        <span>
+        <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
           Önizleme ({aspectRatio.width}×{aspectRatio.height} • {fps} FPS)
         </span>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
+          {activeSelectedClip && (
+            <span
+              style={{
+                fontSize: 10,
+                fontFamily: 'monospace',
+                color: '#00d4e5',
+                background: 'rgba(0, 212, 229, 0.1)',
+                border: '1px solid rgba(0, 212, 229, 0.25)',
+                borderRadius: 4,
+                padding: '1px 6px',
+              }}
+              title="Klip ölçeği — Önizleme ekranındaki köşe veya kenarlardan çekiştirerek değiştirebilirsiniz"
+            >
+              {Math.round(activeSelectedClip.transform.scale * 100)}%
+            </span>
+          )}
+          {isClipTransformed && activeSelectedClip && (
+            <button
+              type="button"
+              className="btn-secondary"
+              style={{ padding: '2px 6px', fontSize: 10, gap: 3 }}
+              title="Klibin boyutunu ve konumunu %100 orijinale sıfırla"
+              onClick={() => fitClipToCanvas(activeSelectedClip.id)}
+            >
+              <RotateCcw size={10} /> Sıfırla
+            </button>
+          )}
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              background: '#181c24',
+              border: '1px solid #262c3a',
+              borderRadius: 5,
+              padding: 1,
+            }}
+            title="Önizleme çalışma alanı yakınlaştırması — Videoyu %100'den fazla büyütürken kenar tutamaçlarını görmek için %75 veya %50 seçebilirsiniz"
+          >
+            {[
+              { v: 1, label: 'Sığdır' },
+              { v: 0.75, label: '75%' },
+              { v: 0.5, label: '50%' },
+            ].map((opt) => (
+              <button
+                key={opt.v}
+                type="button"
+                onClick={() => setPreviewZoom(opt.v)}
+                style={{
+                  border: 'none',
+                  borderRadius: 4,
+                  padding: '1px 5px',
+                  fontSize: 9.5,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  background: previewZoom === opt.v ? '#00d4e5' : 'transparent',
+                  color: previewZoom === opt.v ? '#071318' : '#8f98a8',
+                }}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
           <button
             className={`btn-icon ${showSafeZones ? 'active' : ''}`}
             style={{ width: 24, height: 24 }}
@@ -1702,14 +2037,28 @@ export const VideoPreview: React.FC = () => {
       </div>
 
       <div
+        ref={stageRef}
+        onWheel={(e) => {
+          if ((e.ctrlKey || e.metaKey) && activeSelectedClip) {
+            e.preventDefault();
+            const factor = e.deltaY < 0 ? 1.08 : 0.92;
+            const nextScale = Math.round(Math.max(0.1, Math.min(5, activeSelectedClip.transform.scale * factor)) * 1000) / 1000;
+            updateClip(activeSelectedClip.id, (c) => ({
+              ...c,
+              transform: { ...c.transform, scale: nextScale },
+            }));
+          }
+        }}
         style={{
           flex: 1,
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          padding: 14,
+          padding: 18,
           minHeight: 0,
           position: 'relative',
+          overflow: 'hidden',
+          userSelect: 'none',
         }}
       >
         <canvas
@@ -1717,15 +2066,233 @@ export const VideoPreview: React.FC = () => {
           onMouseDown={handleCanvasMouseDown}
           className="checkerboard-bg"
           style={{
-            maxWidth: '100%',
-            maxHeight: '100%',
+            maxWidth: `${previewZoom * 100}%`,
+            maxHeight: `${previewZoom * 100}%`,
             aspectRatio: `${aspectRatio.width} / ${aspectRatio.height}`,
             borderRadius: 6,
             boxShadow: '0 10px 40px rgba(0,0,0,0.65)',
-            border: '1px solid #242834',
-            cursor: selectedClipId ? (draggingCanvas ? 'grabbing' : 'grab') : 'default',
+            border: '1px solid #2b3242',
+            cursor: transformDrag?.mode === 'move' ? 'grabbing' : clips.length > 0 ? 'grab' : 'default',
           }}
         />
+
+        {/* CapCut-Style Interactive Bounding Box, 8 Resize Handles & Rotation Knob */}
+        {activeSelectedClip && canvasBox.width > 10 && canvasBox.height > 10 && (() => {
+          const { baseW, baseH } = getClipBaseBox(activeSelectedClip, canvasBox.width, canvasBox.height);
+          const scale = activeSelectedClip.transform.scale;
+          const boxW = Math.max(24, baseW * scale);
+          const boxH = Math.max(24, baseH * scale);
+          const cx = canvasBox.width / 2 + (activeSelectedClip.transform.x / 100) * canvasBox.width;
+          const cy = canvasBox.height / 2 + (activeSelectedClip.transform.y / 100) * canvasBox.height;
+          const rot = activeSelectedClip.transform.rotation;
+
+          const cornerHandleStyle: React.CSSProperties = {
+            position: 'absolute',
+            width: 11,
+            height: 11,
+            borderRadius: '50%',
+            background: '#ffffff',
+            border: '2px solid #00d4e5',
+            boxShadow: '0 1px 5px rgba(0, 0, 0, 0.85)',
+            pointerEvents: 'auto',
+          };
+
+          const edgeBarStyleH: React.CSSProperties = {
+            position: 'absolute',
+            width: 22,
+            height: 6,
+            borderRadius: 3,
+            background: '#ffffff',
+            border: '1.5px solid #00d4e5',
+            boxShadow: '0 1px 5px rgba(0, 0, 0, 0.85)',
+            pointerEvents: 'auto',
+          };
+
+          const edgeBarStyleV: React.CSSProperties = {
+            position: 'absolute',
+            width: 6,
+            height: 22,
+            borderRadius: 3,
+            background: '#ffffff',
+            border: '1.5px solid #00d4e5',
+            boxShadow: '0 1px 5px rgba(0, 0, 0, 0.85)',
+            pointerEvents: 'auto',
+          };
+
+          return (
+            <div
+              style={{
+                position: 'absolute',
+                left: canvasBox.left,
+                top: canvasBox.top,
+                width: canvasBox.width,
+                height: canvasBox.height,
+                overflow: 'visible',
+                pointerEvents: 'none',
+                zIndex: 15,
+              }}
+            >
+              {/* Magnetic Center Alignment Crosshairs */}
+              {snapGuides.x && (
+                <div
+                  style={{
+                    position: 'absolute',
+                    left: '50%',
+                    top: 0,
+                    bottom: 0,
+                    width: 1,
+                    borderLeft: '1px dashed #00f5d4',
+                    boxShadow: '0 0 8px rgba(0, 245, 212, 0.85)',
+                  }}
+                />
+              )}
+              {snapGuides.y && (
+                <div
+                  style={{
+                    position: 'absolute',
+                    top: '50%',
+                    left: 0,
+                    right: 0,
+                    height: 1,
+                    borderTop: '1px dashed #00f5d4',
+                    boxShadow: '0 0 8px rgba(0, 245, 212, 0.85)',
+                  }}
+                />
+              )}
+
+              {/* Transformed Selection Frame */}
+              <div
+                style={{
+                  position: 'absolute',
+                  left: cx - boxW / 2,
+                  top: cy - boxH / 2,
+                  width: boxW,
+                  height: boxH,
+                  transform: `rotate(${rot}deg)`,
+                  transformOrigin: 'center center',
+                  border: '1.5px solid #00d4e5',
+                  boxShadow: '0 0 0 1px rgba(0,0,0,0.65), inset 0 0 0 1px rgba(0,0,0,0.45)',
+                  pointerEvents: 'none',
+                }}
+              >
+                {/* 4 Corner Handles */}
+                <div
+                  title="Köşeden büyüt / küçült"
+                  onMouseDown={(e) => startTransformInteraction(e, activeSelectedClip, 'scale-corner', 'nw')}
+                  style={{ ...cornerHandleStyle, left: -6, top: -6, cursor: 'nwse-resize' }}
+                />
+                <div
+                  title="Köşeden büyüt / küçült"
+                  onMouseDown={(e) => startTransformInteraction(e, activeSelectedClip, 'scale-corner', 'ne')}
+                  style={{ ...cornerHandleStyle, right: -6, top: -6, cursor: 'nesw-resize' }}
+                />
+                <div
+                  title="Köşeden büyüt / küçült"
+                  onMouseDown={(e) => startTransformInteraction(e, activeSelectedClip, 'scale-corner', 'sw')}
+                  style={{ ...cornerHandleStyle, left: -6, bottom: -6, cursor: 'nesw-resize' }}
+                />
+                <div
+                  title="Köşeden büyüt / küçült"
+                  onMouseDown={(e) => startTransformInteraction(e, activeSelectedClip, 'scale-corner', 'se')}
+                  style={{ ...cornerHandleStyle, right: -6, bottom: -6, cursor: 'nwse-resize' }}
+                />
+
+                {/* 4 Side Edge Handles (CapCut-style left/right/top/bottom stretch-to-zoom pills) */}
+                <div
+                  title="Üst kenardan büyüt / küçült"
+                  onMouseDown={(e) => startTransformInteraction(e, activeSelectedClip, 'scale-y', 'n')}
+                  style={{ ...edgeBarStyleH, top: -4, left: '50%', transform: 'translateX(-50%)', cursor: 'ns-resize' }}
+                />
+                <div
+                  title="Alt kenardan büyüt / küçült"
+                  onMouseDown={(e) => startTransformInteraction(e, activeSelectedClip, 'scale-y', 's')}
+                  style={{ ...edgeBarStyleH, bottom: -4, left: '50%', transform: 'translateX(-50%)', cursor: 'ns-resize' }}
+                />
+                <div
+                  title="Sol kenardan sağa/sola çekiştirerek büyüt / küçült"
+                  onMouseDown={(e) => startTransformInteraction(e, activeSelectedClip, 'scale-x', 'w')}
+                  style={{ ...edgeBarStyleV, left: -4, top: '50%', transform: 'translateY(-50%)', cursor: 'ew-resize' }}
+                />
+                <div
+                  title="Sağ kenardan sağa/sola çekiştirerek büyüt / küçült"
+                  onMouseDown={(e) => startTransformInteraction(e, activeSelectedClip, 'scale-x', 'e')}
+                  style={{ ...edgeBarStyleV, right: -4, top: '50%', transform: 'translateY(-50%)', cursor: 'ew-resize' }}
+                />
+
+                {/* Top Rotation Handle */}
+                <div
+                  style={{
+                    position: 'absolute',
+                    left: '50%',
+                    top: -22,
+                    width: 1.5,
+                    height: 18,
+                    background: '#00d4e5',
+                    transform: 'translateX(-50%)',
+                    pointerEvents: 'none',
+                  }}
+                />
+                <div
+                  title="Döndürmek için sürükleyin"
+                  onMouseDown={(e) => startTransformInteraction(e, activeSelectedClip, 'rotate')}
+                  style={{
+                    position: 'absolute',
+                    left: '50%',
+                    top: -31,
+                    transform: 'translateX(-50%)',
+                    width: 16,
+                    height: 16,
+                    borderRadius: '50%',
+                    background: '#131720',
+                    border: '1.5px solid #00d4e5',
+                    color: '#00d4e5',
+                    fontSize: 10,
+                    fontWeight: 800,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: 'grab',
+                    pointerEvents: 'auto',
+                    boxShadow: '0 2px 6px rgba(0,0,0,0.75)',
+                  }}
+                >
+                  ↻
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+
+        {/* Live Transform HUD Pill while resizing / moving / rotating */}
+        {transformDrag && activeSelectedClip && (
+          <div
+            style={{
+              position: 'absolute',
+              top: 10,
+              left: '50%',
+              transform: 'translateX(-50%)',
+              background: 'rgba(12, 15, 22, 0.94)',
+              border: '1px solid #00d4e5',
+              color: '#e8fbff',
+              padding: '4px 11px',
+              borderRadius: 999,
+              fontSize: 11,
+              fontFamily: 'monospace',
+              fontWeight: 700,
+              pointerEvents: 'none',
+              zIndex: 25,
+              boxShadow: '0 6px 18px rgba(0,0,0,0.65)',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            Ölçek: {Math.round(activeSelectedClip.transform.scale * 100)}% • X:{' '}
+            {activeSelectedClip.transform.x >= 0 ? '+' : ''}
+            {activeSelectedClip.transform.x.toFixed(1)}% • Y:{' '}
+            {activeSelectedClip.transform.y >= 0 ? '+' : ''}
+            {activeSelectedClip.transform.y.toFixed(1)}% • {activeSelectedClip.transform.rotation}°
+          </div>
+        )}
+
         {clips.length === 0 && (
           <div
             style={{

@@ -523,6 +523,8 @@ export const LeftSidebar: React.FC = () => {
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
                     {filteredAssets.map((asset) => {
                       const isPlayingThis = playingSfxId === asset.id;
+                      const usageCount = clips.filter((c) => c.assetId === asset.id).length;
+                      const isAddedToTimeline = usageCount > 0;
                       const previewBars =
                         asset.type === 'audio'
                           ? asset.waveform && asset.waveform.length > 0
@@ -539,10 +541,15 @@ export const LeftSidebar: React.FC = () => {
                             e.dataTransfer.effectAllowed = 'copy';
                           }}
                           onDoubleClick={() => addAssetToTimeline(asset)}
-                          title="Zaman çizelgesine sürükleyin veya çift tıklayın"
+                          title={
+                            isAddedToTimeline
+                              ? `Zaman çizelgesine eklendi (${usageCount} klip) — Tekrar eklemek için sürükleyin veya çift tıklayın`
+                              : 'Zaman çizelgesine sürükleyin veya çift tıklayın'
+                          }
                           style={{
                             background: '#1b1e25',
-                            border: '1px solid #282d38',
+                            border: isAddedToTimeline ? '1.5px solid #10b981' : '1px solid #282d38',
+                            boxShadow: isAddedToTimeline ? '0 0 0 1px rgba(16, 185, 129, 0.22)' : 'none',
                             borderRadius: 8,
                             overflow: 'hidden',
                             display: 'flex',
@@ -645,6 +652,30 @@ export const LeftSidebar: React.FC = () => {
                             >
                               {asset.type === 'video' ? 'VİDEO' : asset.type === 'audio' ? 'SES' : 'RESİM'}
                             </span>
+                            {isAddedToTimeline && (
+                              <span
+                                title={`Zaman çizelgesinde aktif (${usageCount} klip)`}
+                                style={{
+                                  position: 'absolute',
+                                  top: 4,
+                                  right: 27,
+                                  background: '#10b981',
+                                  color: '#042f1c',
+                                  padding: '1px 5px',
+                                  borderRadius: 4,
+                                  fontSize: 8.5,
+                                  fontWeight: 900,
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 2,
+                                  boxShadow: '0 1px 5px rgba(0,0,0,0.65)',
+                                  zIndex: 4,
+                                  pointerEvents: 'none',
+                                }}
+                              >
+                                ✓ {usageCount > 1 ? `×${usageCount}` : 'Eklendi'}
+                              </span>
+                            )}
                             <span
                               style={{
                                 position: 'absolute',
@@ -713,11 +744,33 @@ export const LeftSidebar: React.FC = () => {
                                 whiteSpace: 'nowrap',
                                 overflow: 'hidden',
                                 textOverflow: 'ellipsis',
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: 4,
                               }}
                             >
-                              {asset.name}
+                              {isAddedToTimeline && (
+                                <span
+                                  style={{
+                                    width: 13,
+                                    height: 13,
+                                    borderRadius: '50%',
+                                    background: '#10b981',
+                                    color: '#042f1c',
+                                    fontSize: 8.5,
+                                    fontWeight: 900,
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    flexShrink: 0,
+                                  }}
+                                >
+                                  ✓
+                                </span>
+                              )}
+                              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{asset.name}</span>
                             </div>
-                            <div style={{ fontSize: 10, color: '#7a8394' }}>
+                            <div style={{ fontSize: 10, color: isAddedToTimeline ? '#34d399' : '#7a8394' }}>
                               {asset.type === 'video' ? 'Video' : asset.type === 'audio' ? 'Ses' : 'Resim'} • {formatFileSize(asset.size)}
                             </div>
                           </div>

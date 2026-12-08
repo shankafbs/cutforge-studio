@@ -10,6 +10,7 @@ import {
   EyeOff,
   FlipHorizontal2,
   FlipVertical2,
+  FoldHorizontal,
   Gauge,
   Group,
   Lock,
@@ -145,6 +146,7 @@ export const Timeline: React.FC = () => {
   const deleteClips = useEditorStore((s) => s.deleteClips);
   const duplicateClip = useEditorStore((s) => s.duplicateClip);
   const moveClipsBatch = useEditorStore((s) => s.moveClipsBatch);
+  const compactTrackGaps = useEditorStore((s) => s.compactTrackGaps);
   const trimClipLeft = useEditorStore((s) => s.trimClipLeft);
   const trimClipRight = useEditorStore((s) => s.trimClipRight);
   const toggleClipReverse = useEditorStore((s) => s.toggleClipReverse);
@@ -287,6 +289,8 @@ export const Timeline: React.FC = () => {
     initialStart?: number;
     initialDuration?: number;
     initialStarts?: Record<string, number>;
+    initialTrackSnapshot?: Record<string, { startTime: number; trackId: string }>;
+    initialTrackId?: string;
     initialHeight?: number;
     initialFade?: number;
     initialScrollLeft?: number;
@@ -295,11 +299,16 @@ export const Timeline: React.FC = () => {
   } | null>(null);
 
   const getSnapTime = useCallback(
-    (rawTime: number, excludeIds: Set<string>): { time: number; snappedTo: number | null } => {
+    (
+      rawTime: number,
+      excludeIds: Set<string>,
+      includePlayhead = true
+    ): { time: number; snappedTo: number | null } => {
       if (!snapEnabled) return { time: Math.max(0, rawTime), snappedTo: null };
-      const snapThreshold = 10 / zoom;
+      const snapThreshold = 14 / zoom;
       const st = useEditorStore.getState();
-      const points = [0, st.currentTime, ...st.markers.map((m) => m.time)];
+      const points: number[] = [0, ...st.markers.map((m) => m.time)];
+      if (includePlayhead) points.push(st.currentTime);
       for (const c of st.clips) {
         if (excludeIds.has(c.id)) continue;
         points.push(c.startTime, c.startTime + c.duration);
@@ -344,9 +353,11 @@ export const Timeline: React.FC = () => {
         if (!scrollRef.current) return;
         const rect = scrollRef.current.getBoundingClientRect();
         const x = e.clientX - rect.left + scrollRef.current.scrollLeft;
-        const t = Math.max(0, x / zoom);
-        setCurrentTime(t);
-        setDragTooltip({ x: e.clientX, y: e.clientY - 34, text: formatTimecode(t, fps) });
+        const rawT = Math.max(0, x / zoom);
+        const snap = getSnapTime(rawT, new Set(), false);
+        setSnapGuideTime(snap.snappedTo);
+        setCurrentTime(snap.time);
+        setDragTooltip({ x: e.clientX, y: e.clientY - 34, text: formatTimecode(snap.time, fps) });
         return;
       }
 
@@ -406,8 +417,19 @@ export const Timeline: React.FC = () => {
           }
         }
 
-        moveClipsBatch(dragState.initialStarts, delta, dragState.clipId, targetTrackId);
-        setDragTooltip({ x: e.clientX, y: e.clientY - 34, text: `Başlangıç: ${formatTimecode(finalStart, fps)}` });
+        moveClipsBatch(
+          dragState.initialStarts,
+          delta,
+          dragState.clipId,
+          targetTrackId,
+          dragState.initialTrackSnapshot
+        );
+        const movedNow = useEditorStore.getState().clips.find((c) => c.id === dragState.clipId);
+        setDragTooltip({
+          x: e.clientX,
+          y: e.clientY - 34,
+          text: `Başlangıç: ${formatTimecode(movedNow ? movedNow.startTime : finalStart, fps)}`,
+        });
       } else if (dragState.mode === 'trim-left') {
         const rawStart = (dragState.initialStart ?? 0) + dxSec;
         const snap = getSnapTime(rawStart, new Set([dragState.clipId]));
@@ -488,6 +510,23 @@ export const Timeline: React.FC = () => {
           setSelectedClipIds(hitIds);
         }
       }
+
+      // Auto-close gaps when Ripple Mode (Otomatik Boşluk Kapatma) is enabled after trim or move!
+      const liveState = useEditorStore.getState();
+      if (
+        liveState.rippleMode &&
+        (dragState.mode === 'move' || dragState.mode === 'trim-left' || dragState.mode === 'trim-right') &&
+        dragState.clipId
+      ) {
+        const updatedClip = liveState.clips.find((c) => c.id === dragState.clipId);
+        const tracksToCompact = new Set<string>();
+        if (dragState.initialTrackId) tracksToCompact.add(dragState.initialTrackId);
+        if (updatedClip?.trackId) tracksToCompact.add(updatedClip.trackId);
+        for (const tid of tracksToCompact) {
+          compactTrackGaps(tid, false);
+        }
+      }
+
       setMarquee(null);
       setSnapGuideTime(null);
       setDragTooltip(null);
@@ -500,7 +539,7 @@ export const Timeline: React.FC = () => {
       window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('mouseup', handleMouseUp);
     };
-  }, [dragState, zoom, tracks, clips, fps, marquee, getSnapTime, moveClipsBatch, trimClipLeft, trimClipRight, setCurrentTime, setSelectedClipIds, scrollTimelineTo]);
+  }, [dragState, zoom, tracks, clips, fps, marquee, getSnapTime, moveClipsBatch, compactTrackGaps, trimClipLeft, trimClipRight, setCurrentTime, setSelectedClipIds, scrollTimelineTo]);
 
   const startScrubAtEvent = (e: React.MouseEvent) => {
     if (!scrollRef.current) return;
@@ -663,7 +702,8 @@ export const Timeline: React.FC = () => {
       const preset = SFX_LIBRARY.find((p) => p.id === sfxId);
       if (!preset) return;
       const rect = scrollRef.current.getBoundingClientRect();
-      const dropTime = Math.max(0, (e.clientX - rect.left + scrollRef.current.scrollLeft) / zoom);
+      const rawDropTime = Math.max(0, (e.clientX - rect.left + scrollRef.current.scrollLeft) / zoom);
+      const dropTime = getSnapTime(rawDropTime, new Set()).time;
       const targetAudioTrack = trackType === 'audio' ? trackId : undefined;
       const existing = useEditorStore.getState().mediaAssets.find((a) => a.id === `sfx_${preset.id}`);
       if (existing) {
@@ -713,7 +753,8 @@ export const Timeline: React.FC = () => {
       (asset.type === 'audio' && trackType === 'audio') ||
       ((asset.type === 'video' || asset.type === 'image') && trackType === 'video');
     const rect = scrollRef.current.getBoundingClientRect();
-    const dropTime = Math.max(0, (e.clientX - rect.left + scrollRef.current.scrollLeft) / zoom);
+    const rawDropTime = Math.max(0, (e.clientX - rect.left + scrollRef.current.scrollLeft) / zoom);
+    const dropTime = getSnapTime(rawDropTime, new Set()).time;
     addAssetToTimeline(asset, dropTime, compat ? trackId : undefined);
   };
 
@@ -981,18 +1022,42 @@ export const Timeline: React.FC = () => {
             <Bookmark size={14} />
           </button>
           <button
-            className={`btn-icon ${snapEnabled ? 'active' : ''}`}
-            title="Otomatik Mıknatıs / Hizalama"
+            className={`btn-secondary ${snapEnabled ? 'active' : ''}`}
+            title={
+              snapEnabled
+                ? 'Otomatik Hizalama (Mıknatıs) AÇIK — Klipler ve oynatma çubuğu kenarlara manyetik olarak yapışır'
+                : 'Otomatik Hizalama (Mıknatıs) KAPALI — Açmak için tıklayın'
+            }
             onClick={() => setSnapEnabled(!snapEnabled)}
+            style={{
+              padding: '3px 7px',
+              fontSize: 10,
+              gap: 4,
+              background: snapEnabled ? 'rgba(0, 212, 229, 0.18)' : undefined,
+              borderColor: snapEnabled ? '#00d4e5' : undefined,
+              color: snapEnabled ? '#00d4e5' : '#9aa2b1',
+            }}
           >
-            <Magnet size={14} />
+            <Magnet size={12} /> Hizala
           </button>
           <button
-            className={`btn-icon ${rippleMode ? 'active' : ''}`}
-            title="Otomatik Boşluk Kapatma (Ripple)"
+            className={`btn-secondary ${rippleMode ? 'active' : ''}`}
+            title={
+              rippleMode
+                ? 'Otomatik Boşluk Kapatma AÇIK — Silme, kırpma ve taşıma sonrası boşluklar otomatik kapanır'
+                : 'Otomatik Boşluk Kapatma KAPALI — Açıldığında ana katmandaki boşlukları kapatır'
+            }
             onClick={() => setRippleMode(!rippleMode)}
+            style={{
+              padding: '3px 7px',
+              fontSize: 10,
+              gap: 4,
+              background: rippleMode ? 'rgba(16, 185, 129, 0.2)' : undefined,
+              borderColor: rippleMode ? '#10b981' : undefined,
+              color: rippleMode ? '#34d399' : '#9aa2b1',
+            }}
           >
-            <ArrowLeftToLine size={14} />
+            <FoldHorizontal size={12} /> Boşluk Kapat
           </button>
 
           <div className="tl-sep" />
@@ -1421,8 +1486,11 @@ export const Timeline: React.FC = () => {
                           }
 
                           pushHistory();
+                          const liveClips = useEditorStore.getState().clips;
                           const initialStarts: Record<string, number> = {};
-                          for (const c of useEditorStore.getState().clips) {
+                          const initialTrackSnapshot: Record<string, { startTime: number; trackId: string }> = {};
+                          for (const c of liveClips) {
+                            initialTrackSnapshot[c.id] = { startTime: c.startTime, trackId: c.trackId };
                             if (activeSelection.includes(c.id)) {
                               initialStarts[c.id] = c.startTime;
                             }
@@ -1438,6 +1506,8 @@ export const Timeline: React.FC = () => {
                             startY: e.clientY,
                             initialStart: clip.startTime,
                             initialStarts,
+                            initialTrackSnapshot,
+                            initialTrackId: clip.trackId,
                           });
                         }}
                         style={{
@@ -2066,6 +2136,7 @@ export const Timeline: React.FC = () => {
                               startY: e.clientY,
                               initialStart: clip.startTime,
                               initialDuration: clip.duration,
+                              initialTrackId: clip.trackId,
                             });
                           }}
                           className="clip-trim-handle left"
@@ -2092,6 +2163,7 @@ export const Timeline: React.FC = () => {
                               startY: e.clientY,
                               initialStart: clip.startTime,
                               initialDuration: clip.duration,
+                              initialTrackId: clip.trackId,
                             });
                           }}
                           className="clip-trim-handle right"

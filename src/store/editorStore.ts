@@ -131,7 +131,14 @@ interface EditorState {
   applyTextStyleToAllCaptions: (sourceClipId: string) => void;
   updateClip: (clipId: string, updater: (clip: TimelineClip) => TimelineClip, recordHistory?: boolean) => void;
   moveClip: (clipId: string, newStartTime: number, newTrackId?: string) => void;
-  moveClipsBatch: (initialStarts: Record<string, number>, deltaTime: number, primaryClipId?: string, newTrackId?: string) => void;
+  moveClipsBatch: (
+    initialStarts: Record<string, number>,
+    deltaTime: number,
+    primaryClipId?: string,
+    newTrackId?: string,
+    initialTrackSnapshot?: Record<string, { startTime: number; trackId: string }>
+  ) => void;
+  compactTrackGaps: (trackId?: string, recordHistory?: boolean) => void;
   trimClipLeft: (clipId: string, newStartTime: number) => void;
   trimClipRight: (clipId: string, newDuration: number) => void;
   splitClipAtPlayhead: (clipId?: string) => void;
@@ -266,6 +273,81 @@ function expandGroupMemberIds(clips: TimelineClip[], ids: string[]): string[] {
   return Array.from(idSet);
 }
 
+/**
+ * Guarantees zero overlapping clips on a given track (clips always sit side-by-side).
+ * Clips in `priorityIds` win ties when placed at the exact same startTime.
+ */
+function resolveTrackNoOverlap(
+  clips: TimelineClip[],
+  trackId: string,
+  priorityIds?: Set<string>
+): TimelineClip[] {
+  const lane = clips
+    .filter((c) => c.trackId === trackId)
+    .sort((a, b) => {
+      if (Math.abs(a.startTime - b.startTime) > 0.004) return a.startTime - b.startTime;
+      const aPri = priorityIds?.has(a.id) ? 0 : 1;
+      const bPri = priorityIds?.has(b.id) ? 0 : 1;
+      if (aPri !== bPri) return aPri - bPri;
+      return a.id.localeCompare(b.id);
+    });
+
+  if (lane.length < 2) return clips;
+
+  const adjusted = new Map<string, number>();
+  let cursor = 0;
+  let changed = false;
+
+  for (const c of lane) {
+    const start = Math.max(cursor, Math.max(0, c.startTime));
+    if (Math.abs(start - c.startTime) > 0.0005) {
+      adjusted.set(c.id, Number(start.toFixed(4)));
+      changed = true;
+    }
+    cursor = start + c.duration;
+  }
+
+  if (!changed) return clips;
+  return clips.map((c) => (adjusted.has(c.id) ? { ...c, startTime: adjusted.get(c.id)! } : c));
+}
+
+/**
+ * Closes all gaps on a given track by packing clips tightly side-by-side.
+ * If `anchorAtZero` is true (e.g. main video track), the first clip snaps to 0s;
+ * otherwise the first clip keeps its startTime (or 0 if ripple-deleted from start) and all inter-clip gaps close.
+ */
+function compactTrackClips(
+  clips: TimelineClip[],
+  trackId: string,
+  anchorAtZero = true
+): { clips: TimelineClip[]; closedSeconds: number } {
+  const lane = clips
+    .filter((c) => c.trackId === trackId)
+    .sort((a, b) => a.startTime - b.startTime);
+
+  if (lane.length === 0) return { clips, closedSeconds: 0 };
+
+  const adjusted = new Map<string, number>();
+  let cursor = anchorAtZero ? 0 : Math.max(0, lane[0].startTime);
+  let closedSeconds = 0;
+
+  for (const c of lane) {
+    const nextStart = Number(cursor.toFixed(4));
+    const diff = c.startTime - nextStart;
+    if (Math.abs(diff) > 0.002) {
+      if (diff > 0) closedSeconds += diff;
+      adjusted.set(c.id, nextStart);
+    }
+    cursor = nextStart + c.duration;
+  }
+
+  if (adjusted.size === 0) return { clips, closedSeconds: 0 };
+  return {
+    clips: clips.map((c) => (adjusted.has(c.id) ? { ...c, startTime: adjusted.get(c.id)! } : c)),
+    closedSeconds,
+  };
+}
+
 export const useEditorStore = create<EditorState>((set, get) => ({
   projectName: 'Adsız Proje',
   aspectRatio: ASPECT_RATIOS[0],
@@ -323,8 +405,39 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }
   },
   setZoom: (zoom) => set({ zoom: clamp(zoom, 14, 280) }),
-  setSnapEnabled: (snapEnabled) => set({ snapEnabled }),
-  setRippleMode: (rippleMode) => set({ rippleMode }),
+  setSnapEnabled: (snapEnabled) => {
+    set({ snapEnabled });
+    get().notify(
+      snapEnabled ? 'Otomatik Hizalama (Mıknatıs) AÇIK' : 'Otomatik Hizalama KAPALI',
+      'info'
+    );
+  },
+  setRippleMode: (rippleMode) => {
+    const state = get();
+    if (rippleMode) {
+      // Immediately close existing gaps on the main video track when enabled!
+      const mainTrack =
+        state.tracks.find((t) => t.id === 'track_video_1') ||
+        state.tracks.find((t) => t.type === 'video');
+      if (mainTrack) {
+        const { clips: compacted, closedSeconds } = compactTrackClips(state.clips, mainTrack.id, true);
+        if (closedSeconds > 0.01) {
+          state.pushHistory();
+          set({ rippleMode: true, clips: compacted });
+          state.notify(
+            `Otomatik Boşluk Kapatma AÇIK (${closedSeconds.toFixed(1)} sn boşluk kapatıldı!)`,
+            'success'
+          );
+          return;
+        }
+      }
+      set({ rippleMode: true });
+      state.notify('Otomatik Boşluk Kapatma AÇIK — Silme, kırpma ve taşıma sonrası boşluklar otomatik kapanır.', 'success');
+    } else {
+      set({ rippleMode: false });
+      state.notify('Otomatik Boşluk Kapatma KAPALI', 'info');
+    }
+  },
   setToolMode: (toolMode) => set({ toolMode }),
   setSelectedClipId: (selectedClipId) => {
     const clips = get().clips;
@@ -495,12 +608,18 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       sourceDuration: duration,
     });
 
-    set((s) => ({
-      clips: [...s.clips, clip],
-      selectedClipId: clip.id,
-      selectedClipIds: [clip.id],
-      inspectorTab: asset.type === 'audio' ? 'audio' : 'video',
-    }));
+    set((s) => {
+      let nextClips = resolveTrackNoOverlap([...s.clips, clip], targetTrack!.id, new Set([clip.id]));
+      if (s.rippleMode && targetTrack!.id === 'track_video_1') {
+        nextClips = compactTrackClips(nextClips, targetTrack!.id, true).clips;
+      }
+      return {
+        clips: nextClips,
+        selectedClipId: clip.id,
+        selectedClipIds: [clip.id],
+        inspectorTab: asset.type === 'audio' ? 'audio' : 'video',
+      };
+    });
   },
 
   addTextClip: (textPartial, startTime, duration = 4, name) => {
@@ -524,7 +643,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       text,
     });
     set((s) => ({
-      clips: [...s.clips, clip],
+      clips: resolveTrackNoOverlap([...s.clips, clip], textTrack!.id, new Set([clip.id])),
       selectedClipId: clip.id,
       selectedClipIds: [clip.id],
       inspectorTab: 'text',
@@ -558,7 +677,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       },
     });
     set((s) => ({
-      clips: [...s.clips, clip],
+      clips: resolveTrackNoOverlap([...s.clips, clip], textTrack!.id, new Set([clip.id])),
       selectedClipId: clip.id,
       selectedClipIds: [clip.id],
       inspectorTab: 'video',
@@ -649,77 +768,184 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   moveClip: (clipId, newStartTime, newTrackId) => {
-    set((state) => ({
-      clips: state.clips.map((c) =>
+    set((state) => {
+      const target = state.clips.find((c) => c.id === clipId);
+      if (!target) return state;
+      const destTrackId = newTrackId ?? target.trackId;
+      const moved = state.clips.map((c) =>
         c.id === clipId
           ? {
               ...c,
               startTime: Math.max(0, newStartTime),
-              trackId: newTrackId ?? c.trackId,
+              trackId: destTrackId,
             }
           : c
-      ),
-    }));
+      );
+      return {
+        clips: resolveTrackNoOverlap(moved, destTrackId, new Set([clipId])),
+      };
+    });
   },
 
-  moveClipsBatch: (initialStarts, deltaTime, primaryClipId, newTrackId) => {
+  moveClipsBatch: (initialStarts, deltaTime, primaryClipId, newTrackId, initialTrackSnapshot) => {
     const ids = Object.keys(initialStarts);
     if (ids.length === 0) return;
-    // Prevent any clip in the batch from going below 0s
     let minInitial = Infinity;
     for (const id of ids) {
       if (initialStarts[id] < minInitial) minInitial = initialStarts[id];
     }
     const clampedDelta = Math.max(-minInitial, deltaTime);
+    const movingIdSet = new Set(ids);
 
-    set((state) => ({
-      clips: state.clips.map((c) => {
+    set((state) => {
+      // Restore static clips from initialTrackSnapshot when provided so live drag reordering is 100% reversible
+      const baseClips = initialTrackSnapshot
+        ? state.clips.map((c) => {
+            const snap = initialTrackSnapshot[c.id];
+            if (!snap || movingIdSet.has(c.id)) return c;
+            return { ...c, startTime: snap.startTime, trackId: snap.trackId };
+          })
+        : state.clips;
+
+      // Single-clip CapCut-style non-overlapping placement & reversible live reorder
+      if (ids.length === 1) {
+        const moveId = ids[0];
+        const movingClip = baseClips.find((c) => c.id === moveId);
+        if (!movingClip) return state;
+        const destTrackId = primaryClipId === moveId && newTrackId ? newTrackId : movingClip.trackId;
+        const desiredStart = Math.max(0, initialStarts[moveId] + clampedDelta);
+        const desiredCenter = desiredStart + movingClip.duration / 2;
+
+        const staticOnDest = baseClips
+          .filter((c) => c.trackId === destTrackId && c.id !== moveId)
+          .sort((a, b) => a.startTime - b.startTime);
+
+        const before: TimelineClip[] = [];
+        const after: TimelineClip[] = [];
+        for (const s of staticOnDest) {
+          const sCenter = s.startTime + s.duration / 2;
+          if (sCenter < desiredCenter) before.push(s);
+          else after.push(s);
+        }
+
+        const minStart = before.length > 0 ? before[before.length - 1].startTime + before[before.length - 1].duration : 0;
+        const placedStart = Math.max(minStart, desiredStart);
+
+        const updatedStarts = new Map<string, number>();
+        updatedStarts.set(moveId, Number(placedStart.toFixed(4)));
+
+        let cursor = placedStart + movingClip.duration;
+        for (const s of after) {
+          const nextS = Math.max(cursor, s.startTime);
+          updatedStarts.set(s.id, Number(nextS.toFixed(4)));
+          cursor = nextS + s.duration;
+        }
+
+        return {
+          clips: baseClips.map((c) => {
+            if (c.id === moveId) {
+              return { ...c, startTime: updatedStarts.get(moveId)!, trackId: destTrackId };
+            }
+            if (updatedStarts.has(c.id)) {
+              return { ...c, startTime: updatedStarts.get(c.id)! };
+            }
+            return c;
+          }),
+        };
+      }
+
+      // Multi-clip batch move: move batch and resolve any same-track overlaps cleanly
+      const affectedTracks = new Set<string>();
+      let nextClips = baseClips.map((c) => {
         if (initialStarts[c.id] === undefined) return c;
+        affectedTracks.add(c.trackId);
         return {
           ...c,
-          startTime: Math.max(0, initialStarts[c.id] + clampedDelta),
-          trackId: c.id === primaryClipId && newTrackId && ids.length === 1 ? newTrackId : c.trackId,
+          startTime: Math.max(0, Number((initialStarts[c.id] + clampedDelta).toFixed(4))),
         };
-      }),
-    }));
+      });
+      for (const tid of affectedTracks) {
+        nextClips = resolveTrackNoOverlap(nextClips, tid, movingIdSet);
+      }
+      return { clips: nextClips };
+    });
+  },
+
+  compactTrackGaps: (trackId, recordHistory = false) => {
+    const state = get();
+    const targetTrackId =
+      trackId ||
+      state.tracks.find((t) => t.id === 'track_video_1')?.id ||
+      state.tracks.find((t) => t.type === 'video')?.id;
+    if (!targetTrackId) return;
+
+    const anchorAtZero = targetTrackId === 'track_video_1' || state.rippleMode;
+    const { clips: compacted, closedSeconds } = compactTrackClips(state.clips, targetTrackId, anchorAtZero);
+    if (closedSeconds > 0.004) {
+      if (recordHistory) state.pushHistory();
+      set({ clips: compacted });
+    }
   },
 
   trimClipLeft: (clipId, newStartTime) => {
-    set((state) => ({
-      clips: state.clips.map((c) => {
-        if (c.id !== clipId) return c;
-        const minAllowedStart =
-          (c.type === 'video' || c.type === 'audio') && !c.frozen
-            ? Math.max(0, c.startTime - c.sourceStart / c.speed)
-            : 0;
-        const clampedStart = clamp(newStartTime, minAllowedStart, c.startTime + c.duration - 0.1);
-        const delta = clampedStart - c.startTime;
-        const newSourceStart = c.frozen ? c.sourceStart : Math.max(0, c.sourceStart + delta * c.speed);
-        const newDuration = Math.max(0.1, c.duration - delta);
-        return {
-          ...c,
-          startTime: clampedStart,
-          sourceStart: newSourceStart,
-          duration: newDuration,
-        };
-      }),
-    }));
+    set((state) => {
+      const target = state.clips.find((c) => c.id === clipId);
+      if (!target) return state;
+
+      // Never allow left trim to overlap the preceding clip on the same track
+      const prevEnd = state.clips
+        .filter((c) => c.id !== clipId && c.trackId === target.trackId && c.startTime + c.duration <= target.startTime + 0.02)
+        .reduce((max, c) => Math.max(max, c.startTime + c.duration), 0);
+
+      return {
+        clips: state.clips.map((c) => {
+          if (c.id !== clipId) return c;
+          const mediaMinStart =
+            (c.type === 'video' || c.type === 'audio') && !c.frozen
+              ? Math.max(0, c.startTime - c.sourceStart / c.speed)
+              : 0;
+          const minAllowedStart = Math.max(mediaMinStart, prevEnd);
+          const clampedStart = clamp(newStartTime, minAllowedStart, c.startTime + c.duration - 0.1);
+          const delta = clampedStart - c.startTime;
+          const newSourceStart = c.frozen ? c.sourceStart : Math.max(0, c.sourceStart + delta * c.speed);
+          const newDuration = Math.max(0.1, c.duration - delta);
+          return {
+            ...c,
+            startTime: clampedStart,
+            sourceStart: newSourceStart,
+            duration: newDuration,
+          };
+        }),
+      };
+    });
   },
 
   trimClipRight: (clipId, newDuration) => {
-    set((state) => ({
-      clips: state.clips.map((c) => {
-        if (c.id !== clipId) return c;
-        const maxDur =
-          (c.type === 'video' || c.type === 'audio') && !c.frozen
-            ? Math.max(0.1, (c.sourceDuration - c.sourceStart) / c.speed)
-            : 600;
-        return {
-          ...c,
-          duration: clamp(newDuration, 0.1, maxDur),
-        };
-      }),
-    }));
+    set((state) => {
+      const target = state.clips.find((c) => c.id === clipId);
+      if (!target) return state;
+
+      // Never allow right trim to overlap the following clip on the same track
+      const nextStart = state.clips
+        .filter((c) => c.id !== clipId && c.trackId === target.trackId && c.startTime >= target.startTime + target.duration - 0.02)
+        .reduce((min, c) => Math.min(min, c.startTime), Infinity);
+
+      return {
+        clips: state.clips.map((c) => {
+          if (c.id !== clipId) return c;
+          const mediaMaxDur =
+            (c.type === 'video' || c.type === 'audio') && !c.frozen
+              ? Math.max(0.1, (c.sourceDuration - c.sourceStart) / c.speed)
+              : 600;
+          const neighborMaxDur = Number.isFinite(nextStart) ? Math.max(0.1, nextStart - c.startTime) : 600;
+          const maxDur = Math.min(mediaMaxDur, neighborMaxDur);
+          return {
+            ...c,
+            duration: clamp(newDuration, 0.1, maxDur),
+          };
+        }),
+      };
+    });
   },
 
   splitClipAtPlayhead: (clipId) => {
@@ -862,14 +1088,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     let remaining = state.clips.filter((c) => !idSet.has(c.id));
 
     if (useRipple) {
-      // Shift clips to the left per track for each deleted clip
-      const sortedTargets = [...targets].sort((a, b) => b.startTime - a.startTime);
-      for (const target of sortedTargets) {
-        remaining = remaining.map((c) =>
-          c.trackId === target.trackId && c.startTime >= target.startTime + target.duration - 0.02
-            ? { ...c, startTime: Math.max(0, c.startTime - target.duration) }
-            : c
-        );
+      const affectedTracks = new Set(targets.map((t) => t.trackId));
+      for (const tid of affectedTracks) {
+        remaining = compactTrackClips(remaining, tid, true).clips;
       }
     }
 
@@ -890,7 +1111,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     state.pushHistory();
     const maxEnd = targets.reduce((m, c) => Math.max(m, c.startTime + c.duration), 0);
     const minStart = targets.reduce((m, c) => Math.min(m, c.startTime), Infinity);
-    const shift = maxEnd - minStart + 0.05;
+    const shift = maxEnd - minStart;
     const newGroupId = targets.length > 1 ? createId('grp') : null;
 
     const copies: TimelineClip[] = targets.map((t) => ({
@@ -900,8 +1121,15 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       groupId: newGroupId,
     }));
 
+    const affectedTracks = new Set(copies.map((c) => c.trackId));
+    const copyIdSet = new Set(copies.map((c) => c.id));
+    let nextClips = [...state.clips, ...copies];
+    for (const tid of affectedTracks) {
+      nextClips = resolveTrackNoOverlap(nextClips, tid, copyIdSet);
+    }
+
     set({
-      clips: [...state.clips, ...copies],
+      clips: nextClips,
       selectedClipId: copies[copies.length - 1].id,
       selectedClipIds: copies.map((c) => c.id),
     });
@@ -940,8 +1168,15 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       groupId: null,
     }));
 
+    const affectedTracks = new Set(pasted.map((c) => c.trackId));
+    const pastedIdSet = new Set(pasted.map((c) => c.id));
+    let nextClips = [...state.clips, ...pasted];
+    for (const tid of affectedTracks) {
+      nextClips = resolveTrackNoOverlap(nextClips, tid, pastedIdSet);
+    }
+
     set({
-      clips: [...state.clips, ...pasted],
+      clips: nextClips,
       selectedClipId: pasted[pasted.length - 1].id,
       selectedClipIds: pasted.map((c) => c.id),
     });
@@ -1072,14 +1307,22 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   setClipSpeed: (clipId, speed) => {
     const clamped = clamp(speed, 0.25, 8);
-    get().pushHistory();
-    set((s) => ({
-      clips: s.clips.map((c) => {
+    const state = get();
+    const target = state.clips.find((c) => c.id === clipId);
+    if (!target) return;
+    state.pushHistory();
+    set((s) => {
+      let nextClips = s.clips.map((c) => {
         if (c.id !== clipId) return c;
         const nextDur = Math.max(0.15, (c.duration * c.speed) / clamped);
         return { ...c, speed: clamped, duration: nextDur };
-      }),
-    }));
+      });
+      nextClips = resolveTrackNoOverlap(nextClips, target.trackId, new Set([clipId]));
+      if (s.rippleMode) {
+        nextClips = compactTrackClips(nextClips, target.trackId, target.trackId === 'track_video_1').clips;
+      }
+      return { clips: nextClips };
+    });
     get().notify(`Hız ${clamped}x olarak ayarlandı.`, 'success');
   },
 

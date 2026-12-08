@@ -297,7 +297,7 @@ export const InspectorPanel: React.FC = () => {
                     label="Ölçek (Zoom)"
                     value={clip.transform.scale * 100}
                     min={10}
-                    max={350}
+                    max={500}
                     suffix="%"
                     onChange={(v) =>
                       updateClip(clip.id, (c) => ({ ...c, transform: { ...c.transform, scale: v / 100 } }))
@@ -306,8 +306,8 @@ export const InspectorPanel: React.FC = () => {
                   <SliderRow
                     label="Konum X"
                     value={clip.transform.x}
-                    min={-100}
-                    max={100}
+                    min={-200}
+                    max={200}
                     step={0.5}
                     suffix="%"
                     onChange={(v) => updateClip(clip.id, (c) => ({ ...c, transform: { ...c.transform, x: v } }))}
@@ -315,8 +315,8 @@ export const InspectorPanel: React.FC = () => {
                   <SliderRow
                     label="Konum Y"
                     value={clip.transform.y}
-                    min={-100}
-                    max={100}
+                    min={-200}
+                    max={200}
                     step={0.5}
                     suffix="%"
                     onChange={(v) => updateClip(clip.id, (c) => ({ ...c, transform: { ...c.transform, y: v } }))}
