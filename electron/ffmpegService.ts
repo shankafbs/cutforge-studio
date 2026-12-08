@@ -626,23 +626,59 @@ export function exportProjectWithFfmpeg(
     });
   }
 
+  // Detect true A->B seam transitions between adjacent visual clips on the same track
+  interface SeamExportMeta {
+    id: string;
+    halfD: number;
+    cutT: number;
+    isDip: boolean;
+  }
+  const seamInMap = new Map<string, SeamExportMeta>();
+  const seamOutMap = new Map<string, SeamExportMeta>();
+
+  for (let i = 0; i < visualClips.length - 1; i++) {
+    const a = visualClips[i];
+    const b = visualClips[i + 1];
+    if (a.track.id !== b.track.id) continue;
+    const seamTr = b.clip.transitionIn?.mode === 'seam' ? b.clip.transitionIn : null;
+    if (!seamTr) continue;
+    if (Math.abs(a.clip.startTime + a.clip.duration - b.clip.startTime) > 0.08) continue;
+
+    const halfD = Math.max(
+      0.08,
+      Math.min(Number(seamTr.duration || 0.7) / 2, a.clip.duration * 0.45, b.clip.duration * 0.45)
+    );
+    const isDip = seamTr.id === 'dip_black' || seamTr.id === 'flash_white';
+    const meta: SeamExportMeta = { id: seamTr.id, halfD, cutT: b.clip.startTime, isDip };
+    seamOutMap.set(a.clip.id, meta);
+    seamInMap.set(b.clip.id, meta);
+  }
+
   visualClips.forEach((item, idx) => {
     const { clip, asset } = item;
     const isImg = clip.type === 'image';
     const inIdx = ensureInput(asset.filePath, isImg);
     const vLabel = `vc${idx}`;
 
+    const seamIn = seamInMap.get(clip.id);
+    const seamOut = seamOutMap.get(clip.id);
+    const padStart = seamIn && !seamIn.isDip ? seamIn.halfD : 0;
+    const padEnd = seamOut && !seamOut.isDip ? seamOut.halfD : 0;
+    const effectiveStart = Math.max(0, clip.startTime - padStart);
+    const effectiveEnd = clip.startTime + clip.duration + padEnd;
+    const paddedTotalDur = clip.duration + padStart + padEnd;
+
     const chain: string[] = [];
     const speed = Math.max(0.25, Math.min(8, Number(clip.speed || 1)));
 
     if (isImg) {
-      chain.push(`trim=duration=${clip.duration.toFixed(3)}`, 'setpts=PTS-STARTPTS');
+      chain.push(`trim=duration=${paddedTotalDur.toFixed(3)}`, 'setpts=PTS-STARTPTS');
     } else if (clip.frozen) {
       chain.push(
         `trim=start=${clip.sourceStart.toFixed(3)}:end=${(clip.sourceStart + 0.08).toFixed(3)}`,
         'setpts=PTS-STARTPTS',
-        `tpad=stop_mode=clone:stop_duration=${clip.duration.toFixed(3)}`,
-        `trim=duration=${clip.duration.toFixed(3)}`
+        `tpad=stop_mode=clone:stop_duration=${paddedTotalDur.toFixed(3)}`,
+        `trim=duration=${paddedTotalDur.toFixed(3)}`
       );
     } else {
       const srcEnd = clip.sourceStart + clip.duration * speed;
@@ -650,6 +686,12 @@ export function exportProjectWithFfmpeg(
       chain.push(`setpts=(PTS-STARTPTS)/${speed.toFixed(3)}`);
       if (clip.reversed) {
         chain.push('reverse');
+      }
+      if (padStart > 0 || padEnd > 0) {
+        const tpadOpts: string[] = [];
+        if (padStart > 0) tpadOpts.push(`start_mode=clone:start_duration=${padStart.toFixed(3)}`);
+        if (padEnd > 0) tpadOpts.push(`stop_mode=clone:stop_duration=${padEnd.toFixed(3)}`);
+        chain.push(`tpad=${tpadOpts.join(':')}`, 'setpts=PTS-STARTPTS');
       }
     }
 
@@ -714,8 +756,24 @@ export function exportProjectWithFfmpeg(
       chain.push(`colorchannelmixer=aa=${Math.max(0, opacity).toFixed(2)}`);
     }
 
-    // Transition IN (Fade / Dissolve / Dip to Black / Flash White / Zoom / Blur)
-    if (clip.transitionIn) {
+    // True Seam IN vs Edge Transition IN
+    if (seamIn) {
+      if (seamIn.id === 'flash_white') {
+        chain.push(`fade=t=in:st=0:d=${seamIn.halfD.toFixed(3)}:color=white`);
+      } else if (seamIn.id === 'dip_black') {
+        chain.push(`fade=t=in:st=0:d=${seamIn.halfD.toFixed(3)}:color=black`);
+      } else if (
+        seamIn.id === 'fade' ||
+        seamIn.id === 'dissolve' ||
+        seamIn.id === 'blur' ||
+        seamIn.id === 'zoom_in' ||
+        seamIn.id === 'zoom_out' ||
+        seamIn.id === 'spin'
+      ) {
+        // Pure A->B crossfade over opaque outgoing Clip A (zero black gap!)
+        chain.push(`fade=t=in:st=0:d=${(2 * seamIn.halfD).toFixed(3)}:alpha=1`);
+      }
+    } else if (clip.transitionIn && clip.transitionIn.mode !== 'seam') {
       const d = Math.min(clip.duration * 0.48, Math.max(0.1, Number(clip.transitionIn.duration || 0.5)));
       if (clip.transitionIn.id === 'flash_white') {
         chain.push(`fade=t=in:st=0:d=${d.toFixed(2)}:color=white`);
@@ -733,10 +791,16 @@ export function exportProjectWithFfmpeg(
       }
     }
 
-    // Transition OUT (Fade Out / Dissolve Out / Dip to Black / Flash White / Blur Out)
-    if (clip.transitionOut) {
+    // True Seam OUT (only dip/flash need fade on A; crossfade/slide/wipe keep A opaque underneath!) vs Edge Transition OUT
+    if (seamOut) {
+      if (seamOut.id === 'flash_white' || seamOut.id === 'dip_black') {
+        const stOut = Math.max(0, padStart + clip.duration - seamOut.halfD);
+        const col = seamOut.id === 'flash_white' ? 'white' : 'black';
+        chain.push(`fade=t=out:st=${stOut.toFixed(3)}:d=${seamOut.halfD.toFixed(3)}:color=${col}`);
+      }
+    } else if (clip.transitionOut) {
       const d = Math.min(clip.duration * 0.48, Math.max(0.1, Number(clip.transitionOut.duration || 0.5)));
-      const stOut = Math.max(0, clip.duration - d);
+      const stOut = Math.max(0, padStart + clip.duration - d);
       if (clip.transitionOut.id === 'flash_white') {
         chain.push(`fade=t=out:st=${stOut.toFixed(2)}:d=${d.toFixed(2)}:color=white`);
       } else if (clip.transitionOut.id === 'dip_black') {
@@ -753,30 +817,65 @@ export function exportProjectWithFfmpeg(
       }
     }
 
-    // Shift presentation timestamps to timeline startTime
-    chain.push(`setpts=PTS+${clip.startTime.toFixed(3)}/TB`);
+    // Shift presentation timestamps to effective timeline start
+    chain.push(`setpts=PTS+${effectiveStart.toFixed(3)}/TB`);
 
     filterParts.push(`[${inIdx}:v]${chain.join(',')}[${vLabel}]`);
 
     const offsetX = Math.round(((clip.transform?.x || 0) / 100) * outW);
     const offsetY = Math.round(((clip.transform?.y || 0) / 100) * outH);
     const nextLabel = `ov${idx}`;
-    const startT = clip.startTime.toFixed(3);
-    const endT = (clip.startTime + clip.duration).toFixed(3);
+    const startT = effectiveStart.toFixed(3);
+    const endT = effectiveEnd.toFixed(3);
 
-    // Support Slide transitions directly in FFmpeg overlay x/y expressions!
-    let xExpr = `(W-w)/2+${offsetX}`;
-    let yExpr = `(H-h)/2+${offsetY}`;
-    if (clip.transitionIn && ['slide_left', 'slide_right', 'slide_up', 'slide_down'].includes(clip.transitionIn.id)) {
+    const baseX = `(W-w)/2+${offsetX}`;
+    const baseY = `(H-h)/2+${offsetY}`;
+    let xExpr = baseX;
+    let yExpr = baseY;
+
+    // Outgoing seam push motion (Clip A slides out synchronously while Clip B slides in!)
+    if (seamOut && ['slide_left', 'slide_right', 'slide_up', 'slide_down'].includes(seamOut.id)) {
+      const tOut0 = (seamOut.cutT - seamOut.halfD).toFixed(3);
+      const dOut = (2 * seamOut.halfD).toFixed(3);
+      if (seamOut.id === 'slide_left') {
+        xExpr = `if(gt(t,${tOut0}),${baseX}-W*min(1,(t-${tOut0})/${dOut}),${baseX})`;
+      } else if (seamOut.id === 'slide_right') {
+        xExpr = `if(gt(t,${tOut0}),${baseX}+W*min(1,(t-${tOut0})/${dOut}),${baseX})`;
+      } else if (seamOut.id === 'slide_up') {
+        yExpr = `if(gt(t,${tOut0}),${baseY}-H*min(1,(t-${tOut0})/${dOut}),${baseY})`;
+      } else if (seamOut.id === 'slide_down') {
+        yExpr = `if(gt(t,${tOut0}),${baseY}+H*min(1,(t-${tOut0})/${dOut}),${baseY})`;
+      }
+    }
+
+    // Incoming seam slide/wipe motion (nests cleanly on top of any outgoing motion)
+    if (seamIn && ['slide_left', 'slide_right', 'slide_up', 'slide_down', 'wipe_left', 'wipe_right'].includes(seamIn.id)) {
+      const tIn0 = (seamIn.cutT - seamIn.halfD).toFixed(3);
+      const dIn = (2 * seamIn.halfD).toFixed(3);
+      if (seamIn.id === 'slide_left' || seamIn.id === 'wipe_right') {
+        xExpr = `if(lt(t-${tIn0},${dIn}),${baseX}+W*(1-(t-${tIn0})/${dIn}),${xExpr})`;
+      } else if (seamIn.id === 'slide_right' || seamIn.id === 'wipe_left') {
+        xExpr = `if(lt(t-${tIn0},${dIn}),${baseX}-W*(1-(t-${tIn0})/${dIn}),${xExpr})`;
+      } else if (seamIn.id === 'slide_up') {
+        yExpr = `if(lt(t-${tIn0},${dIn}),${baseY}+H*(1-(t-${tIn0})/${dIn}),${yExpr})`;
+      } else if (seamIn.id === 'slide_down') {
+        yExpr = `if(lt(t-${tIn0},${dIn}),${baseY}-H*(1-(t-${tIn0})/${dIn}),${yExpr})`;
+      }
+    } else if (
+      !seamIn &&
+      clip.transitionIn &&
+      clip.transitionIn.mode !== 'seam' &&
+      ['slide_left', 'slide_right', 'slide_up', 'slide_down'].includes(clip.transitionIn.id)
+    ) {
       const d = Math.min(clip.duration * 0.48, Math.max(0.1, Number(clip.transitionIn.duration || 0.5))).toFixed(3);
       if (clip.transitionIn.id === 'slide_left') {
-        xExpr = `if(lt(t-${startT},${d}),(W-w)/2+${offsetX}+W*(1-(t-${startT})/${d}),(W-w)/2+${offsetX})`;
+        xExpr = `if(lt(t-${startT},${d}),${baseX}+W*(1-(t-${startT})/${d}),${xExpr})`;
       } else if (clip.transitionIn.id === 'slide_right') {
-        xExpr = `if(lt(t-${startT},${d}),(W-w)/2+${offsetX}-W*(1-(t-${startT})/${d}),(W-w)/2+${offsetX})`;
+        xExpr = `if(lt(t-${startT},${d}),${baseX}-W*(1-(t-${startT})/${d}),${xExpr})`;
       } else if (clip.transitionIn.id === 'slide_up') {
-        yExpr = `if(lt(t-${startT},${d}),(H-h)/2+${offsetY}+H*(1-(t-${startT})/${d}),(H-h)/2+${offsetY})`;
+        yExpr = `if(lt(t-${startT},${d}),${baseY}+H*(1-(t-${startT})/${d}),${yExpr})`;
       } else if (clip.transitionIn.id === 'slide_down') {
-        yExpr = `if(lt(t-${startT},${d}),(H-h)/2+${offsetY}-H*(1-(t-${startT})/${d}),(H-h)/2+${offsetY})`;
+        yExpr = `if(lt(t-${startT},${d}),${baseY}-H*(1-(t-${startT})/${d}),${yExpr})`;
       }
     }
 

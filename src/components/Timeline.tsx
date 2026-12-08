@@ -24,11 +24,13 @@ import {
   Unlock,
   Volume2,
   VolumeX,
+  X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
 import { useEditorStore } from '../store/editorStore';
 import { clamp, formatShortTime, formatTimecode } from '../utils/format';
+import { TRANSITION_PRESETS } from '../utils/presets';
 import { SFX_LIBRARY, synthesizeSfxWav } from '../utils/sfxEngine';
 import { TimelineClip } from '../types/editor';
 import { ContextMenuState, TimelineContextMenu } from './TimelineContextMenu';
@@ -90,6 +92,14 @@ const TimelinePlayhead: React.FC<{
   );
 };
 
+interface SeamDescriptor {
+  key: string;
+  trackId: string;
+  leftClip: TimelineClip;
+  rightClip: TimelineClip;
+  cutTime: number;
+}
+
 export const Timeline: React.FC = () => {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const headerScrollRef = useRef<HTMLDivElement | null>(null);
@@ -142,6 +152,9 @@ export const Timeline: React.FC = () => {
   const extractAudioFromClip = useEditorStore((s) => s.extractAudioFromClip);
   const freezeFrameAtPlayhead = useEditorStore((s) => s.freezeFrameAtPlayhead);
   const mergeClips = useEditorStore((s) => s.mergeClips);
+  const applySeamTransition = useEditorStore((s) => s.applySeamTransition);
+  const applyTransitionToAllSeams = useEditorStore((s) => s.applyTransitionToAllSeams);
+  const updateClip = useEditorStore((s) => s.updateClip);
   const pushHistory = useEditorStore((s) => s.pushHistory);
   const getTotalDuration = useEditorStore((s) => s.getTotalDuration);
 
@@ -157,6 +170,35 @@ export const Timeline: React.FC = () => {
   const [snapGuideTime, setSnapGuideTime] = useState<number | null>(null);
   const [dragTooltip, setDragTooltip] = useState<{ x: number; y: number; text: string } | null>(null);
   const [marquee, setMarquee] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
+  const [isDraggingTransition, setIsDraggingTransition] = useState(false);
+  const [dragOverSeamKey, setDragOverSeamKey] = useState<string | null>(null);
+  const [seamPicker, setSeamPicker] = useState<{
+    leftClipId: string;
+    rightClipId: string;
+    trackId: string;
+    cutTime: number;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [seamDurationDraft, setSeamDurationDraft] = useState<number>(0.75);
+
+  useEffect(() => {
+    const clearDrag = () => {
+      setIsDraggingTransition(false);
+      setDragOverSeamKey(null);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSeamPicker(null);
+    };
+    window.addEventListener('dragend', clearDrag);
+    window.addEventListener('drop', clearDrag);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('dragend', clearDrag);
+      window.removeEventListener('drop', clearDrag);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, []);
 
   const [dragState, setDragState] = useState<{
     mode: 'move' | 'trim-left' | 'trim-right' | 'scrub' | 'marquee' | 'resize-height';
@@ -371,8 +413,102 @@ export const Timeline: React.FC = () => {
     setZoom(clamp(Math.floor(availW / dur), 14, 260));
   };
 
-  // Drop media or built-in SFX directly from LeftSidebar onto a specific timeline track & time!
+  const getTrackSeams = useCallback(
+    (trackId: string): SeamDescriptor[] => {
+      const sorted = clips
+        .filter((c) => c.trackId === trackId && (c.type === 'video' || c.type === 'image') && !c.disabled)
+        .sort((a, b) => a.startTime - b.startTime);
+      const out: SeamDescriptor[] = [];
+      for (let i = 0; i < sorted.length - 1; i++) {
+        const leftClip = sorted[i];
+        const rightClip = sorted[i + 1];
+        if (Math.abs(leftClip.startTime + leftClip.duration - rightClip.startTime) <= 0.08) {
+          out.push({
+            key: `${leftClip.id}__${rightClip.id}`,
+            trackId,
+            leftClip,
+            rightClip,
+            cutTime: rightClip.startTime,
+          });
+        }
+      }
+      return out;
+    },
+    [clips]
+  );
+
+  // Drop transition, media, or built-in SFX directly from LeftSidebar onto a specific timeline track & time!
   const handleLaneDrop = async (e: React.DragEvent<HTMLDivElement>, trackId: string, trackType: string) => {
+    const transJson = e.dataTransfer.getData('application/x-cutforge-transition');
+    if (transJson && scrollRef.current) {
+      e.preventDefault();
+      e.stopPropagation();
+      setIsDraggingTransition(false);
+      setDragOverSeamKey(null);
+
+      try {
+        const parsed = JSON.parse(transJson) as { id: string; name: string; duration: number };
+        if (!parsed?.id) return;
+        const rect = scrollRef.current.getBoundingClientRect();
+        const dropX = e.clientX - rect.left + scrollRef.current.scrollLeft;
+        const dropTime = Math.max(0, dropX / zoom);
+
+        // 1. Check nearest seam on this track (within 64px) -> true A->B seam transition!
+        const seams = getTrackSeams(trackId);
+        let bestSeam: SeamDescriptor | null = null;
+        let bestDist = 64;
+        for (const s of seams) {
+          const dist = Math.abs(s.cutTime * zoom - dropX);
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestSeam = s;
+          }
+        }
+        if (bestSeam) {
+          applySeamTransition(bestSeam.leftClip.id, bestSeam.rightClip.id, {
+            id: parsed.id,
+            name: parsed.name,
+            duration: parsed.duration || 0.7,
+            mode: 'seam',
+          });
+          if (!useEditorStore.getState().isPlaying) {
+            setCurrentTime(bestSeam.cutTime);
+          }
+          return;
+        }
+
+        // 2. Fallback: dropped onto a single visual clip (left half = Fade In, right half = Fade Out)
+        const targetClip = clips.find(
+          (c) =>
+            c.trackId === trackId &&
+            (c.type === 'video' || c.type === 'image') &&
+            dropTime >= c.startTime &&
+            dropTime <= c.startTime + c.duration
+        );
+        if (targetClip) {
+          const isLeftHalf = dropTime < targetClip.startTime + targetClip.duration / 2;
+          const dur = Math.min(targetClip.duration * 0.48, Math.max(0.2, Number(parsed.duration || 0.7)));
+          updateClip(
+            targetClip.id,
+            (c) =>
+              isLeftHalf
+                ? { ...c, transitionIn: { id: parsed.id, name: parsed.name, duration: dur, mode: 'edge' } }
+                : { ...c, transitionOut: { id: parsed.id, name: parsed.name, duration: dur, mode: 'edge' } },
+            true
+          );
+          notify(
+            `"${parsed.name}" klibin ${isLeftHalf ? 'girişine' : 'çıkışına'} eklendi!`,
+            'success'
+          );
+        } else {
+          notify('Geçiş eklemek için iki video klibin arasına veya bir klibin üzerine bırakın.', 'info');
+        }
+      } catch {
+        // ignore malformed drag payload
+      }
+      return;
+    }
+
     const sfxId = e.dataTransfer.getData('application/x-cutforge-sfx');
     if (sfxId && scrollRef.current) {
       e.preventDefault();
@@ -939,13 +1075,35 @@ export const Timeline: React.FC = () => {
             {/* Track Lanes */}
             {tracks.map((track) => {
               const trackClips = clips.filter((c) => c.trackId === track.id);
+              const trackSeams = track.type === 'video' ? getTrackSeams(track.id) : [];
               return (
                 <div
                   key={track.id}
                   onDragOver={(e) => {
+                    const types = Array.from(e.dataTransfer.types || []);
+                    if (types.includes('application/x-cutforge-transition')) {
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = 'copy';
+                      if (!isDraggingTransition) setIsDraggingTransition(true);
+                      if (scrollRef.current && trackSeams.length > 0) {
+                        const rect = scrollRef.current.getBoundingClientRect();
+                        const overX = e.clientX - rect.left + scrollRef.current.scrollLeft;
+                        let nearestKey: string | null = null;
+                        let bestDist = 64;
+                        for (const s of trackSeams) {
+                          const dist = Math.abs(s.cutTime * zoom - overX);
+                          if (dist < bestDist) {
+                            bestDist = dist;
+                            nearestKey = s.key;
+                          }
+                        }
+                        if (nearestKey !== dragOverSeamKey) setDragOverSeamKey(nearestKey);
+                      }
+                      return;
+                    }
                     if (
-                      e.dataTransfer.types.includes('application/x-cutforge-asset') ||
-                      e.dataTransfer.types.includes('application/x-cutforge-sfx')
+                      types.includes('application/x-cutforge-asset') ||
+                      types.includes('application/x-cutforge-sfx')
                     ) {
                       e.preventDefault();
                     }
@@ -1247,8 +1405,8 @@ export const Timeline: React.FC = () => {
                           </div>
                         )}
 
-                        {/* Transition In & Out Badges */}
-                        {clip.transitionIn && (
+                        {/* Transition In & Out Badges (edge-only; seam transitions have their own bowtie widget on the cut line) */}
+                        {clip.transitionIn && clip.transitionIn.mode !== 'seam' && (
                           <div
                             title={`Giriş Geçişi: ${clip.transitionIn.name} (${clip.transitionIn.duration.toFixed(2)}s)`}
                             style={{
@@ -1367,6 +1525,145 @@ export const Timeline: React.FC = () => {
                       </div>
                     );
                   })}
+
+                  {/* CapCut-Style Seam Transition Widgets Between Every Pair of Adjacent Visual Clips */}
+                  {trackSeams.map((seam) => {
+                    const activeTr = seam.rightClip.transitionIn?.mode === 'seam' ? seam.rightClip.transitionIn : null;
+                    const preset = activeTr ? TRANSITION_PRESETS.find((p) => p.id === activeTr.id) : null;
+                    const seamX = seam.cutTime * zoom;
+                    const isHotDrop = dragOverSeamKey === seam.key;
+                    const halfD = activeTr
+                      ? Math.min(activeTr.duration / 2, seam.leftClip.duration * 0.45, seam.rightClip.duration * 0.45)
+                      : 0;
+                    const spanW = Math.max(22, halfD * 2 * zoom);
+
+                    return (
+                      <React.Fragment key={seam.key}>
+                        {/* Visual Transition Duration Span Overlay across Clip A & Clip B */}
+                        {activeTr && (
+                          <div
+                            style={{
+                              position: 'absolute',
+                              left: Math.max(0, seamX - spanW / 2),
+                              top: 4,
+                              bottom: 4,
+                              width: spanW,
+                              background:
+                                'linear-gradient(90deg, rgba(0,212,229,0.08), rgba(0,212,229,0.28) 50%, rgba(168,85,247,0.08))',
+                              borderLeft: '1px dashed rgba(0,212,229,0.55)',
+                              borderRight: '1px dashed rgba(168,85,247,0.55)',
+                              borderRadius: 4,
+                              pointerEvents: 'none',
+                              zIndex: 14,
+                            }}
+                          />
+                        )}
+
+                        {/* Interactive Seam Transition Button & Drop Zone */}
+                        <button
+                          type="button"
+                          title={
+                            activeTr
+                              ? `${activeTr.name} (${activeTr.duration.toFixed(2)} sn) — Düzenlemek veya kaldırmak için tıklayın, yeni geçiş sürükleyip bırakabilirsiniz`
+                              : 'İki klip arasına geçiş eklemek için tıklayın veya Sol Panel → Geçişler’den sürükleyip bırakın'
+                          }
+                          onMouseDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setContextMenu(null);
+                            const rect = e.currentTarget.getBoundingClientRect();
+                            setSeamDurationDraft(activeTr ? activeTr.duration : 0.75);
+                            setSeamPicker({
+                              leftClipId: seam.leftClip.id,
+                              rightClipId: seam.rightClip.id,
+                              trackId: track.id,
+                              cutTime: seam.cutTime,
+                              x: rect.left + rect.width / 2,
+                              y: rect.top,
+                            });
+                            if (!useEditorStore.getState().isPlaying) {
+                              setCurrentTime(seam.cutTime);
+                            }
+                          }}
+                          onDragOver={(e) => {
+                            if (Array.from(e.dataTransfer.types || []).includes('application/x-cutforge-transition')) {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              e.dataTransfer.dropEffect = 'copy';
+                              if (!isDraggingTransition) setIsDraggingTransition(true);
+                              if (dragOverSeamKey !== seam.key) setDragOverSeamKey(seam.key);
+                            }
+                          }}
+                          onDrop={(e) => {
+                            const raw = e.dataTransfer.getData('application/x-cutforge-transition');
+                            if (!raw) return;
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setIsDraggingTransition(false);
+                            setDragOverSeamKey(null);
+                            try {
+                              const parsed = JSON.parse(raw) as { id: string; name: string; duration: number };
+                              if (parsed?.id) {
+                                applySeamTransition(seam.leftClip.id, seam.rightClip.id, {
+                                  id: parsed.id,
+                                  name: parsed.name,
+                                  duration: parsed.duration || 0.7,
+                                  mode: 'seam',
+                                });
+                                if (!useEditorStore.getState().isPlaying) {
+                                  setCurrentTime(seam.cutTime);
+                                }
+                              }
+                            } catch {
+                              // ignore
+                            }
+                          }}
+                          style={{
+                            position: 'absolute',
+                            left: seamX - (isHotDrop ? 16 : activeTr ? 13 : isDraggingTransition ? 14 : 10),
+                            top: '50%',
+                            transform: 'translateY(-50%)',
+                            width: isHotDrop ? 32 : activeTr ? 26 : isDraggingTransition ? 28 : 20,
+                            height: isHotDrop ? 32 : activeTr ? 26 : isDraggingTransition ? 28 : 20,
+                            borderRadius: 6,
+                            border: isHotDrop
+                              ? '2px solid #ffffff'
+                              : activeTr
+                              ? '1.5px solid #e0fbff'
+                              : isDraggingTransition
+                              ? '1.5px dashed #00d4e5'
+                              : '1px solid #475266',
+                            background: isHotDrop
+                              ? 'linear-gradient(135deg, #00f5d4, #00bbf9)'
+                              : activeTr
+                              ? 'linear-gradient(135deg, #00d4e5, #8b5cf6)'
+                              : isDraggingTransition
+                              ? 'rgba(0, 212, 229, 0.28)'
+                              : 'rgba(20, 24, 33, 0.94)',
+                            color: isHotDrop || activeTr ? '#061116' : '#c6d0e0',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            fontSize: activeTr ? 13 : 11,
+                            fontWeight: 800,
+                            cursor: 'pointer',
+                            zIndex: isHotDrop ? 24 : 18,
+                            boxShadow: isHotDrop
+                              ? '0 0 18px rgba(0, 245, 212, 0.95)'
+                              : activeTr
+                              ? '0 2px 10px rgba(0, 212, 229, 0.55)'
+                              : isDraggingTransition
+                              ? '0 0 12px rgba(0, 212, 229, 0.55)'
+                              : '0 2px 6px rgba(0,0,0,0.65)',
+                            transition: 'all 0.12s ease',
+                            padding: 0,
+                          }}
+                        >
+                          {isHotDrop ? '✓' : activeTr ? preset?.icon || '⇄' : '◫'}
+                        </button>
+                      </React.Fragment>
+                    );
+                  })}
                 </div>
               );
             })}
@@ -1451,6 +1748,198 @@ export const Timeline: React.FC = () => {
           {dragTooltip.text}
         </div>
       )}
+
+      {/* CapCut-Style Seam Transition Quick-Picker Popover */}
+      {seamPicker &&
+        (() => {
+          const leftClip = clips.find((c) => c.id === seamPicker.leftClipId);
+          const rightClip = clips.find((c) => c.id === seamPicker.rightClipId);
+          if (!leftClip || !rightClip) return null;
+          const activeTr = rightClip.transitionIn?.mode === 'seam' ? rightClip.transitionIn : null;
+          const maxDur = Math.max(0.25, Math.min(2.5, Number((Math.min(leftClip.duration, rightClip.duration) * 0.9).toFixed(2))));
+          const popW = 310;
+          const popH = 385;
+          const safeLeft = clamp(seamPicker.x - popW / 2, 12, Math.max(12, window.innerWidth - popW - 12));
+          const safeTop = clamp(seamPicker.y - popH - 12, 12, Math.max(12, window.innerHeight - popH - 12));
+
+          return (
+            <>
+              <div
+                onClick={() => setSeamPicker(null)}
+                style={{ position: 'fixed', inset: 0, zIndex: 2590 }}
+              />
+              <div
+                onMouseDown={(e) => e.stopPropagation()}
+                style={{
+                  position: 'fixed',
+                  left: safeLeft,
+                  top: safeTop,
+                  width: popW,
+                  maxHeight: popH,
+                  background: '#13161d',
+                  border: '1px solid #2b3344',
+                  borderRadius: 12,
+                  boxShadow: '0 18px 46px rgba(0,0,0,0.78)',
+                  zIndex: 2600,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  overflow: 'hidden',
+                }}
+              >
+                <div
+                  style={{
+                    padding: '9px 12px',
+                    borderBottom: '1px solid #212633',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    background: '#171b24',
+                  }}
+                >
+                  <div>
+                    <div style={{ fontSize: 12, fontWeight: 700, color: '#eef0f4' }}>
+                      Sahne Geçişi (A ⇄ B)
+                    </div>
+                    <div style={{ fontSize: 10, color: '#8690a3' }}>
+                      {leftClip.name.slice(0, 14)} → {rightClip.name.slice(0, 14)}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-icon"
+                    style={{ width: 24, height: 24 }}
+                    onClick={() => setSeamPicker(null)}
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+
+                {/* Duration Slider */}
+                <div style={{ padding: '9px 12px 6px', borderBottom: '1px solid #1e222e' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, marginBottom: 4 }}>
+                    <span style={{ color: '#9aa2b1' }}>Geçiş Süresi</span>
+                    <span style={{ color: '#00d4e5', fontFamily: 'monospace', fontWeight: 700 }}>
+                      {Math.min(seamDurationDraft, maxDur).toFixed(2)} sn
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.2}
+                    max={maxDur}
+                    step={0.05}
+                    value={Math.min(seamDurationDraft, maxDur)}
+                    onChange={(e) => {
+                      const d = Number(e.target.value);
+                      setSeamDurationDraft(d);
+                      if (activeTr) {
+                        applySeamTransition(leftClip.id, rightClip.id, {
+                          ...activeTr,
+                          duration: d,
+                          mode: 'seam',
+                        });
+                      }
+                    }}
+                    style={{ width: '100%' }}
+                  />
+                </div>
+
+                {/* 14 Transition Presets Grid */}
+                <div
+                  style={{
+                    padding: 10,
+                    overflowY: 'auto',
+                    display: 'grid',
+                    gridTemplateColumns: '1fr 1fr',
+                    gap: 6,
+                    flex: 1,
+                  }}
+                >
+                  {TRANSITION_PRESETS.map((tr) => {
+                    const isSelectedTr = activeTr?.id === tr.id;
+                    return (
+                      <button
+                        key={tr.id}
+                        type="button"
+                        onClick={() => {
+                          const d = Math.min(seamDurationDraft, maxDur);
+                          applySeamTransition(leftClip.id, rightClip.id, {
+                            id: tr.id,
+                            name: tr.name,
+                            duration: d,
+                            mode: 'seam',
+                          });
+                          if (!useEditorStore.getState().isPlaying) {
+                            setCurrentTime(seamPicker.cutTime);
+                          }
+                        }}
+                        style={{
+                          background: isSelectedTr ? 'rgba(0, 212, 229, 0.18)' : '#1b1f29',
+                          border: isSelectedTr ? '1px solid #00d4e5' : '1px solid #282e3d',
+                          borderRadius: 7,
+                          padding: '7px 6px',
+                          cursor: 'pointer',
+                          color: '#eef0f4',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 7,
+                          textAlign: 'left',
+                        }}
+                      >
+                        <span style={{ fontSize: 16, color: '#00d4e5', flexShrink: 0 }}>{tr.icon}</span>
+                        <span style={{ fontSize: 10.5, fontWeight: 600, lineHeight: 1.2 }}>{tr.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Footer Actions */}
+                <div
+                  style={{
+                    padding: '8px 10px',
+                    borderTop: '1px solid #212633',
+                    background: '#171b24',
+                    display: 'flex',
+                    gap: 6,
+                  }}
+                >
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    style={{ flex: 1, fontSize: 10.5, padding: '6px 8px' }}
+                    onClick={() => {
+                      const tr = activeTr || {
+                        id: TRANSITION_PRESETS[0].id,
+                        name: TRANSITION_PRESETS[0].name,
+                        duration: Math.min(seamDurationDraft, maxDur),
+                        mode: 'seam' as const,
+                      };
+                      applyTransitionToAllSeams(
+                        { ...tr, duration: Math.min(seamDurationDraft, maxDur), mode: 'seam' },
+                        seamPicker.trackId
+                      );
+                      setSeamPicker(null);
+                    }}
+                  >
+                    Tüm Birleşimlere Uygula
+                  </button>
+                  {activeTr && (
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      style={{ fontSize: 10.5, padding: '6px 9px', color: '#ff7b8a' }}
+                      onClick={() => {
+                        applySeamTransition(leftClip.id, rightClip.id, null);
+                        setSeamPicker(null);
+                      }}
+                    >
+                      Kaldır
+                    </button>
+                  )}
+                </div>
+              </div>
+            </>
+          );
+        })()}
 
       {/* Full CapCut Pro Right-Click Context Menu */}
       <TimelineContextMenu menu={contextMenu} onClose={() => setContextMenu(null)} />

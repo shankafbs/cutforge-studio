@@ -841,11 +841,27 @@ export const LeftSidebar: React.FC = () => {
           </div>
         )}
 
-        {/* TRANSITIONS STUDIO TAB (Fade In / Fade Out / Apply to All Scenes) */}
+        {/* TRANSITIONS STUDIO TAB (Drag-and-Drop to Seam + Fade In / Fade Out) */}
         {leftTab === 'transitions' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
+            <div
+              style={{
+                background: 'rgba(0, 212, 229, 0.08)',
+                border: '1px solid rgba(0, 212, 229, 0.28)',
+                borderRadius: 8,
+                padding: '7px 9px',
+                fontSize: 10.5,
+                lineHeight: 1.4,
+                color: '#bfeff4',
+              }}
+            >
+              <strong style={{ color: '#00d4e5' }}>İpucu:</strong> Geçiş kartını{' '}
+              <strong>sürükleyip timeline&apos;da 2 videonun arasına</strong> bırakabilir veya klipler arasındaki{' '}
+              <strong>◫</strong> ikonuna tıklayabilirsiniz.
+            </div>
+
             <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <div style={{ fontSize: 11, fontWeight: 700, color: '#d4dae4' }}>Geçiş Yönü (Fade In / Fade Out)</div>
+              <div style={{ fontSize: 11, fontWeight: 700, color: '#d4dae4' }}>Tek Klibe Tıklayarak Uygulama</div>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 4 }}>
                 {[
                   { id: 'in', label: 'Giriş (In)' },
@@ -880,7 +896,7 @@ export const LeftSidebar: React.FC = () => {
                 <input
                   type="range"
                   min={0.2}
-                  max={3.0}
+                  max={2.5}
                   step={0.05}
                   value={transitionDuration}
                   onChange={(e) => setTransitionDuration(Number(e.target.value))}
@@ -893,18 +909,21 @@ export const LeftSidebar: React.FC = () => {
                   type="button"
                   className="btn-primary"
                   style={{ flex: 1, padding: '5px 8px', fontSize: 10.5 }}
+                  title="Yan yana duran tüm video/görsel kliplerin arasına gerçek A→B geçişi uygular"
                   onClick={() => {
                     const preset = TRANSITION_PRESETS.find((t) => t.id === lastTransitionId) || TRANSITION_PRESETS[0];
-                    applyTransitionToAllClips({ id: preset.id, name: preset.name, duration: transitionDuration }, transitionSide);
+                    useEditorStore
+                      .getState()
+                      .applyTransitionToAllSeams({ id: preset.id, name: preset.name, duration: transitionDuration, mode: 'seam' });
                   }}
                 >
-                  Tüm Sahnelere Uygula
+                  Tüm Birleşimlere Uygula
                 </button>
                 <button
                   type="button"
                   className="btn-secondary"
                   style={{ padding: '5px 8px', fontSize: 10.5, color: '#ff7b8a' }}
-                  onClick={() => applyTransitionToAllClips(null, transitionSide)}
+                  onClick={() => applyTransitionToAllClips(null, 'both')}
                 >
                   Temizle
                 </button>
@@ -922,13 +941,23 @@ export const LeftSidebar: React.FC = () => {
                 return (
                   <button
                     key={tr.id}
+                    draggable
+                    onDragStart={(e) => {
+                      setLastTransitionId(tr.id);
+                      e.dataTransfer.setData(
+                        'application/x-cutforge-transition',
+                        JSON.stringify({ id: tr.id, name: tr.name, duration: transitionDuration })
+                      );
+                      e.dataTransfer.effectAllowed = 'copy';
+                    }}
                     onClick={() => applyTransitionToSelected(tr.id, tr.name)}
+                    title={`Tıkla: seçili klibe uygula • Sürükle: timeline'da 2 klip arasına bırak`}
                     style={{
                       background: active ? 'rgba(0,212,229,0.16)' : '#1b1e25',
                       border: active ? '1px solid #00d4e5' : '1px solid #282d38',
                       borderRadius: 8,
                       padding: '9px 7px',
-                      cursor: 'pointer',
+                      cursor: 'grab',
                       color: '#eef0f4',
                       textAlign: 'center',
                       position: 'relative',
@@ -950,7 +979,7 @@ export const LeftSidebar: React.FC = () => {
                     )}
                     <div style={{ fontSize: 19, marginBottom: 3, color: '#00d4e5' }}>{tr.icon}</div>
                     <div style={{ fontSize: 11, fontWeight: 600 }}>{tr.name}</div>
-                    <div style={{ fontSize: 10, color: '#7a8394' }}>{tr.category}</div>
+                    <div style={{ fontSize: 10, color: '#7a8394' }}>{tr.category} • Sürükle</div>
                   </button>
                 );
               })}

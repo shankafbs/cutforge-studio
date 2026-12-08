@@ -295,15 +295,56 @@ export const VideoPreview: React.FC = () => {
 
       for (const track of trackOrder) {
         if (track.hidden) continue;
+
+        type RenderEntry = {
+          clip: TimelineClip;
+          seamRole?: 'outgoing' | 'incoming';
+          seamProgress?: number;
+          seamId?: string;
+        };
+
+        const renderItems: RenderEntry[] = [];
+        const seamHandledIds = new Set<string>();
+
+        // Detect active true A->B seam transitions between adjacent visual clips on this track
+        if (track.type === 'video') {
+          const sortedVisual = state.clips
+            .filter((c) => !c.disabled && c.trackId === track.id && (c.type === 'video' || c.type === 'image'))
+            .sort((a, b) => a.startTime - b.startTime);
+
+          for (let i = 0; i < sortedVisual.length - 1; i++) {
+            const clipA = sortedVisual[i];
+            const clipB = sortedVisual[i + 1];
+            const seamTr = clipB.transitionIn?.mode === 'seam' ? clipB.transitionIn : null;
+            if (!seamTr) continue;
+            if (Math.abs(clipA.startTime + clipA.duration - clipB.startTime) > 0.08) continue;
+
+            const halfD = Math.max(0.06, Math.min(seamTr.duration / 2, clipA.duration * 0.45, clipB.duration * 0.45));
+            const cutT = clipB.startTime;
+            if (time >= cutT - halfD && time <= cutT + halfD) {
+              const p = Math.max(0, Math.min(1, (time - (cutT - halfD)) / (2 * halfD)));
+              renderItems.push({ clip: clipA, seamRole: 'outgoing', seamProgress: p, seamId: seamTr.id });
+              renderItems.push({ clip: clipB, seamRole: 'incoming', seamProgress: p, seamId: seamTr.id });
+              seamHandledIds.add(clipA.id);
+              seamHandledIds.add(clipB.id);
+            }
+          }
+        }
+
         const trackClips = state.clips.filter(
           (c) =>
             !c.disabled &&
             c.trackId === track.id &&
+            !seamHandledIds.has(c.id) &&
             time >= c.startTime - 0.001 &&
             time <= c.startTime + c.duration + 0.001
         );
+        for (const c of trackClips) {
+          renderItems.push({ clip: c });
+        }
 
-        for (const clip of trackClips) {
+        for (const item of renderItems) {
+          const { clip, seamRole, seamProgress, seamId } = item;
           if (clip.type === 'audio') continue;
 
           const localTime = Math.max(0, Math.min(clip.duration, time - clip.startTime));
@@ -322,8 +363,96 @@ export const VideoPreview: React.FC = () => {
           let flashOverlay: { color: string; alpha: number } | null = null;
           let wipeClip: { dir: 'left' | 'right'; ratio: number } | null = null;
 
-          // Transition IN
-          if (clip.transitionIn && localTime < clip.transitionIn.duration) {
+          // True A->B Seam Transition Rendering (no black gap!)
+          if (seamRole && seamProgress !== undefined && seamId) {
+            const p = seamProgress;
+            const ease = p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;
+
+            if (seamId === 'dip_black' || seamId === 'flash_white') {
+              const color = seamId === 'dip_black' ? '#000000' : '#ffffff';
+              if (seamRole === 'outgoing') {
+                if (p >= 0.5) continue;
+                flashOverlay = { color, alpha: p * 2 };
+              } else {
+                if (p < 0.5) continue;
+                flashOverlay = { color, alpha: (1 - p) * 2 };
+              }
+            } else if (seamRole === 'outgoing') {
+              switch (seamId) {
+                case 'blur':
+                  transBlur += ease * 22;
+                  break;
+                case 'slide_left':
+                  transDx -= ease * previewWidth;
+                  break;
+                case 'slide_right':
+                  transDx += ease * previewWidth;
+                  break;
+                case 'slide_up':
+                  transDy -= ease * previewHeight;
+                  break;
+                case 'slide_down':
+                  transDy += ease * previewHeight;
+                  break;
+                case 'zoom_in':
+                  transScale *= 1 + ease * 0.45;
+                  transBlur += ease * 8;
+                  break;
+                case 'zoom_out':
+                  transScale *= 1 - ease * 0.35;
+                  break;
+                case 'spin':
+                  transRot -= ease * 90;
+                  break;
+                // fade / dissolve / wipe_left / wipe_right: Clip A stays opaque underneath!
+              }
+            } else {
+              // incoming Clip B composited directly over Clip A
+              switch (seamId) {
+                case 'fade':
+                case 'dissolve':
+                  transAlpha *= ease;
+                  break;
+                case 'blur':
+                  transBlur += (1 - ease) * 22;
+                  transAlpha *= ease;
+                  break;
+                case 'slide_left':
+                  transDx += (1 - ease) * previewWidth;
+                  break;
+                case 'slide_right':
+                  transDx -= (1 - ease) * previewWidth;
+                  break;
+                case 'slide_up':
+                  transDy += (1 - ease) * previewHeight;
+                  break;
+                case 'slide_down':
+                  transDy -= (1 - ease) * previewHeight;
+                  break;
+                case 'zoom_in':
+                  transScale *= 0.65 + 0.35 * ease;
+                  transAlpha *= ease;
+                  break;
+                case 'zoom_out':
+                  transScale *= 1.45 - 0.45 * ease;
+                  transAlpha *= ease;
+                  break;
+                case 'wipe_left':
+                  wipeClip = { dir: 'left', ratio: ease };
+                  break;
+                case 'wipe_right':
+                  wipeClip = { dir: 'right', ratio: ease };
+                  break;
+                case 'spin':
+                  transRot += (1 - ease) * 90;
+                  transAlpha *= ease;
+                  break;
+              }
+            }
+          }
+
+          // Edge Transition IN (skip when handled by seam mode)
+          if (!seamRole && clip.transitionIn && clip.transitionIn.mode !== 'seam' && localTime < clip.transitionIn.duration) {
             const d = Math.min(clip.duration * 0.48, Math.max(0.05, clip.transitionIn.duration));
             if (localTime < d) {
               const p = Math.min(1, localTime / d);
@@ -377,8 +506,8 @@ export const VideoPreview: React.FC = () => {
             }
           }
 
-          // Transition OUT (Fade Out, Dip to Black, Flash White, Blur Out, Slide Out, Zoom Out, Wipe Out, Spin Out)
-          if (clip.transitionOut && remainingTime < clip.transitionOut.duration) {
+          // Edge Transition OUT (skip when handled by seam mode)
+          if (!seamRole && clip.transitionOut && remainingTime < clip.transitionOut.duration) {
             const d = Math.min(clip.duration * 0.48, Math.max(0.05, clip.transitionOut.duration));
             if (remainingTime < d) {
               const p = Math.min(1, remainingTime / d); // 1 -> 0 as clip ends
@@ -873,6 +1002,7 @@ export const VideoPreview: React.FC = () => {
     (time: number, forceSeek = false) => {
       const state = useEditorStore.getState();
       const tracksById = new Map(state.tracks.map((t) => [t.id, t]));
+      const soughtIds = new Set<string>();
 
       for (const clip of state.clips) {
         if (clip.type !== 'video' && clip.type !== 'audio') continue;
@@ -887,6 +1017,42 @@ export const VideoPreview: React.FC = () => {
         if (time >= clip.startTime - 0.001 && time <= clip.startTime + clip.duration + 0.001) {
           const mediaTime = computeClipMediaTime(clip, time);
           requestPausedSeek(clip.id, el, mediaTime, forceSeek);
+          soughtIds.add(clip.id);
+        }
+      }
+
+      // Also sync both clips of any active A->B seam transition at `time` so scrubbing shows exact morphing frames
+      for (const track of state.tracks) {
+        if (track.hidden || track.type !== 'video') continue;
+        const sortedVisual = state.clips
+          .filter((c) => !c.disabled && c.trackId === track.id && c.type === 'video')
+          .sort((a, b) => a.startTime - b.startTime);
+
+        for (let i = 0; i < sortedVisual.length - 1; i++) {
+          const clipA = sortedVisual[i];
+          const clipB = sortedVisual[i + 1];
+          const seamTr = clipB.transitionIn?.mode === 'seam' ? clipB.transitionIn : null;
+          if (!seamTr) continue;
+          if (Math.abs(clipA.startTime + clipA.duration - clipB.startTime) > 0.08) continue;
+
+          const halfD = Math.max(0.06, Math.min(seamTr.duration / 2, clipA.duration * 0.45, clipB.duration * 0.45));
+          const cutT = clipB.startTime;
+          if (time >= cutT - halfD && time <= cutT + halfD) {
+            if (!soughtIds.has(clipA.id)) {
+              const elA = clipMediaRef.current.get(clipA.id);
+              if (elA) {
+                const mediaTimeA = computeClipMediaTime(clipA, clipA.startTime + Math.max(0, clipA.duration - 0.02));
+                requestPausedSeek(clipA.id, elA, mediaTimeA, forceSeek);
+              }
+            }
+            if (!soughtIds.has(clipB.id)) {
+              const elB = clipMediaRef.current.get(clipB.id);
+              if (elB) {
+                const mediaTimeB = computeClipMediaTime(clipB, clipB.startTime);
+                requestPausedSeek(clipB.id, elB, mediaTimeB, forceSeek);
+              }
+            }
+          }
         }
       }
 
@@ -1275,13 +1441,34 @@ export const VideoPreview: React.FC = () => {
         }
       }
 
-      // Pause any clips no longer active
+      // Pause any clips no longer active (snapshot final frame first so outgoing A->B seam transitions hold crisp!)
       for (const cid of activeBefore) {
         if (!activeNow.has(cid)) {
           const el = clipMediaRef.current.get(cid);
+          if (el instanceof HTMLVideoElement) {
+            snapshotVideoFrame(cid, el);
+          }
           if (el && !el.paused) el.pause();
         }
       }
+
+      // Pre-snapshot upcoming seam incoming clip frame 0 so the first half of A->B transition renders immediately
+      for (const clip of state.clips) {
+        if (
+          clip.type === 'video' &&
+          !clip.disabled &&
+          clip.transitionIn?.mode === 'seam' &&
+          clockTime >= clip.startTime - Math.max(1.2, clip.transitionIn.duration) &&
+          clockTime < clip.startTime &&
+          !lastFrameCacheRef.current.has(clip.id)
+        ) {
+          const el = clipMediaRef.current.get(clip.id);
+          if (el instanceof HTMLVideoElement && el.readyState >= 2) {
+            snapshotVideoFrame(clip.id, el);
+          }
+        }
+      }
+
       activeBefore.clear();
       for (const cid of activeNow) activeBefore.add(cid);
 

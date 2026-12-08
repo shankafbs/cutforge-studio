@@ -161,6 +161,8 @@ interface EditorState {
   clearKeyframes: (clipId: string) => void;
   applyMotionPreset: (clipId: string, presetId: string) => void;
   applyTransitionToAllClips: (transition: TransitionSettings | null, side: 'in' | 'out' | 'both') => void;
+  applySeamTransition: (leftClipId: string, rightClipId: string, transition: TransitionSettings | null) => void;
+  applyTransitionToAllSeams: (transition: TransitionSettings | null, trackId?: string) => void;
   exportCaptionsAsSRT: () => string;
 
   // History
@@ -1528,6 +1530,107 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       transition
         ? `"${transition.name}" geçişi ${visualIds.size} sahneye uygulandı!`
         : 'Tüm sahnelerden geçişler kaldırıldı.',
+      'success'
+    );
+  },
+
+  applySeamTransition: (leftClipId, rightClipId, transition) => {
+    const state = get();
+    const leftClip = state.clips.find((c) => c.id === leftClipId);
+    const rightClip = state.clips.find((c) => c.id === rightClipId);
+    if (!leftClip || !rightClip) return;
+
+    state.pushHistory();
+    const maxSafeDur = Math.max(0.16, Math.min(leftClip.duration * 0.9, rightClip.duration * 0.9, 3.0));
+    const seamTransition: TransitionSettings | null = transition
+      ? {
+          id: transition.id,
+          name: transition.name,
+          duration: Math.max(0.16, Math.min(maxSafeDur, Number(transition.duration || 0.7))),
+          mode: 'seam',
+        }
+      : null;
+
+    set((s) => ({
+      clips: s.clips.map((c) => {
+        if (c.id === rightClipId) {
+          return { ...c, transitionIn: seamTransition };
+        }
+        if (c.id === leftClipId && seamTransition) {
+          // Clear independent clipA exit fade so true A->B seam transition doesn't double-blend
+          return { ...c, transitionOut: null };
+        }
+        return c;
+      }),
+    }));
+
+    state.notify(
+      seamTransition
+        ? `"${seamTransition.name}" (${seamTransition.duration.toFixed(2)} sn) iki klip arasına eklendi!`
+        : 'İki klip arasındaki geçiş kaldırıldı.',
+      'success'
+    );
+  },
+
+  applyTransitionToAllSeams: (transition, trackId) => {
+    const state = get();
+    const visualTracks = trackId
+      ? state.tracks.filter((t) => t.id === trackId)
+      : state.tracks.filter((t) => t.type === 'video');
+
+    const seamUpdates = new Map<string, TransitionSettings | null>();
+    const clearLeftOutIds = new Set<string>();
+    let seamCount = 0;
+
+    for (const tr of visualTracks) {
+      const sorted = state.clips
+        .filter((c) => c.trackId === tr.id && (c.type === 'video' || c.type === 'image') && !c.disabled)
+        .sort((a, b) => a.startTime - b.startTime);
+
+      for (let i = 0; i < sorted.length - 1; i++) {
+        const leftClip = sorted[i];
+        const rightClip = sorted[i + 1];
+        if (Math.abs(leftClip.startTime + leftClip.duration - rightClip.startTime) <= 0.08) {
+          seamCount += 1;
+          if (transition) {
+            const maxSafeDur = Math.max(0.16, Math.min(leftClip.duration * 0.9, rightClip.duration * 0.9, 3.0));
+            seamUpdates.set(rightClip.id, {
+              id: transition.id,
+              name: transition.name,
+              duration: Math.max(0.16, Math.min(maxSafeDur, Number(transition.duration || 0.7))),
+              mode: 'seam',
+            });
+            clearLeftOutIds.add(leftClip.id);
+          } else {
+            seamUpdates.set(rightClip.id, null);
+          }
+        }
+      }
+    }
+
+    if (seamCount === 0) {
+      state.notify('Yan yana duran en az 2 video/görsel klip bulunamadı.', 'info');
+      return;
+    }
+
+    state.pushHistory();
+    set((s) => ({
+      clips: s.clips.map((c) => {
+        const hasRightUpdate = seamUpdates.has(c.id);
+        const shouldClearOut = clearLeftOutIds.has(c.id);
+        if (!hasRightUpdate && !shouldClearOut) return c;
+        return {
+          ...c,
+          transitionIn: hasRightUpdate ? seamUpdates.get(c.id) ?? null : c.transitionIn,
+          transitionOut: shouldClearOut ? null : c.transitionOut,
+        };
+      }),
+    }));
+
+    state.notify(
+      transition
+        ? `"${transition.name}" ${seamCount} birleşim noktasına uygulandı!`
+        : `${seamCount} birleşim noktasından geçiş kaldırıldı.`,
       'success'
     );
   },

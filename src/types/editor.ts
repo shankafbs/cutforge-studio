@@ -116,6 +116,7 @@ export interface TransitionSettings {
   id: string;
   name: string;
   duration: number; // seconds
+  mode?: 'edge' | 'seam'; // 'seam' = true A->B transition bridging two adjacent clips
 }
 
 export interface EffectItem {
