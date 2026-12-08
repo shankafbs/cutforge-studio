@@ -24,11 +24,16 @@ export const AutoCaptionModal: React.FC = () => {
     baseModelDownloaded: boolean;
     smallModelDownloaded: boolean;
   } | null>(null);
+  const [selectedSourceClipId, setSelectedSourceClipId] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState<SpeechProgressEvent | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
 
-  const clip = captionModalClipId ? clips.find((c) => c.id === captionModalClipId) || null : null;
+  const audioCapableClips = clips.filter(
+    (c) => (c.type === 'video' || c.type === 'audio') && Boolean(c.assetId)
+  );
+  const effectiveClipId = selectedSourceClipId || captionModalClipId;
+  const clip = effectiveClipId ? clips.find((c) => c.id === effectiveClipId) || null : null;
   const asset = clip?.assetId ? mediaAssets.find((a) => a.id === clip.assetId) || null : null;
   const preset = SUBTITLE_STYLE_PRESETS.find((p) => p.id === selectedPresetId) || SUBTITLE_STYLE_PRESETS[0];
 
@@ -36,6 +41,23 @@ export const AutoCaptionModal: React.FC = () => {
     if (!captionModalClipId) return;
     setErrorText(null);
     setProgress(null);
+
+    // If user clicked a muted video clip, check if there is an overlapping unmuted audio clip on the timeline!
+    const clicked = clips.find((c) => c.id === captionModalClipId);
+    if (clicked && clicked.type === 'video' && clicked.audio.muted) {
+      const overlappingAudio = clips.find(
+        (c) =>
+          c.type === 'audio' &&
+          !c.audio.muted &&
+          c.assetId &&
+          c.startTime < clicked.startTime + clicked.duration &&
+          c.startTime + c.duration > clicked.startTime
+      );
+      setSelectedSourceClipId(overlappingAudio ? overlappingAudio.id : captionModalClipId);
+    } else {
+      setSelectedSourceClipId(captionModalClipId);
+    }
+
     if (window.cutforge?.getSpeechStatus) {
       window.cutforge
         .getSpeechStatus()
@@ -66,7 +88,10 @@ export const AutoCaptionModal: React.FC = () => {
     }
   };
 
-  const handleGenerate = async () => {
+  const handleGenerate = async (overrideEngine?: 'whisper_base' | 'whisper_small' | 'gemini') => {
+    const activeEngine = overrideEngine || engineMode;
+    if (overrideEngine) setEngineMode(overrideEngine);
+
     if (!asset?.filePath) {
       setErrorText('Bu klipte çözümlenecek ses/video dosyası bulunamadı.');
       return;
@@ -75,7 +100,7 @@ export const AutoCaptionModal: React.FC = () => {
       setErrorText('Otomatik konuşma algılama yalnızca masaüstü (Electron) uygulamasında çalışır.');
       return;
     }
-    if (engineMode === 'gemini' && !aiSettings.geminiApiKey?.trim()) {
+    if (activeEngine === 'gemini' && !aiSettings.geminiApiKey?.trim()) {
       setErrorText('Gemini bulut modu için Sol Panel → Yapay Zeka sekmesinden Gemini API anahtarı girin veya ücretsiz Whisper modunu seçin.');
       return;
     }
@@ -92,14 +117,17 @@ export const AutoCaptionModal: React.FC = () => {
         clipStartTime: clip.startTime,
         speed: clip.speed,
         language,
-        model: engineMode === 'whisper_small' ? 'small' : 'base',
-        provider: engineMode === 'gemini' ? 'gemini' : 'whisper',
+        model: activeEngine === 'whisper_small' ? 'small' : 'base',
+        provider: activeEngine === 'gemini' ? 'gemini' : 'whisper',
         geminiApiKey: aiSettings.geminiApiKey,
         geminiModel: aiSettings.geminiModel,
       });
 
       if (!res.segments || res.segments.length === 0) {
-        setErrorText('Videoda algılanabilir konuşma bulunamadı. Sesin kapalı olmadığından ve konuşma içerdiğinden emin olun.');
+        setErrorText(
+          res.diagnostic ||
+            'Videoda algılanabilir konuşma bulunamadı. Sesin kapalı olmadığından ve konuşma içerdiğinden emin olun.'
+        );
         setRunning(false);
         return;
       }
@@ -312,6 +340,32 @@ export const AutoCaptionModal: React.FC = () => {
             </div>
           </div>
 
+          {/* Audio Source Clip Selector (helpful when speech is on a separate audio track!) */}
+          {audioCapableClips.length > 1 && (
+            <div>
+              <label style={{ fontSize: 11, color: '#9aa2b1', display: 'block', marginBottom: 4 }}>
+                Konuşmanın Alınacağı Ses / Video Klibi
+              </label>
+              <select
+                className="input-dark"
+                value={clip.id}
+                disabled={running}
+                onChange={(e) => {
+                  setSelectedSourceClipId(e.target.value);
+                  setErrorText(null);
+                }}
+              >
+                {audioCapableClips.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.type === 'audio' ? '🎵 Ses: ' : '🎬 Video: '}
+                    {c.name} ({c.startTime.toFixed(1)}s – {(c.startTime + c.duration).toFixed(1)}s)
+                    {c.audio.muted ? ' [Sessiz]' : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
           {/* Language & AI Engine */}
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.6fr', gap: 10 }}>
             <div>
@@ -387,12 +441,33 @@ export const AutoCaptionModal: React.FC = () => {
                 background: '#33161d',
                 border: '1px solid #ef4444',
                 borderRadius: 8,
-                padding: '8px 11px',
+                padding: '9px 11px',
                 fontSize: 11.5,
                 color: '#fecaca',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8,
               }}
             >
-              {errorText}
+              <div>{errorText}</div>
+              {engineMode === 'whisper_base' && !running && (
+                <div>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{
+                      fontSize: 11,
+                      padding: '5px 10px',
+                      borderColor: '#ffd60a',
+                      color: '#ffd60a',
+                      background: 'rgba(255, 214, 10, 0.12)',
+                    }}
+                    onClick={() => handleGenerate('whisper_small')}
+                  >
+                    <Sparkles size={12} /> Whisper Small (Daha Güçlü Türkçe) ile Tekrar Dene
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -425,7 +500,7 @@ export const AutoCaptionModal: React.FC = () => {
               type="button"
               className="btn-primary"
               disabled={running}
-              onClick={handleGenerate}
+              onClick={() => handleGenerate()}
               style={{ minWidth: 165 }}
             >
               {running ? <Loader2 size={14} className="spin" /> : <Sparkles size={14} />}

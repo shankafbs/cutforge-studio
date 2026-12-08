@@ -77,7 +77,7 @@ export interface CutForgeAPI {
     provider?: 'whisper' | 'gemini';
     geminiApiKey?: string;
     geminiModel?: string;
-  }) => Promise<{ segments: TranscribedSegment[]; engine: string }>;
+  }) => Promise<{ segments: TranscribedSegment[]; engine: string; audioPeakDb?: number; diagnostic?: string }>;
   onSpeechProgress: (cb: (event: SpeechProgressEvent) => void) => () => void;
   saveProjectFile: (filePath: string, content: string) => Promise<boolean>;
   readProjectFile: (filePath: string) => Promise<string>;
