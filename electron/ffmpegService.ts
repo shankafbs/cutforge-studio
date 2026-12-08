@@ -182,7 +182,7 @@ export function createPreviewProxy(filePath: string, hasAudio = true): Promise<s
   return task;
 }
 
-export async function extractWaveform(filePath: string, samples = 64): Promise<number[]> {
+export async function extractWaveform(filePath: string, samples = 160): Promise<number[]> {
   const ffmpeg = resolveBinary('ffmpeg');
   return new Promise((resolve) => {
     const proc = spawn(ffmpeg, [

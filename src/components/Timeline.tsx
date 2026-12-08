@@ -41,7 +41,7 @@ const RULER_H = 28;
 const CLIP_COLORS: Record<TimelineClip['type'], { bg: string; border: string; header: string }> = {
   video: { bg: '#152e38', border: '#00d4e5', header: 'rgba(10, 24, 30, 0.78)' },
   image: { bg: '#1c3531', border: '#2ec4b6', header: 'rgba(15, 32, 29, 0.78)' },
-  audio: { bg: '#123328', border: '#10b981', header: 'rgba(9, 28, 21, 0.8)' },
+  audio: { bg: 'linear-gradient(180deg, #0d856f 0%, #096858 100%)', border: '#14b89a', header: 'transparent' },
   text: { bg: '#2f1f48', border: '#a855f7', header: 'rgba(28, 17, 46, 0.82)' },
   caption: { bg: '#3b214d', border: '#d946ef', header: 'rgba(35, 18, 48, 0.82)' },
   sticker: { bg: '#422e15', border: '#f59e0b', header: 'rgba(42, 27, 10, 0.82)' },
@@ -201,7 +201,7 @@ export const Timeline: React.FC = () => {
   }, []);
 
   const [dragState, setDragState] = useState<{
-    mode: 'move' | 'trim-left' | 'trim-right' | 'scrub' | 'marquee' | 'resize-height';
+    mode: 'move' | 'trim-left' | 'trim-right' | 'scrub' | 'marquee' | 'resize-height' | 'fade-in' | 'fade-out';
     clipId?: string;
     startX: number;
     startY: number;
@@ -209,6 +209,7 @@ export const Timeline: React.FC = () => {
     initialDuration?: number;
     initialStarts?: Record<string, number>;
     initialHeight?: number;
+    initialFade?: number;
   } | null>(null);
 
   const getSnapTime = useCallback(
@@ -343,6 +344,28 @@ export const Timeline: React.FC = () => {
             y: e.clientY - 34,
             text: `Süre: ${updated.duration.toFixed(2)}s`,
           });
+        }
+      } else if (dragState.mode === 'fade-in') {
+        const target = useEditorStore.getState().clips.find((c) => c.id === dragState.clipId);
+        if (target) {
+          const maxFade = Math.max(0, target.duration - target.audio.fadeOut - 0.05);
+          const nextFade = Math.round(clamp((dragState.initialFade ?? 0) + dxSec, 0, maxFade) * 100) / 100;
+          useEditorStore.getState().updateClip(target.id, (c) => ({
+            ...c,
+            audio: { ...c.audio, fadeIn: nextFade },
+          }));
+          setDragTooltip({ x: e.clientX, y: e.clientY - 34, text: `Fade In: ${nextFade.toFixed(2)} sn` });
+        }
+      } else if (dragState.mode === 'fade-out') {
+        const target = useEditorStore.getState().clips.find((c) => c.id === dragState.clipId);
+        if (target) {
+          const maxFade = Math.max(0, target.duration - target.audio.fadeIn - 0.05);
+          const nextFade = Math.round(clamp((dragState.initialFade ?? 0) - dxSec, 0, maxFade) * 100) / 100;
+          useEditorStore.getState().updateClip(target.id, (c) => ({
+            ...c,
+            audio: { ...c.audio, fadeOut: nextFade },
+          }));
+          setDragTooltip({ x: e.clientX, y: e.clientY - 34, text: `Fade Out: ${nextFade.toFixed(2)} sn` });
         }
       }
     };
@@ -1156,8 +1179,9 @@ export const Timeline: React.FC = () => {
                     const palette = CLIP_COLORS[clip.type];
                     const asset = clip.assetId ? mediaAssets.find((a) => a.id === clip.assetId) : undefined;
 
-                    // Compute exact waveform slice matching clip.sourceStart & clip.duration
+                    // Compute smoothly resampled dense waveform slice matching clip.sourceStart & clip.duration
                     let slicedWave: number[] = [];
+                    const targetBars = Math.min(220, Math.max(14, Math.floor(width / 3.5)));
                     if (asset?.waveform && asset.waveform.length > 0 && asset.duration > 0) {
                       const wf = asset.waveform;
                       const startRatio = clamp(clip.sourceStart / asset.duration, 0, 1);
@@ -1165,14 +1189,21 @@ export const Timeline: React.FC = () => {
                       const iStart = Math.floor(startRatio * wf.length);
                       const iEnd = Math.max(iStart + 1, Math.ceil(endRatio * wf.length));
                       const seg = wf.slice(iStart, iEnd);
-                      const targetBars = Math.min(110, Math.max(8, Math.floor(width / 4)));
-                      if (seg.length <= targetBars) {
-                        slicedWave = seg;
+                      if (seg.length === 1) {
+                        slicedWave = Array(targetBars).fill(seg[0]);
                       } else {
-                        const step = seg.length / targetBars;
                         for (let i = 0; i < targetBars; i++) {
-                          slicedWave.push(seg[Math.floor(i * step)]);
+                          const pos = (i / Math.max(1, targetBars - 1)) * (seg.length - 1);
+                          const lo = Math.floor(pos);
+                          const hi = Math.min(seg.length - 1, lo + 1);
+                          const frac = pos - lo;
+                          slicedWave.push(seg[lo] * (1 - frac) + seg[hi] * frac);
                         }
+                      }
+                    } else if (clip.type === 'audio') {
+                      // Subtle fallback pattern if waveform hasn't been extracted yet
+                      for (let i = 0; i < targetBars; i++) {
+                        slicedWave.push(0.28 + Math.abs(Math.sin(i * 0.45 + clip.startTime)) * 0.56);
                       }
                     }
 
@@ -1270,14 +1301,14 @@ export const Timeline: React.FC = () => {
                             : isSelected
                             ? '2px solid #00d4e5'
                             : `1px solid ${palette.border}`,
-                          borderRadius: 7,
+                          borderRadius: clip.type === 'audio' ? 9 : 7,
                           overflow: 'hidden',
                           cursor: track.locked ? 'not-allowed' : toolMode === 'blade' ? 'crosshair' : 'grab',
                           boxShadow: isSelected ? '0 0 0 2px rgba(0,212,229,0.35)' : 'none',
                           opacity: clip.disabled ? 0.38 : 1,
                           display: 'flex',
                           flexDirection: 'column',
-                          justifyContent: 'space-between',
+                          justifyContent: clip.type === 'audio' ? 'center' : 'space-between',
                         }}
                       >
                         {/* Filmstrip Background for Video / Image */}
@@ -1316,16 +1347,53 @@ export const Timeline: React.FC = () => {
                           </div>
                         )}
 
-                        {/* Clip Top Header + Status Badges */}
+                        {/* Full-Height CapCut Pro Audio Waveform (Emerald-Mint Body + Warm Orange/Red Loudness Peak Tips) */}
+                        {clip.type === 'audio' && slicedWave.length > 0 && !clip.audio.muted && (
+                          <div
+                            style={{
+                              position: 'absolute',
+                              inset: 0,
+                              zIndex: 1,
+                              display: 'flex',
+                              alignItems: 'flex-end',
+                              gap: 1,
+                              padding: '3px 2px 0',
+                              pointerEvents: 'none',
+                            }}
+                          >
+                            {slicedWave.map((amp, idx) => {
+                              const pct = Math.max(12, Math.min(98, Math.round(amp * 98)));
+                              const hasPeak = amp >= 0.72;
+                              return (
+                                <div
+                                  key={idx}
+                                  style={{
+                                    flex: 1,
+                                    height: `${pct}%`,
+                                    borderRadius: '1.5px 1.5px 0 0',
+                                    background: hasPeak
+                                      ? 'linear-gradient(to top, #10b88f 0%, #24e2b2 66%, #f97316 84%, #ef4444 100%)'
+                                      : 'linear-gradient(to top, #0ea882 0%, #26dfa9 100%)',
+                                    opacity: 0.94,
+                                  }}
+                                />
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        {/* Clip Top Header (Video/Text) OR Clean Floating Filename Overlay (Audio — CapCut Style) */}
                         <div
                           style={{
                             position: 'relative',
-                            zIndex: 2,
-                            padding: '2px 8px',
-                            background: palette.header,
-                            backdropFilter: 'blur(2px)',
-                            fontSize: 10,
+                            zIndex: 3,
+                            padding: clip.type === 'audio' ? '0 10px' : '2px 8px',
+                            background: clip.type === 'audio' ? 'transparent' : palette.header,
+                            backdropFilter: clip.type === 'audio' ? undefined : 'blur(2px)',
+                            fontSize: clip.type === 'audio' ? 11 : 10,
                             fontWeight: 600,
+                            color: '#ffffff',
+                            textShadow: clip.type === 'audio' ? '0 1px 4px rgba(0, 0, 0, 0.9), 0 0 2px rgba(0, 0, 0, 0.8)' : undefined,
                             whiteSpace: 'nowrap',
                             overflow: 'hidden',
                             textOverflow: 'ellipsis',
@@ -1333,6 +1401,7 @@ export const Timeline: React.FC = () => {
                             alignItems: 'center',
                             justifyContent: 'space-between',
                             gap: 4,
+                            pointerEvents: 'none',
                           }}
                         >
                           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{clip.name}</span>
@@ -1375,18 +1444,18 @@ export const Timeline: React.FC = () => {
                           </span>
                         </div>
 
-                        {/* Accurate Sliced Audio Waveform */}
-                        {slicedWave.length > 0 && !clip.audio.muted && (
+                        {/* Lower Audio Waveform Band for Video Clips */}
+                        {clip.type === 'video' && slicedWave.length > 0 && !clip.audio.muted && (
                           <div
                             style={{
                               position: 'relative',
                               zIndex: 2,
-                              height: clip.type === 'audio' ? '68%' : 18,
+                              height: 18,
                               display: 'flex',
                               alignItems: 'flex-end',
                               gap: 1,
                               padding: '1px 4px 2px',
-                              background: clip.type === 'video' ? 'linear-gradient(transparent, rgba(0,0,0,0.62))' : 'transparent',
+                              background: 'linear-gradient(transparent, rgba(0,0,0,0.62))',
                               pointerEvents: 'none',
                             }}
                           >
@@ -1396,14 +1465,168 @@ export const Timeline: React.FC = () => {
                                 style={{
                                   flex: 1,
                                   height: `${Math.max(14, Math.round(amp * 100))}%`,
-                                  background: clip.type === 'audio' ? '#34d399' : '#00d4e5',
-                                  opacity: 0.82,
+                                  background:
+                                    amp >= 0.76
+                                      ? 'linear-gradient(to top, #00d4e5 0%, #f59e0b 82%, #ef4444 100%)'
+                                      : '#00d4e5',
+                                  opacity: 0.85,
                                   borderRadius: 1,
                                 }}
                               />
                             ))}
                           </div>
                         )}
+
+                        {/* CapCut-Style Curved Audio Fade-In & Fade-Out Envelopes + Draggable Handles */}
+                        {(clip.type === 'audio' || clip.type === 'video') &&
+                          !clip.audio.muted &&
+                          (() => {
+                            const fadeInPx = Math.min(width * 0.9, Math.max(0, (clip.audio.fadeIn || 0) * zoom));
+                            const fadeOutPx = Math.min(width * 0.9, Math.max(0, (clip.audio.fadeOut || 0) * zoom));
+                            const showHandles = isSelected || fadeInPx > 2 || fadeOutPx > 2;
+                            const isAudioClip = clip.type === 'audio';
+
+                            return (
+                              <>
+                                {/* Fade-In Curved Dark Envelope */}
+                                {fadeInPx > 2 && (
+                                  <svg
+                                    viewBox="0 0 100 100"
+                                    preserveAspectRatio="none"
+                                    style={{
+                                      position: 'absolute',
+                                      left: 0,
+                                      top: isAudioClip ? 0 : 'auto',
+                                      bottom: 0,
+                                      width: fadeInPx,
+                                      height: isAudioClip ? '100%' : 24,
+                                      zIndex: 4,
+                                      pointerEvents: 'none',
+                                    }}
+                                  >
+                                    <path d="M 0 0 L 100 0 Q 26 16 0 100 Z" fill="rgba(5, 18, 17, 0.74)" />
+                                    <path
+                                      d="M 0 100 Q 26 16 100 0"
+                                      fill="none"
+                                      stroke="rgba(255, 255, 255, 0.62)"
+                                      strokeWidth="2"
+                                      vectorEffect="non-scaling-stroke"
+                                    />
+                                  </svg>
+                                )}
+
+                                {/* Fade-Out Curved Dark Envelope + Clear Start-Point Line */}
+                                {fadeOutPx > 2 && (
+                                  <>
+                                    <svg
+                                      viewBox="0 0 100 100"
+                                      preserveAspectRatio="none"
+                                      style={{
+                                        position: 'absolute',
+                                        right: 0,
+                                        top: isAudioClip ? 0 : 'auto',
+                                        bottom: 0,
+                                        width: fadeOutPx,
+                                        height: isAudioClip ? '100%' : 24,
+                                        zIndex: 4,
+                                        pointerEvents: 'none',
+                                      }}
+                                    >
+                                      <path d="M 0 0 L 100 0 L 100 100 Q 74 16 0 0 Z" fill="rgba(5, 18, 17, 0.74)" />
+                                      <path
+                                        d="M 0 0 Q 74 16 100 100"
+                                        fill="none"
+                                        stroke="rgba(255, 255, 255, 0.62)"
+                                        strokeWidth="2"
+                                        vectorEffect="non-scaling-stroke"
+                                      />
+                                    </svg>
+                                    <div
+                                      style={{
+                                        position: 'absolute',
+                                        right: fadeOutPx,
+                                        top: isAudioClip ? 0 : 'auto',
+                                        bottom: 0,
+                                        height: isAudioClip ? '100%' : 24,
+                                        width: 1,
+                                        background: 'rgba(255, 255, 255, 0.35)',
+                                        zIndex: 4,
+                                        pointerEvents: 'none',
+                                      }}
+                                    />
+                                  </>
+                                )}
+
+                                {/* Draggable Fade-In Handle Dot */}
+                                {showHandles && width > 42 && !track.locked && (
+                                  <div
+                                    title={`Ses Girişi (Fade In): ${(clip.audio.fadeIn || 0).toFixed(2)} sn — Sürükleyip ayarlayın`}
+                                    onMouseDown={(e) => {
+                                      if (e.button !== 0) return;
+                                      e.stopPropagation();
+                                      pushHistory();
+                                      setSelectedClipId(clip.id);
+                                      setDragState({
+                                        mode: 'fade-in',
+                                        clipId: clip.id,
+                                        startX: e.clientX,
+                                        startY: e.clientY,
+                                        initialFade: clip.audio.fadeIn || 0,
+                                      });
+                                    }}
+                                    style={{
+                                      position: 'absolute',
+                                      left: Math.max(9, Math.min(width - 18, fadeInPx - 5)),
+                                      top: isAudioClip ? 2 : undefined,
+                                      bottom: isAudioClip ? undefined : 18,
+                                      width: 10,
+                                      height: 10,
+                                      borderRadius: '50%',
+                                      background: fadeInPx > 2 ? '#ffffff' : 'rgba(255,255,255,0.65)',
+                                      border: '2px solid #096858',
+                                      boxShadow: '0 1px 5px rgba(0,0,0,0.75)',
+                                      cursor: 'ew-resize',
+                                      zIndex: 7,
+                                    }}
+                                  />
+                                )}
+
+                                {/* Draggable Fade-Out Handle Dot (marks exact Fade Out start point!) */}
+                                {showHandles && width > 42 && !track.locked && (
+                                  <div
+                                    title={`Ses Çıkışı (Fade Out): ${(clip.audio.fadeOut || 0).toFixed(2)} sn — Sürükleyip ayarlayın`}
+                                    onMouseDown={(e) => {
+                                      if (e.button !== 0) return;
+                                      e.stopPropagation();
+                                      pushHistory();
+                                      setSelectedClipId(clip.id);
+                                      setDragState({
+                                        mode: 'fade-out',
+                                        clipId: clip.id,
+                                        startX: e.clientX,
+                                        startY: e.clientY,
+                                        initialFade: clip.audio.fadeOut || 0,
+                                      });
+                                    }}
+                                    style={{
+                                      position: 'absolute',
+                                      right: Math.max(9, Math.min(width - 18, fadeOutPx - 5)),
+                                      top: isAudioClip ? 2 : undefined,
+                                      bottom: isAudioClip ? undefined : 18,
+                                      width: 10,
+                                      height: 10,
+                                      borderRadius: '50%',
+                                      background: fadeOutPx > 2 ? '#ffffff' : 'rgba(255,255,255,0.65)',
+                                      border: '2px solid #096858',
+                                      boxShadow: '0 1px 5px rgba(0,0,0,0.75)',
+                                      cursor: 'ew-resize',
+                                      zIndex: 7,
+                                    }}
+                                  />
+                                )}
+                              </>
+                            );
+                          })()}
 
                         {/* Transition In & Out Badges (edge-only; seam transitions have their own bowtie widget on the cut line) */}
                         {clip.transitionIn && clip.transitionIn.mode !== 'seam' && (

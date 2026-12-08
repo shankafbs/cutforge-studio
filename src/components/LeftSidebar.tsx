@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Download,
   Film,
+  Image as ImageIcon,
   Music,
   Pause,
   Play,
@@ -58,6 +59,10 @@ export const LeftSidebar: React.FC = () => {
   const notify = useEditorStore((s) => s.notify);
 
   const selectedClip = clips.find((c) => c.id === selectedClipId) || null;
+
+  // Media Library category filter & search state
+  const [mediaFilter, setMediaFilter] = useState<'all' | 'video' | 'audio' | 'image'>('all');
+  const [mediaSearch, setMediaSearch] = useState('');
 
   // Audio / SFX Library state
   const [audioSubTab, setAudioSubTab] = useState<'sfx' | 'user'>('sfx');
@@ -361,153 +366,374 @@ export const LeftSidebar: React.FC = () => {
       {/* Tab Content Area */}
       <div style={{ flex: 1, overflowY: 'auto', padding: 10, minHeight: 0 }}>
         {/* MEDIA TAB */}
-        {leftTab === 'media' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <button className="btn-primary" style={{ width: '100%', padding: '9px 12px' }} onClick={handleImportMedia}>
-              <Upload size={14} /> Medya İçe Aktar (Video / Fotoğraf / Ses)
-            </button>
+        {leftTab === 'media' &&
+          (() => {
+            const videoCount = mediaAssets.filter((a) => a.type === 'video').length;
+            const audioCount = mediaAssets.filter((a) => a.type === 'audio').length;
+            const imageCount = mediaAssets.filter((a) => a.type === 'image').length;
+            const q = mediaSearch.trim().toLocaleLowerCase('tr');
+            const filteredAssets = mediaAssets.filter((a) => {
+              if (mediaFilter !== 'all' && a.type !== mediaFilter) return false;
+              if (q && !a.name.toLocaleLowerCase('tr').includes(q)) return false;
+              return true;
+            });
 
-            {mediaAssets.length === 0 ? (
-              <div
-                onClick={handleImportMedia}
-                style={{
-                  border: '1.5px dashed #2e3442',
-                  borderRadius: 10,
-                  padding: '28px 16px',
-                  textAlign: 'center',
-                  color: '#7d8697',
-                  cursor: 'pointer',
-                  background: '#111317',
-                }}
-              >
-                <Film size={28} style={{ margin: '0 auto 8px', opacity: 0.6 }} />
-                <div style={{ fontWeight: 600, color: '#bcc4d2', marginBottom: 4 }}>Medya Kitaplığı Boş</div>
-                <div style={{ fontSize: 11 }}>MP4, MOV, MKV, MP3, WAV, PNG, JPG dosyalarını buraya aktarın</div>
-              </div>
-            ) : (
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                {mediaAssets.map((asset) => (
+            const togglePreviewAudioAsset = (asset: MediaAsset) => {
+              if (previewAudioRef.current) {
+                previewAudioRef.current.pause();
+                previewAudioRef.current = null;
+              }
+              if (playingSfxId === asset.id) {
+                setPlayingSfxId(null);
+                return;
+              }
+              const aud = new Audio(asset.url);
+              aud.onended = () => setPlayingSfxId(null);
+              aud.play().catch(() => setPlayingSfxId(null));
+              previewAudioRef.current = aud;
+              setPlayingSfxId(asset.id);
+            };
+
+            return (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
+                <button className="btn-primary" style={{ width: '100%', padding: '9px 12px' }} onClick={handleImportMedia}>
+                  <Upload size={14} /> Medya İçe Aktar (Video / Fotoğraf / Ses)
+                </button>
+
+                {/* Category Filter Pills (Tümü / Video / Ses / Görsel) */}
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 4 }}>
+                  {[
+                    { id: 'all' as const, label: 'Tümü', count: mediaAssets.length, color: '#00d4e5', Icon: null },
+                    { id: 'video' as const, label: 'Video', count: videoCount, color: '#00d4e5', Icon: Film },
+                    { id: 'audio' as const, label: 'Ses', count: audioCount, color: '#14b89a', Icon: Music },
+                    { id: 'image' as const, label: 'Resim', count: imageCount, color: '#a855f7', Icon: ImageIcon },
+                  ].map((cat) => {
+                    const active = mediaFilter === cat.id;
+                    const CatIcon = cat.Icon;
+                    return (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => setMediaFilter(cat.id)}
+                        style={{
+                          padding: '5px 3px',
+                          borderRadius: 6,
+                          border: active ? `1px solid ${cat.color}` : '1px solid #262b36',
+                          background: active ? `${cat.color}22` : '#171a21',
+                          color: active ? '#ffffff' : '#9aa2b1',
+                          fontSize: 10,
+                          fontWeight: active ? 700 : 600,
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: 3,
+                          transition: 'all 0.12s',
+                        }}
+                      >
+                        {CatIcon && <CatIcon size={10} color={active ? cat.color : '#8b94a6'} />}
+                        <span>{cat.label}</span>
+                        <span
+                          style={{
+                            fontSize: 9,
+                            padding: '0 4px',
+                            borderRadius: 99,
+                            background: active ? cat.color : '#252a35',
+                            color: active ? '#071318' : '#8b94a6',
+                            fontWeight: 800,
+                          }}
+                        >
+                          {cat.count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Quick Media Search */}
+                {mediaAssets.length > 0 && (
+                  <div style={{ position: 'relative' }}>
+                    <Search
+                      size={12}
+                      style={{
+                        position: 'absolute',
+                        left: 9,
+                        top: '50%',
+                        transform: 'translateY(-50%)',
+                        color: '#6e7787',
+                        pointerEvents: 'none',
+                      }}
+                    />
+                    <input
+                      type="text"
+                      value={mediaSearch}
+                      onChange={(e) => setMediaSearch(e.target.value)}
+                      placeholder="Medya dosyalarında ara..."
+                      style={{
+                        width: '100%',
+                        padding: '5px 8px 5px 26px',
+                        fontSize: 11,
+                        borderRadius: 6,
+                        background: '#111317',
+                        border: '1px solid #262b36',
+                        color: '#e8eaed',
+                      }}
+                    />
+                  </div>
+                )}
+
+                {mediaAssets.length === 0 ? (
                   <div
-                    key={asset.id}
-                    draggable
-                    onDragStart={(e) => {
-                      e.dataTransfer.setData('application/x-cutforge-asset', asset.id);
-                      e.dataTransfer.effectAllowed = 'copy';
-                    }}
-                    onDoubleClick={() => addAssetToTimeline(asset)}
-                    title="Zaman çizelgesine sürükleyin veya çift tıklayın"
+                    onClick={handleImportMedia}
                     style={{
-                      background: '#1b1e25',
-                      border: '1px solid #282d38',
-                      borderRadius: 8,
-                      overflow: 'hidden',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      cursor: 'grab',
+                      border: '1.5px dashed #2e3442',
+                      borderRadius: 10,
+                      padding: '28px 16px',
+                      textAlign: 'center',
+                      color: '#7d8697',
+                      cursor: 'pointer',
+                      background: '#111317',
                     }}
                   >
-                    <div
-                      style={{
-                        height: 78,
-                        background: '#0e1014',
-                        position: 'relative',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        overflow: 'hidden',
+                    <Film size={28} style={{ margin: '0 auto 8px', opacity: 0.6 }} />
+                    <div style={{ fontWeight: 600, color: '#bcc4d2', marginBottom: 4 }}>Medya Kitaplığı Boş</div>
+                    <div style={{ fontSize: 11 }}>MP4, MOV, MKV, MP3, WAV, PNG, JPG dosyalarını buraya aktarın</div>
+                  </div>
+                ) : filteredAssets.length === 0 ? (
+                  <div
+                    style={{
+                      border: '1px dashed #2b3140',
+                      borderRadius: 8,
+                      padding: '20px 12px',
+                      textAlign: 'center',
+                      color: '#8892a4',
+                      background: '#13161d',
+                      fontSize: 11,
+                    }}
+                  >
+                    <div style={{ marginBottom: 8 }}>Bu filtrede medya bulunamadı.</div>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      style={{ fontSize: 10.5, padding: '4px 10px' }}
+                      onClick={() => {
+                        setMediaFilter('all');
+                        setMediaSearch('');
                       }}
                     >
-                      {asset.type === 'image' ? (
-                        <img src={asset.url} alt={asset.name} draggable={false} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                      ) : asset.type === 'video' ? (
-                        asset.thumbnailUrl ? (
-                          <img src={asset.thumbnailUrl} alt={asset.name} draggable={false} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                        ) : (
-                          <video src={asset.url} preload="metadata" muted style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                        )
-                      ) : (
-                        <Music size={24} color="#00d4e5" />
-                      )}
-                      <span
-                        style={{
-                          position: 'absolute',
-                          bottom: 4,
-                          right: 4,
-                          background: 'rgba(0,0,0,0.75)',
-                          padding: '1px 5px',
-                          borderRadius: 4,
-                          fontSize: 10,
-                          fontFamily: 'monospace',
-                        }}
-                      >
-                        {formatShortTime(asset.duration)}
-                      </span>
-                      <button
-                        title="Zaman Çizelgesine Ekle"
-                        onClick={() => addAssetToTimeline(asset)}
-                        style={{
-                          position: 'absolute',
-                          bottom: 4,
-                          left: 4,
-                          width: 22,
-                          height: 22,
-                          borderRadius: 5,
-                          border: 'none',
-                          background: '#00d4e5',
-                          color: '#071318',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          cursor: 'pointer',
-                        }}
-                      >
-                        <Plus size={14} />
-                      </button>
-                      <button
-                        title="Kitaplıktan Sil"
-                        onClick={() => removeMediaAsset(asset.id)}
-                        style={{
-                          position: 'absolute',
-                          top: 4,
-                          right: 4,
-                          width: 20,
-                          height: 20,
-                          borderRadius: 4,
-                          border: 'none',
-                          background: 'rgba(0,0,0,0.65)',
-                          color: '#ff6b6b',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          cursor: 'pointer',
-                        }}
-                      >
-                        <Trash2 size={11} />
-                      </button>
-                    </div>
-                    <div style={{ padding: '6px 7px' }}>
-                      <div
-                        title={asset.name}
-                        style={{
-                          fontSize: 11,
-                          fontWeight: 600,
-                          whiteSpace: 'nowrap',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                        }}
-                      >
-                        {asset.name}
-                      </div>
-                      <div style={{ fontSize: 10, color: '#7a8394' }}>
-                        {asset.type.toUpperCase()} • {formatFileSize(asset.size)}
-                      </div>
-                    </div>
+                      Tüm Medyayı Göster ({mediaAssets.length})
+                    </button>
                   </div>
-                ))}
+                ) : (
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                    {filteredAssets.map((asset) => {
+                      const isPlayingThis = playingSfxId === asset.id;
+                      const previewBars =
+                        asset.type === 'audio'
+                          ? asset.waveform && asset.waveform.length > 0
+                            ? asset.waveform.filter((_, idx) => idx % Math.max(1, Math.floor((asset.waveform?.length || 1) / 28)) === 0).slice(0, 28)
+                            : Array.from({ length: 24 }, (_, idx) => 0.28 + Math.abs(Math.sin(idx * 0.7)) * 0.62)
+                          : [];
+
+                      return (
+                        <div
+                          key={asset.id}
+                          draggable
+                          onDragStart={(e) => {
+                            e.dataTransfer.setData('application/x-cutforge-asset', asset.id);
+                            e.dataTransfer.effectAllowed = 'copy';
+                          }}
+                          onDoubleClick={() => addAssetToTimeline(asset)}
+                          title="Zaman çizelgesine sürükleyin veya çift tıklayın"
+                          style={{
+                            background: '#1b1e25',
+                            border: '1px solid #282d38',
+                            borderRadius: 8,
+                            overflow: 'hidden',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            cursor: 'grab',
+                          }}
+                        >
+                          <div
+                            style={{
+                              height: 78,
+                              background:
+                                asset.type === 'audio'
+                                  ? 'linear-gradient(180deg, #0c6e5d 0%, #073f36 100%)'
+                                  : '#0e1014',
+                              position: 'relative',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              overflow: 'hidden',
+                            }}
+                          >
+                            {asset.type === 'image' ? (
+                              <img src={asset.url} alt={asset.name} draggable={false} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                            ) : asset.type === 'video' ? (
+                              asset.thumbnailUrl ? (
+                                <img src={asset.thumbnailUrl} alt={asset.name} draggable={false} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                              ) : (
+                                <video src={asset.url} preload="metadata" muted style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                              )
+                            ) : (
+                              <>
+                                <div
+                                  style={{
+                                    position: 'absolute',
+                                    inset: '14px 4px 2px',
+                                    display: 'flex',
+                                    alignItems: 'flex-end',
+                                    gap: 1.5,
+                                    pointerEvents: 'none',
+                                  }}
+                                >
+                                  {previewBars.map((amp, i) => (
+                                    <div
+                                      key={i}
+                                      style={{
+                                        flex: 1,
+                                        height: `${Math.max(16, Math.round(amp * 100))}%`,
+                                        borderRadius: '1px 1px 0 0',
+                                        background:
+                                          amp >= 0.74
+                                            ? 'linear-gradient(to top, #18b891 0%, #2ae0b0 68%, #f59e0b 86%, #ef4444 100%)'
+                                            : 'linear-gradient(to top, #14a682 0%, #2be2b2 100%)',
+                                      }}
+                                    />
+                                  ))}
+                                </div>
+                                <button
+                                  type="button"
+                                  title={isPlayingThis ? 'Durdur' : 'Ön Dinle'}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    togglePreviewAudioAsset(asset);
+                                  }}
+                                  style={{
+                                    position: 'relative',
+                                    zIndex: 3,
+                                    width: 28,
+                                    height: 28,
+                                    borderRadius: '50%',
+                                    border: '1px solid rgba(255,255,255,0.45)',
+                                    background: isPlayingThis ? '#00d4e5' : 'rgba(6, 22, 19, 0.72)',
+                                    color: isPlayingThis ? '#061316' : '#ffffff',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    cursor: 'pointer',
+                                  }}
+                                >
+                                  {isPlayingThis ? <Pause size={12} /> : <Play size={12} style={{ marginLeft: 1 }} />}
+                                </button>
+                              </>
+                            )}
+                            <span
+                              style={{
+                                position: 'absolute',
+                                top: 4,
+                                left: 4,
+                                background:
+                                  asset.type === 'video'
+                                    ? 'rgba(0, 212, 229, 0.85)'
+                                    : asset.type === 'audio'
+                                    ? 'rgba(20, 184, 154, 0.9)'
+                                    : 'rgba(168, 85, 247, 0.88)',
+                                color: asset.type === 'image' ? '#ffffff' : '#061418',
+                                padding: '1px 4px',
+                                borderRadius: 4,
+                                fontSize: 8.5,
+                                fontWeight: 800,
+                              }}
+                            >
+                              {asset.type === 'video' ? 'VİDEO' : asset.type === 'audio' ? 'SES' : 'RESİM'}
+                            </span>
+                            <span
+                              style={{
+                                position: 'absolute',
+                                bottom: 4,
+                                right: 4,
+                                background: 'rgba(0,0,0,0.75)',
+                                padding: '1px 5px',
+                                borderRadius: 4,
+                                fontSize: 10,
+                                fontFamily: 'monospace',
+                              }}
+                            >
+                              {formatShortTime(asset.duration)}
+                            </span>
+                            <button
+                              title="Zaman Çizelgesine Ekle"
+                              onClick={() => addAssetToTimeline(asset)}
+                              style={{
+                                position: 'absolute',
+                                bottom: 4,
+                                left: 4,
+                                width: 22,
+                                height: 22,
+                                borderRadius: 5,
+                                border: 'none',
+                                background: '#00d4e5',
+                                color: '#071318',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                cursor: 'pointer',
+                                zIndex: 3,
+                              }}
+                            >
+                              <Plus size={14} />
+                            </button>
+                            <button
+                              title="Kitaplıktan Sil"
+                              onClick={() => removeMediaAsset(asset.id)}
+                              style={{
+                                position: 'absolute',
+                                top: 4,
+                                right: 4,
+                                width: 20,
+                                height: 20,
+                                borderRadius: 4,
+                                border: 'none',
+                                background: 'rgba(0,0,0,0.65)',
+                                color: '#ff6b6b',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                cursor: 'pointer',
+                                zIndex: 3,
+                              }}
+                            >
+                              <Trash2 size={11} />
+                            </button>
+                          </div>
+                          <div style={{ padding: '6px 7px' }}>
+                            <div
+                              title={asset.name}
+                              style={{
+                                fontSize: 11,
+                                fontWeight: 600,
+                                whiteSpace: 'nowrap',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                              }}
+                            >
+                              {asset.name}
+                            </div>
+                            <div style={{ fontSize: 10, color: '#7a8394' }}>
+                              {asset.type === 'video' ? 'Video' : asset.type === 'audio' ? 'Ses' : 'Resim'} • {formatFileSize(asset.size)}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
-            )}
-          </div>
-        )}
+            );
+          })()}
 
         {/* AUDIO & BUILT-IN PRO SFX LIBRARY TAB */}
         {leftTab === 'audio' && (
