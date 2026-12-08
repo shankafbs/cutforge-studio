@@ -44,10 +44,15 @@ export interface ColorAdjustments {
   saturation: number; // -100 to 100
   exposure: number; // -100 to 100
   temperature: number; // -100 to 100 (warmth)
+  tint?: number; // -100 to 100 (green/magenta)
+  highlights?: number; // -100 to 100
+  shadows?: number; // -100 to 100
+  fade?: number; // 0 to 100 (matte cinema lift)
   hue: number; // -180 to 180
   blur: number; // 0 to 30
   vignette: number; // 0 to 100
   sharpen: number; // 0 to 100
+  grain?: number; // 0 to 100 (film grain)
 }
 
 export interface ChromaKeySettings {
@@ -91,18 +96,41 @@ export type TextEntranceAnimation =
 
 export type TextExitAnimation = 'none' | 'fade' | 'slideDown' | 'zoomOut';
 
+export type TextEffectPresetId =
+  | 'none'
+  | 'neon_cyan'
+  | 'neon_pink'
+  | 'gold_3d'
+  | 'fire_glow'
+  | 'cinema_yellow'
+  | 'cinema_white'
+  | 'comic_pop'
+  | 'retro_shadow'
+  | 'cyber_gradient'
+  | 'glass_box'
+  | 'outline_double';
+
 export interface TextSettings {
   content: string;
   fontFamily: string;
   fontSize: number;
   fontWeight: 'normal' | 'bold' | '900';
+  italic?: boolean;
+  uppercase?: boolean;
   color: string;
+  gradientColors?: [string, string] | null;
   strokeColor: string;
   strokeWidth: number;
   shadowColor: string;
   shadowBlur: number;
+  shadowOffsetX?: number;
+  shadowOffsetY?: number;
+  glowColor?: string;
+  glowIntensity?: number;
   backgroundColor: string;
   backgroundOpacity: number;
+  boxRadius?: number;
+  boxPadding?: number;
   align: 'left' | 'center' | 'right';
   letterSpacing: number;
   animation: TextEntranceAnimation;
@@ -110,7 +138,10 @@ export interface TextSettings {
   transitionDuration?: number; // seconds (0.15..1.5)
   karaokeHighlightColor?: string;
   stylePresetId?: string;
+  effectPreset?: TextEffectPresetId;
 }
+
+export type StartupBehavior = 'ask' | 'auto_resume' | 'new';
 
 export interface TransitionSettings {
   id: string;

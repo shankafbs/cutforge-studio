@@ -75,6 +75,8 @@ interface EditorState {
 
   aiSettings: AISettings;
   toasts: ToastMessage[];
+  captionModalClipId: string | null;
+  lastProjectFilePath: string | null;
 
   // Actions
   setProjectName: (name: string) => void;
@@ -97,6 +99,8 @@ interface EditorState {
   setInspectorTab: (tab: InspectorTab) => void;
   setShowExportModal: (show: boolean) => void;
   setShowSafeZones: (show: boolean) => void;
+  setCaptionModalClipId: (clipId: string | null) => void;
+  setLastProjectFilePath: (filePath: string | null) => void;
 
   // Markers / Bookmarks (OpenCut & CapCut Pro)
   addMarker: (time?: number, label?: string, color?: string) => void;
@@ -119,7 +123,12 @@ interface EditorState {
   addAssetToTimeline: (asset: MediaAsset, startTime?: number, trackId?: string) => void;
   addTextClip: (textPartial?: Partial<TextSettings>, startTime?: number, duration?: number, name?: string) => void;
   addStickerClip: (emoji: string, name: string, startTime?: number) => void;
-  addCaptionsBatch: (items: { start: number; end: number; text: string }[], style?: Partial<TextSettings>) => void;
+  addCaptionsBatch: (
+    items: { start: number; end: number; text: string }[],
+    style?: Partial<TextSettings>,
+    opts?: { opacity?: number; yPercent?: number }
+  ) => void;
+  applyTextStyleToAllCaptions: (sourceClipId: string) => void;
   updateClip: (clipId: string, updater: (clip: TimelineClip) => TimelineClip, recordHistory?: boolean) => void;
   moveClip: (clipId: string, newStartTime: number, newTrackId?: string) => void;
   moveClipsBatch: (initialStarts: Record<string, number>, deltaTime: number, primaryClipId?: string, newTrackId?: string) => void;
@@ -147,6 +156,7 @@ interface EditorState {
   toggleClipDisabled: (clipIds?: string[]) => void;
   setClipSpeed: (clipId: string, speed: number) => void;
   extractAudioFromClip: (clipId?: string) => void;
+  restoreClipAudio: (clipId?: string) => void;
   freezeFrameAtPlayhead: (clipId?: string) => void;
   mergeClips: (clipIds?: string[]) => void;
   ungroupClips: (clipIds?: string[]) => void;
@@ -287,8 +297,12 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   aiSettings: loadAISettings(),
   toasts: [],
+  captionModalClipId: null,
+  lastProjectFilePath: null,
 
   setProjectName: (projectName) => set({ projectName }),
+  setCaptionModalClipId: (captionModalClipId) => set({ captionModalClipId }),
+  setLastProjectFilePath: (lastProjectFilePath) => set({ lastProjectFilePath }),
   setAspectRatio: (aspectRatio) => set({ aspectRatio }),
   setBackgroundMode: (backgroundMode) => set({ backgroundMode }),
   setBackgroundColor: (backgroundColor) => set({ backgroundColor }),
@@ -547,7 +561,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }));
   },
 
-  addCaptionsBatch: (items, style) => {
+  addCaptionsBatch: (items, style, opts) => {
     if (items.length === 0) return;
     const state = get();
     state.pushHistory();
@@ -556,6 +570,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       const id = state.addTrack('text');
       textTrack = get().tracks.find((t) => t.id === id)!;
     }
+    const yPos = opts?.yPercent ?? 36;
+    const opacity = opts?.opacity ?? 1;
     const newClips: TimelineClip[] = items.map((item) =>
       createBaseClip({
         id: createId('cap'),
@@ -566,14 +582,15 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         duration: Math.max(0.4, item.end - item.start),
         sourceStart: 0,
         sourceDuration: Math.max(0.4, item.end - item.start),
-        transform: { ...DEFAULT_TRANSFORM, y: 34 },
+        transform: { ...DEFAULT_TRANSFORM, y: yPos, opacity },
         text: {
           ...DEFAULT_TEXT,
-          fontSize: 58,
-          fontWeight: '900',
+          fontSize: 48,
+          fontWeight: 'bold',
           strokeColor: '#000000',
-          strokeWidth: 7,
-          animation: 'karaoke',
+          strokeWidth: 4,
+          animation: 'fade',
+          exitAnimation: 'fade',
           karaokeHighlightColor: '#ffe600',
           ...style,
           content: item.text,
@@ -586,6 +603,38 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       selectedClipIds: [newClips[0].id],
       inspectorTab: 'text',
     }));
+  },
+
+  applyTextStyleToAllCaptions: (sourceClipId) => {
+    const state = get();
+    const src = state.clips.find((c) => c.id === sourceClipId);
+    if (!src || !src.text) return;
+    const targetCount = state.clips.filter((c) => c.type === 'caption').length;
+    if (targetCount === 0) return;
+
+    state.pushHistory();
+    const { content: _ignore, ...styleWithoutContent } = src.text;
+    set((s) => ({
+      clips: s.clips.map((c) => {
+        if (c.type !== 'caption' || !c.text) return c;
+        return {
+          ...c,
+          transform: {
+            ...c.transform,
+            opacity: src.transform.opacity,
+            y: src.transform.y,
+            x: src.transform.x,
+            scale: src.transform.scale,
+          },
+          text: {
+            ...c.text,
+            ...styleWithoutContent,
+            content: c.text.content,
+          },
+        };
+      }),
+    }));
+    state.notify(`Stil (renk, boyut, opaklık, efekt) ${targetCount} altyazının tamamına uygulandı!`, 'success');
   },
 
   updateClip: (clipId, updater, recordHistory = false) => {
@@ -1072,6 +1121,80 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       inspectorTab: 'audio',
     }));
     state.notify('Ses videodan başarıyla ayrıldı!', 'success');
+  },
+
+  restoreClipAudio: (clipId) => {
+    const state = get();
+    const id = clipId ?? state.selectedClipId;
+    if (!id) return;
+    const clip = state.clips.find((c) => c.id === id);
+    if (!clip || clip.type !== 'video' || !clip.assetId) {
+      state.notify('Sesi kurtarmak için bir video klibi seçin.', 'info');
+      return;
+    }
+
+    state.pushHistory();
+
+    // Check whether a separate audio clip from this video already exists on an audio track
+    const hasExtractedCopy = state.clips.some(
+      (c) =>
+        c.type === 'audio' &&
+        c.assetId === clip.assetId &&
+        Math.abs(c.startTime - clip.startTime) <= 0.15 &&
+        Math.abs(c.sourceStart - clip.sourceStart) <= 0.15
+    );
+
+    let extraAudioClip: TimelineClip | null = null;
+    if (!hasExtractedCopy) {
+      let audioTrack = state.tracks.find((t) => t.type === 'audio');
+      if (!audioTrack) {
+        const tid = state.addTrack('audio');
+        audioTrack = get().tracks.find((t) => t.id === tid)!;
+      }
+      extraAudioClip = createBaseClip({
+        id: createId('aud'),
+        trackId: audioTrack.id,
+        assetId: clip.assetId,
+        type: 'audio',
+        name: `${clip.name} (Ses)`,
+        startTime: clip.startTime,
+        duration: clip.duration,
+        sourceStart: clip.sourceStart,
+        sourceDuration: clip.sourceDuration,
+        speed: clip.speed,
+        reversed: clip.reversed,
+        audio: {
+          ...clip.audio,
+          muted: false,
+          volume: clip.audio.volume > 0 ? clip.audio.volume : 1,
+        },
+      });
+    }
+
+    set((s) => ({
+      clips: [
+        ...s.clips.map((c) =>
+          c.id === clip.id
+            ? {
+                ...c,
+                audio: {
+                  ...c.audio,
+                  muted: false,
+                  volume: c.audio.volume > 0 ? c.audio.volume : 1,
+                },
+              }
+            : c
+        ),
+        ...(extraAudioClip ? [extraAudioClip] : []),
+      ],
+    }));
+
+    state.notify(
+      extraAudioClip
+        ? 'Videonun sesi kurtarıldı ve ayrı ses dosyası da eklendi!'
+        : 'Videonun sesi geri getirildi (ayrı ses dosyası korundu)!',
+      'success'
+    );
   },
 
   freezeFrameAtPlayhead: (clipId) => {

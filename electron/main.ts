@@ -14,6 +14,14 @@ import {
   probeMediaFile,
 } from './ffmpegService';
 import { buildLocalMediaUrl, startLocalMediaServer, stopLocalMediaServer } from './mediaServer';
+import { getSpeechEngineStatus, transcribeMediaClip } from './speechService';
+import {
+  clearLastSession,
+  getAppPreferences,
+  loadLastSession,
+  saveAppPreferences,
+  saveAutoSession,
+} from './sessionService';
 
 // Keep portable userData right beside the portable exe when running in portable mode
 if (process.env.PORTABLE_EXECUTABLE_DIR) {
@@ -39,6 +47,7 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 let mainWindow: BrowserWindow | null = null;
+let allowWindowClose = false;
 
 function registerLegacyMediaProtocol() {
   // Forward any legacy cutforge-media:// URLs (e.g. from older saved .cforge projects)
@@ -61,6 +70,7 @@ function registerLegacyMediaProtocol() {
 }
 
 function createWindow() {
+  allowWindowClose = false;
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 900,
@@ -74,6 +84,14 @@ function createWindow() {
       nodeIntegration: false,
       webSecurity: true,
     },
+  });
+
+  // Ask renderer before closing so user can save their project / auto-save session
+  mainWindow.on('close', (e) => {
+    if (!allowWindowClose && mainWindow && !mainWindow.isDestroyed()) {
+      e.preventDefault();
+      mainWindow.webContents.send('app:request-close');
+    }
   });
 
   if (!app.isPackaged && process.env.VITE_DEV_SERVER_URL) {
@@ -143,6 +161,12 @@ function registerIpcHandlers() {
     generateWindowsTTS(text, voice, rate)
   );
   ipcMain.handle('ai:listVoices', () => listWindowsVoices());
+  ipcMain.handle('ai:speechStatus', () => getSpeechEngineStatus());
+  ipcMain.handle('ai:transcribe', async (_e, req: any) => {
+    return transcribeMediaClip(req, (ev) => {
+      mainWindow?.webContents.send('speech:progress', ev);
+    });
+  });
 
   ipcMain.handle('project:save', (_e, filePath: string, content: string) => {
     fs.writeFileSync(filePath, content, 'utf-8');
@@ -165,6 +189,17 @@ function registerIpcHandlers() {
       // fall back to raw content
     }
     return raw;
+  });
+
+  ipcMain.handle('session:saveAuto', (_e, content: string, meta: any) => saveAutoSession(content, meta));
+  ipcMain.handle('session:loadLast', () => loadLastSession());
+  ipcMain.handle('session:clearLast', () => clearLastSession());
+  ipcMain.handle('prefs:get', () => getAppPreferences());
+  ipcMain.handle('prefs:set', (_e, partial: any) => saveAppPreferences(partial));
+
+  ipcMain.handle('app:confirmClose', () => {
+    allowWindowClose = true;
+    mainWindow?.close();
   });
 
   ipcMain.handle('export:start', async (_e, payload: { project: any; settings: any }) => {
@@ -197,7 +232,9 @@ function registerIpcHandlers() {
     else if (action === 'maximize') {
       if (mainWindow.isMaximized()) mainWindow.unmaximize();
       else mainWindow.maximize();
-    } else if (action === 'close') mainWindow.close();
+    } else if (action === 'close') {
+      mainWindow.close();
+    }
   });
 }
 
@@ -213,6 +250,7 @@ app.whenReady().then(async () => {
 });
 
 app.on('before-quit', () => {
+  allowWindowClose = true;
   stopLocalMediaServer();
 });
 

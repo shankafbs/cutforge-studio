@@ -27,6 +27,8 @@ import {
   DEFAULT_TRANSFORM,
   FONT_OPTIONS,
   MOTION_KEYFRAME_PRESETS,
+  SUBTITLE_STYLE_PRESETS,
+  TEXT_EFFECT_PRESETS,
 } from '../utils/presets';
 
 interface SliderRowProps {
@@ -615,242 +617,507 @@ export const InspectorPanel: React.FC = () => {
               </>
             )}
 
-            {/* TEXT & ANIMATIONS TAB */}
+            {/* TEXT & CAPCUT PRO EFFECTS TAB */}
             {inspectorTab === 'text' && clip.text && (
-              <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                <div style={{ fontWeight: 700, fontSize: 12 }}>Metin & Yazı Animasyonları</div>
-                <textarea
-                  className="input-dark"
-                  rows={3}
-                  value={clip.text.content}
-                  onChange={(e) =>
-                    updateClip(clip.id, (c) => ({
-                      ...c,
-                      name: e.target.value.slice(0, 22) || c.name,
-                      text: c.text ? { ...c.text, content: e.target.value } : undefined,
-                    }))
-                  }
-                />
-
-                <div>
-                  <label style={{ fontSize: 11, color: '#9aa2b1', display: 'block', marginBottom: 4 }}>Yazı Tipi</label>
-                  <select
-                    className="input-dark"
-                    value={clip.text.fontFamily}
-                    onChange={(e) =>
-                      updateClip(clip.id, (c) => ({
-                        ...c,
-                        text: c.text ? { ...c.text, fontFamily: e.target.value } : undefined,
-                      }))
-                    }
-                  >
-                    {FONT_OPTIONS.map((f) => (
-                      <option key={f.id} value={f.id}>
-                        {f.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                {/* Alignment + Weight */}
-                <div style={{ display: 'flex', gap: 4 }}>
-                  {(
-                    [
-                      { id: 'left', icon: AlignLeft },
-                      { id: 'center', icon: AlignCenter },
-                      { id: 'right', icon: AlignRight },
-                    ] as const
-                  ).map((al) => {
-                    const Icon = al.icon;
-                    const active = clip.text?.align === al.id;
-                    return (
+              <>
+                <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <span style={{ fontWeight: 700, fontSize: 12 }}>
+                      {clip.type === 'caption' ? 'Altyazı Stili & Opaklık' : 'Metin & Opaklık'}
+                    </span>
+                    {clip.type === 'caption' && (
                       <button
-                        key={al.id}
                         type="button"
                         className="btn-secondary"
-                        style={{
-                          flex: 1,
-                          padding: '5px 0',
-                          borderColor: active ? '#00d4e5' : undefined,
-                          color: active ? '#00d4e5' : undefined,
-                        }}
-                        onClick={() =>
-                          updateClip(clip.id, (c) => ({ ...c, text: c.text ? { ...c.text, align: al.id } : undefined }))
-                        }
+                        style={{ padding: '3px 7px', fontSize: 10, color: '#00d4e5', borderColor: 'rgba(0,212,229,0.45)' }}
+                        title="Bu altyazının renk, boyut, opaklık ve efektlerini tüm altyazılara uygular"
+                        onClick={() => useEditorStore.getState().applyTextStyleToAllCaptions(clip.id)}
                       >
-                        <Icon size={13} />
+                        Tüm Altyazılara Uygula
                       </button>
-                    );
-                  })}
-                </div>
-
-                <SliderRow
-                  label="Yazı Boyutu"
-                  value={clip.text.fontSize}
-                  min={18}
-                  max={180}
-                  suffix="px"
-                  onChange={(v) =>
-                    updateClip(clip.id, (c) => ({ ...c, text: c.text ? { ...c.text, fontSize: v } : undefined }))
-                  }
-                />
-
-                <SliderRow
-                  label="Harf Aralığı"
-                  value={clip.text.letterSpacing || 0}
-                  min={0}
-                  max={24}
-                  suffix="px"
-                  onChange={(v) =>
-                    updateClip(clip.id, (c) => ({ ...c, text: c.text ? { ...c.text, letterSpacing: v } : undefined }))
-                  }
-                />
-
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6 }}>
-                  <div>
-                    <label style={{ fontSize: 10, color: '#8f98a8', display: 'block', marginBottom: 3 }}>Metin</label>
-                    <input
-                      type="color"
-                      value={clip.text.color}
-                      onChange={(e) =>
-                        updateClip(clip.id, (c) => ({ ...c, text: c.text ? { ...c.text, color: e.target.value } : undefined }))
-                      }
-                      style={{ width: '100%', height: 26, border: 'none', background: 'transparent', cursor: 'pointer' }}
-                    />
+                    )}
                   </div>
-                  <div>
-                    <label style={{ fontSize: 10, color: '#8f98a8', display: 'block', marginBottom: 3 }}>Kontur</label>
-                    <input
-                      type="color"
-                      value={clip.text.strokeColor}
-                      onChange={(e) =>
-                        updateClip(clip.id, (c) => ({
-                          ...c,
-                          text: c.text ? { ...c.text, strokeColor: e.target.value } : undefined,
-                        }))
-                      }
-                      style={{ width: '100%', height: 26, border: 'none', background: 'transparent', cursor: 'pointer' }}
-                    />
-                  </div>
-                  <div>
-                    <label style={{ fontSize: 10, color: '#8f98a8', display: 'block', marginBottom: 3 }}>Kutu</label>
-                    <input
-                      type="color"
-                      value={clip.text.backgroundColor}
-                      onChange={(e) =>
-                        updateClip(clip.id, (c) => ({
-                          ...c,
-                          text: c.text ? { ...c.text, backgroundColor: e.target.value } : undefined,
-                        }))
-                      }
-                      style={{ width: '100%', height: 26, border: 'none', background: 'transparent', cursor: 'pointer' }}
-                    />
-                  </div>
-                </div>
 
-                <SliderRow
-                  label="Kontur Kalınlığı"
-                  value={clip.text.strokeWidth}
-                  min={0}
-                  max={18}
-                  suffix="px"
-                  onChange={(v) =>
-                    updateClip(clip.id, (c) => ({ ...c, text: c.text ? { ...c.text, strokeWidth: v } : undefined }))
-                  }
-                />
-
-                <SliderRow
-                  label="Kutu Arka Plan Opaklığı"
-                  value={clip.text.backgroundOpacity * 100}
-                  min={0}
-                  max={100}
-                  suffix="%"
-                  onChange={(v) =>
-                    updateClip(clip.id, (c) => ({
-                      ...c,
-                      text: c.text ? { ...c.text, backgroundOpacity: v / 100 } : undefined,
-                    }))
-                  }
-                />
-
-                <div>
-                  <label style={{ fontSize: 11, color: '#9aa2b1', display: 'block', marginBottom: 4 }}>Giriş Animasyonu</label>
-                  <select
+                  <textarea
                     className="input-dark"
-                    value={clip.text.animation}
+                    rows={3}
+                    value={clip.text.content}
                     onChange={(e) =>
                       updateClip(clip.id, (c) => ({
                         ...c,
-                        text: c.text ? { ...c.text, animation: e.target.value as TextEntranceAnimation } : undefined,
+                        name: e.target.value.slice(0, 22) || c.name,
+                        text: c.text ? { ...c.text, content: e.target.value } : undefined,
                       }))
                     }
-                  >
-                    <option value="none">Yok</option>
-                    <option value="fade">Fade In (Yumuşak Belirme)</option>
-                    <option value="pop">Pop (Büyüyerek Patlama)</option>
-                    <option value="slideUp">Aşağıdan Yukarı Kaydır</option>
-                    <option value="slideDown">Yukarıdan Aşağı Kaydır</option>
-                    <option value="slideLeft">Sağdan Sola Kaydır</option>
-                    <option value="slideRight">Soldan Sağa Kaydır</option>
-                    <option value="zoomIn">Yakınlaşarak Gir (Zoom In)</option>
-                    <option value="cinematic">Sinematik Fragman Açılışı</option>
-                    <option value="glitch">Aksiyon Glitch Başlık</option>
-                    <option value="typewriter">Daktilo (Harf Harf)</option>
-                    <option value="karaoke">Viral Karaoke (Kelime Vurgulu)</option>
-                    <option value="bounce">Zıplama (Bounce)</option>
-                  </select>
-                </div>
+                  />
 
-                <div>
-                  <label style={{ fontSize: 11, color: '#9aa2b1', display: 'block', marginBottom: 4 }}>Çıkış Animasyonu</label>
-                  <select
-                    className="input-dark"
-                    value={clip.text.exitAnimation || 'none'}
-                    onChange={(e) =>
-                      updateClip(clip.id, (c) => ({
-                        ...c,
-                        text: c.text ? { ...c.text, exitAnimation: e.target.value as TextExitAnimation } : undefined,
-                      }))
+                  {/* Popular Cinema & Social Subtitle Presets */}
+                  <div>
+                    <div style={{ fontSize: 10.5, fontWeight: 700, color: '#9aa2b1', marginBottom: 5 }}>
+                      Popüler Altyazı Stilleri (Tek Tık)
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 4 }}>
+                      {SUBTITLE_STYLE_PRESETS.map((sp) => (
+                        <button
+                          key={sp.id}
+                          type="button"
+                          title={sp.description}
+                          onClick={() =>
+                            updateClip(
+                              clip.id,
+                              (c) => ({
+                                ...c,
+                                transform: { ...c.transform, opacity: sp.opacity },
+                                text: c.text ? { ...c.text, ...sp.settings } : undefined,
+                              }),
+                              true
+                            )
+                          }
+                          style={{
+                            background: sp.swatchBg,
+                            border: clip.text?.effectPreset === sp.settings.effectPreset ? '1.5px solid #00d4e5' : '1px solid #2c3240',
+                            borderRadius: 6,
+                            padding: '5px 3px',
+                            cursor: 'pointer',
+                            color: sp.swatchColor,
+                            fontSize: 9.5,
+                            fontWeight: 700,
+                            textAlign: 'center',
+                          }}
+                        >
+                          {sp.name}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Prominent Text / Caption Opacity Slider */}
+                  <SliderRow
+                    label="Yazı Opaklığı"
+                    value={clip.transform.opacity * 100}
+                    min={0}
+                    max={100}
+                    suffix="%"
+                    onChange={(v) =>
+                      updateClip(clip.id, (c) => ({ ...c, transform: { ...c.transform, opacity: v / 100 } }))
                     }
-                  >
-                    <option value="none">Yok</option>
-                    <option value="fade">Fade Out (Yumuşak Kaybolma)</option>
-                    <option value="slideDown">Aşağı Kayarak Çık</option>
-                    <option value="zoomOut">Uzaklaşarak Çık (Zoom Out)</option>
-                  </select>
+                  />
+
+                  <SliderRow
+                    label="Yazı Boyutu"
+                    value={clip.text.fontSize}
+                    min={18}
+                    max={180}
+                    suffix="px"
+                    onChange={(v) =>
+                      updateClip(clip.id, (c) => ({ ...c, text: c.text ? { ...c.text, fontSize: v } : undefined }))
+                    }
+                  />
+
+                  <div>
+                    <label style={{ fontSize: 11, color: '#9aa2b1', display: 'block', marginBottom: 4 }}>Yazı Tipi</label>
+                    <select
+                      className="input-dark"
+                      value={clip.text.fontFamily}
+                      onChange={(e) =>
+                        updateClip(clip.id, (c) => ({
+                          ...c,
+                          text: c.text ? { ...c.text, fontFamily: e.target.value } : undefined,
+                        }))
+                      }
+                    >
+                      {FONT_OPTIONS.map((f) => (
+                        <option key={f.id} value={f.id}>
+                          {f.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {/* Alignment + Bold / Italic / Uppercase */}
+                  <div style={{ display: 'flex', gap: 4 }}>
+                    {(
+                      [
+                        { id: 'left', icon: AlignLeft },
+                        { id: 'center', icon: AlignCenter },
+                        { id: 'right', icon: AlignRight },
+                      ] as const
+                    ).map((al) => {
+                      const Icon = al.icon;
+                      const active = clip.text?.align === al.id;
+                      return (
+                        <button
+                          key={al.id}
+                          type="button"
+                          className="btn-secondary"
+                          style={{
+                            flex: 1,
+                            padding: '5px 0',
+                            borderColor: active ? '#00d4e5' : undefined,
+                            color: active ? '#00d4e5' : undefined,
+                          }}
+                          onClick={() =>
+                            updateClip(clip.id, (c) => ({ ...c, text: c.text ? { ...c.text, align: al.id } : undefined }))
+                          }
+                        >
+                          <Icon size={13} />
+                        </button>
+                      );
+                    })}
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      title="Kalın (Bold)"
+                      style={{
+                        width: 30,
+                        padding: '5px 0',
+                        fontWeight: 900,
+                        borderColor: clip.text.fontWeight !== 'normal' ? '#00d4e5' : undefined,
+                        color: clip.text.fontWeight !== 'normal' ? '#00d4e5' : undefined,
+                      }}
+                      onClick={() =>
+                        updateClip(clip.id, (c) => ({
+                          ...c,
+                          text: c.text ? { ...c.text, fontWeight: c.text.fontWeight === 'normal' ? 'bold' : 'normal' } : undefined,
+                        }))
+                      }
+                    >
+                      B
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      title="İtalik"
+                      style={{
+                        width: 30,
+                        padding: '5px 0',
+                        fontStyle: 'italic',
+                        borderColor: clip.text.italic ? '#00d4e5' : undefined,
+                        color: clip.text.italic ? '#00d4e5' : undefined,
+                      }}
+                      onClick={() =>
+                        updateClip(clip.id, (c) => ({
+                          ...c,
+                          text: c.text ? { ...c.text, italic: !c.text.italic } : undefined,
+                        }))
+                      }
+                    >
+                      I
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      title="TÜMÜ BÜYÜK HARF (Türkçe)"
+                      style={{
+                        width: 32,
+                        padding: '5px 0',
+                        fontSize: 10,
+                        fontWeight: 700,
+                        borderColor: clip.text.uppercase ? '#00d4e5' : undefined,
+                        color: clip.text.uppercase ? '#00d4e5' : undefined,
+                      }}
+                      onClick={() =>
+                        updateClip(clip.id, (c) => ({
+                          ...c,
+                          text: c.text ? { ...c.text, uppercase: !c.text.uppercase } : undefined,
+                        }))
+                      }
+                    >
+                      AA
+                    </button>
+                  </div>
+
+                  <SliderRow
+                    label="Harf Aralığı"
+                    value={clip.text.letterSpacing || 0}
+                    min={0}
+                    max={24}
+                    suffix="px"
+                    onChange={(v) =>
+                      updateClip(clip.id, (c) => ({ ...c, text: c.text ? { ...c.text, letterSpacing: v } : undefined }))
+                    }
+                  />
+
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 5 }}>
+                    <div>
+                      <label style={{ fontSize: 10, color: '#8f98a8', display: 'block', marginBottom: 3 }}>Metin</label>
+                      <input
+                        type="color"
+                        value={clip.text.color}
+                        onChange={(e) =>
+                          updateClip(clip.id, (c) => ({
+                            ...c,
+                            text: c.text ? { ...c.text, color: e.target.value, gradientColors: null } : undefined,
+                          }))
+                        }
+                        style={{ width: '100%', height: 24, border: 'none', background: 'transparent', cursor: 'pointer' }}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ fontSize: 10, color: '#8f98a8', display: 'block', marginBottom: 3 }}>Kontur</label>
+                      <input
+                        type="color"
+                        value={clip.text.strokeColor}
+                        onChange={(e) =>
+                          updateClip(clip.id, (c) => ({
+                            ...c,
+                            text: c.text ? { ...c.text, strokeColor: e.target.value } : undefined,
+                          }))
+                        }
+                        style={{ width: '100%', height: 24, border: 'none', background: 'transparent', cursor: 'pointer' }}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ fontSize: 10, color: '#8f98a8', display: 'block', marginBottom: 3 }}>Parlama</label>
+                      <input
+                        type="color"
+                        value={clip.text.glowColor || '#00f5d4'}
+                        onChange={(e) =>
+                          updateClip(clip.id, (c) => ({
+                            ...c,
+                            text: c.text
+                              ? { ...c.text, glowColor: e.target.value, glowIntensity: Math.max(12, c.text.glowIntensity || 0) }
+                              : undefined,
+                          }))
+                        }
+                        style={{ width: '100%', height: 24, border: 'none', background: 'transparent', cursor: 'pointer' }}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ fontSize: 10, color: '#8f98a8', display: 'block', marginBottom: 3 }}>Kutu</label>
+                      <input
+                        type="color"
+                        value={clip.text.backgroundColor}
+                        onChange={(e) =>
+                          updateClip(clip.id, (c) => ({
+                            ...c,
+                            text: c.text ? { ...c.text, backgroundColor: e.target.value } : undefined,
+                          }))
+                        }
+                        style={{ width: '100%', height: 24, border: 'none', background: 'transparent', cursor: 'pointer' }}
+                      />
+                    </div>
+                  </div>
                 </div>
 
-                <SliderRow
-                  label="Animasyon Süresi"
-                  value={clip.text.transitionDuration || 0.4}
-                  min={0.15}
-                  max={1.5}
-                  step={0.05}
-                  suffix=" sn"
-                  onChange={(v) =>
-                    updateClip(clip.id, (c) => ({
-                      ...c,
-                      text: c.text ? { ...c.text, transitionDuration: v } : undefined,
-                    }))
-                  }
-                />
-
-                {clip.text.animation === 'karaoke' && (
+                {/* CapCut Pro Text Effects Grid */}
+                <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                    <span style={{ fontSize: 11, color: '#9aa2b1' }}>Karaoke Vurgu Rengi</span>
-                    <input
-                      type="color"
-                      value={clip.text.karaokeHighlightColor || '#ffe600'}
-                      onChange={(e) =>
-                        updateClip(clip.id, (c) => ({
-                          ...c,
-                          text: c.text ? { ...c.text, karaokeHighlightColor: e.target.value } : undefined,
-                        }))
+                    <span style={{ fontWeight: 700, fontSize: 12, display: 'flex', alignItems: 'center', gap: 5 }}>
+                      <Sparkles size={13} color="#00d4e5" /> CapCut Pro Yazı Efektleri
+                    </span>
+                    <span className="badge-free-pro">PRO</span>
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 5 }}>
+                    {TEXT_EFFECT_PRESETS.map((ef) => {
+                      const active = (clip.text?.effectPreset || 'none') === ef.id;
+                      return (
+                        <button
+                          key={ef.id}
+                          type="button"
+                          onClick={() =>
+                            updateClip(
+                              clip.id,
+                              (c) => ({
+                                ...c,
+                                text: c.text ? { ...c.text, ...ef.settings } : undefined,
+                              }),
+                              true
+                            )
+                          }
+                          style={{
+                            background: ef.previewBg,
+                            border: active ? '1.5px solid #00d4e5' : '1px solid #2c3344',
+                            borderRadius: 7,
+                            padding: '6px 4px',
+                            cursor: 'pointer',
+                            textAlign: 'center',
+                            position: 'relative',
+                          }}
+                        >
+                          <div
+                            style={{
+                              fontSize: 13,
+                              fontWeight: 900,
+                              color: ef.previewColor,
+                              textShadow:
+                                ef.id.startsWith('neon') || ef.id === 'fire_glow'
+                                  ? `0 0 8px ${ef.previewColor}`
+                                  : '0 1px 3px rgba(0,0,0,0.85)',
+                            }}
+                          >
+                            Aa
+                          </div>
+                          <div style={{ fontSize: 9.5, color: '#d8dee9', marginTop: 2, fontWeight: 600 }}>{ef.name}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <SliderRow
+                    label="Kontur Kalınlığı"
+                    value={clip.text.strokeWidth}
+                    min={0}
+                    max={18}
+                    suffix="px"
+                    onChange={(v) =>
+                      updateClip(clip.id, (c) => ({ ...c, text: c.text ? { ...c.text, strokeWidth: v } : undefined }))
+                    }
+                  />
+                  <SliderRow
+                    label="Neon Parlama (Glow)"
+                    value={clip.text.glowIntensity || 0}
+                    min={0}
+                    max={40}
+                    suffix="px"
+                    onChange={(v) =>
+                      updateClip(clip.id, (c) => ({
+                        ...c,
+                        text: c.text ? { ...c.text, glowIntensity: v, glowColor: c.text.glowColor || '#00f5d4' } : undefined,
+                      }))
+                    }
+                  />
+                  <SliderRow
+                    label="Gölge Bulanıklığı"
+                    value={clip.text.shadowBlur || 0}
+                    min={0}
+                    max={32}
+                    suffix="px"
+                    onChange={(v) =>
+                      updateClip(clip.id, (c) => ({ ...c, text: c.text ? { ...c.text, shadowBlur: v } : undefined }))
+                    }
+                  />
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                    <SliderRow
+                      label="Gölge X"
+                      value={clip.text.shadowOffsetX || 0}
+                      min={-16}
+                      max={16}
+                      suffix="px"
+                      onChange={(v) =>
+                        updateClip(clip.id, (c) => ({ ...c, text: c.text ? { ...c.text, shadowOffsetX: v } : undefined }))
+                      }
+                    />
+                    <SliderRow
+                      label="Gölge Y"
+                      value={clip.text.shadowOffsetY || 0}
+                      min={-16}
+                      max={16}
+                      suffix="px"
+                      onChange={(v) =>
+                        updateClip(clip.id, (c) => ({ ...c, text: c.text ? { ...c.text, shadowOffsetY: v } : undefined }))
                       }
                     />
                   </div>
-                )}
-              </div>
+                  <SliderRow
+                    label="Kutu Arka Plan Opaklığı"
+                    value={clip.text.backgroundOpacity * 100}
+                    min={0}
+                    max={100}
+                    suffix="%"
+                    onChange={(v) =>
+                      updateClip(clip.id, (c) => ({
+                        ...c,
+                        text: c.text ? { ...c.text, backgroundOpacity: v / 100 } : undefined,
+                      }))
+                    }
+                  />
+                  {clip.text.backgroundOpacity > 0 && (
+                    <SliderRow
+                      label="Kutu Köşe Yuvarlaklığı"
+                      value={clip.text.boxRadius ?? 10}
+                      min={0}
+                      max={28}
+                      suffix="px"
+                      onChange={(v) =>
+                        updateClip(clip.id, (c) => ({ ...c, text: c.text ? { ...c.text, boxRadius: v } : undefined }))
+                      }
+                    />
+                  )}
+                </div>
+
+                {/* Animations Card */}
+                <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
+                  <div style={{ fontWeight: 700, fontSize: 12 }}>Yazı Animasyonları</div>
+                  <div>
+                    <label style={{ fontSize: 11, color: '#9aa2b1', display: 'block', marginBottom: 4 }}>Giriş Animasyonu</label>
+                    <select
+                      className="input-dark"
+                      value={clip.text.animation}
+                      onChange={(e) =>
+                        updateClip(clip.id, (c) => ({
+                          ...c,
+                          text: c.text ? { ...c.text, animation: e.target.value as TextEntranceAnimation } : undefined,
+                        }))
+                      }
+                    >
+                      <option value="none">Yok</option>
+                      <option value="fade">Fade In (Yumuşak Belirme)</option>
+                      <option value="pop">Pop (Büyüyerek Patlama)</option>
+                      <option value="slideUp">Aşağıdan Yukarı Kaydır</option>
+                      <option value="slideDown">Yukarıdan Aşağı Kaydır</option>
+                      <option value="slideLeft">Sağdan Sola Kaydır</option>
+                      <option value="slideRight">Soldan Sağa Kaydır</option>
+                      <option value="zoomIn">Yakınlaşarak Gir (Zoom In)</option>
+                      <option value="cinematic">Sinematik Fragman Açılışı</option>
+                      <option value="glitch">Aksiyon Glitch Başlık</option>
+                      <option value="typewriter">Daktilo (Harf Harf)</option>
+                      <option value="karaoke">Viral Karaoke (Kelime Vurgulu)</option>
+                      <option value="bounce">Zıplama (Bounce)</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label style={{ fontSize: 11, color: '#9aa2b1', display: 'block', marginBottom: 4 }}>Çıkış Animasyonu</label>
+                    <select
+                      className="input-dark"
+                      value={clip.text.exitAnimation || 'none'}
+                      onChange={(e) =>
+                        updateClip(clip.id, (c) => ({
+                          ...c,
+                          text: c.text ? { ...c.text, exitAnimation: e.target.value as TextExitAnimation } : undefined,
+                        }))
+                      }
+                    >
+                      <option value="none">Yok</option>
+                      <option value="fade">Fade Out (Yumuşak Kaybolma)</option>
+                      <option value="slideDown">Aşağı Kayarak Çık</option>
+                      <option value="zoomOut">Uzaklaşarak Çık (Zoom Out)</option>
+                    </select>
+                  </div>
+
+                  <SliderRow
+                    label="Animasyon Süresi"
+                    value={clip.text.transitionDuration || 0.4}
+                    min={0.15}
+                    max={1.5}
+                    step={0.05}
+                    suffix=" sn"
+                    onChange={(v) =>
+                      updateClip(clip.id, (c) => ({
+                        ...c,
+                        text: c.text ? { ...c.text, transitionDuration: v } : undefined,
+                      }))
+                    }
+                  />
+
+                  {clip.text.animation === 'karaoke' && (
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                      <span style={{ fontSize: 11, color: '#9aa2b1' }}>Karaoke Vurgu Rengi</span>
+                      <input
+                        type="color"
+                        value={clip.text.karaokeHighlightColor || '#ffe600'}
+                        onChange={(e) =>
+                          updateClip(clip.id, (c) => ({
+                            ...c,
+                            text: c.text ? { ...c.text, karaokeHighlightColor: e.target.value } : undefined,
+                          }))
+                        }
+                      />
+                    </div>
+                  )}
+                </div>
+              </>
             )}
 
             {/* AUDIO TAB */}
@@ -974,79 +1241,152 @@ export const InspectorPanel: React.FC = () => {
               </div>
             )}
 
-            {/* ADJUSTMENTS TAB */}
+            {/* ADVANCED VIDEO VISUAL & COLOR ADJUSTMENTS TAB */}
             {inspectorTab === 'adjust' && (
-              <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                  <span style={{ fontWeight: 700, fontSize: 12 }}>Renk & Işık Ayarları</span>
-                  <button
-                    className="btn-icon"
-                    title="Ayarları Sıfırla"
-                    onClick={() => updateClip(clip.id, (c) => ({ ...c, adjustments: { ...DEFAULT_ADJUSTMENTS } }), true)}
-                  >
-                    <RotateCcw size={13} />
-                  </button>
+              <>
+                <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <span style={{ fontWeight: 700, fontSize: 12 }}>Işık, Opaklık & Renk</span>
+                    <button
+                      className="btn-icon"
+                      title="Tüm Görsel Ayarları Sıfırla"
+                      onClick={() =>
+                        updateClip(
+                          clip.id,
+                          (c) => ({
+                            ...c,
+                            transform: { ...c.transform, opacity: 1 },
+                            adjustments: { ...DEFAULT_ADJUSTMENTS },
+                          }),
+                          true
+                        )
+                      }
+                    >
+                      <RotateCcw size={13} />
+                    </button>
+                  </div>
+                  <SliderRow
+                    label="Opaklık"
+                    value={clip.transform.opacity * 100}
+                    min={0}
+                    max={100}
+                    suffix="%"
+                    onChange={(v) =>
+                      updateClip(clip.id, (c) => ({ ...c, transform: { ...c.transform, opacity: v / 100 } }))
+                    }
+                  />
+                  <SliderRow
+                    label="Parlaklık"
+                    value={clip.adjustments.brightness}
+                    min={-100}
+                    max={100}
+                    onChange={(v) => updateClip(clip.id, (c) => ({ ...c, adjustments: { ...c.adjustments, brightness: v } }))}
+                  />
+                  <SliderRow
+                    label="Kontrast"
+                    value={clip.adjustments.contrast}
+                    min={-100}
+                    max={100}
+                    onChange={(v) => updateClip(clip.id, (c) => ({ ...c, adjustments: { ...c.adjustments, contrast: v } }))}
+                  />
+                  <SliderRow
+                    label="Doygunluk"
+                    value={clip.adjustments.saturation}
+                    min={-100}
+                    max={100}
+                    onChange={(v) => updateClip(clip.id, (c) => ({ ...c, adjustments: { ...c.adjustments, saturation: v } }))}
+                  />
+                  <SliderRow
+                    label="Pozlama (Exposure)"
+                    value={clip.adjustments.exposure}
+                    min={-100}
+                    max={100}
+                    onChange={(v) => updateClip(clip.id, (c) => ({ ...c, adjustments: { ...c.adjustments, exposure: v } }))}
+                  />
+                  <SliderRow
+                    label="Parlak Alanlar (Highlights)"
+                    value={clip.adjustments.highlights || 0}
+                    min={-100}
+                    max={100}
+                    onChange={(v) => updateClip(clip.id, (c) => ({ ...c, adjustments: { ...c.adjustments, highlights: v } }))}
+                  />
+                  <SliderRow
+                    label="Gölgeler (Shadows)"
+                    value={clip.adjustments.shadows || 0}
+                    min={-100}
+                    max={100}
+                    onChange={(v) => updateClip(clip.id, (c) => ({ ...c, adjustments: { ...c.adjustments, shadows: v } }))}
+                  />
+                  <SliderRow
+                    label="Sıcaklık (Temp)"
+                    value={clip.adjustments.temperature}
+                    min={-100}
+                    max={100}
+                    onChange={(v) => updateClip(clip.id, (c) => ({ ...c, adjustments: { ...c.adjustments, temperature: v } }))}
+                  />
+                  <SliderRow
+                    label="Tonlama (Tint)"
+                    value={clip.adjustments.tint || 0}
+                    min={-100}
+                    max={100}
+                    onChange={(v) => updateClip(clip.id, (c) => ({ ...c, adjustments: { ...c.adjustments, tint: v } }))}
+                  />
+                  <SliderRow
+                    label="Renk Tonu (Hue)"
+                    value={clip.adjustments.hue}
+                    min={-180}
+                    max={180}
+                    suffix="°"
+                    onChange={(v) => updateClip(clip.id, (c) => ({ ...c, adjustments: { ...c.adjustments, hue: v } }))}
+                  />
                 </div>
-                <SliderRow
-                  label="Parlaklık"
-                  value={clip.adjustments.brightness}
-                  min={-100}
-                  max={100}
-                  onChange={(v) => updateClip(clip.id, (c) => ({ ...c, adjustments: { ...c.adjustments, brightness: v } }))}
-                />
-                <SliderRow
-                  label="Kontrast"
-                  value={clip.adjustments.contrast}
-                  min={-100}
-                  max={100}
-                  onChange={(v) => updateClip(clip.id, (c) => ({ ...c, adjustments: { ...c.adjustments, contrast: v } }))}
-                />
-                <SliderRow
-                  label="Doygunluk"
-                  value={clip.adjustments.saturation}
-                  min={-100}
-                  max={100}
-                  onChange={(v) => updateClip(clip.id, (c) => ({ ...c, adjustments: { ...c.adjustments, saturation: v } }))}
-                />
-                <SliderRow
-                  label="Pozlama"
-                  value={clip.adjustments.exposure}
-                  min={-100}
-                  max={100}
-                  onChange={(v) => updateClip(clip.id, (c) => ({ ...c, adjustments: { ...c.adjustments, exposure: v } }))}
-                />
-                <SliderRow
-                  label="Sıcaklık"
-                  value={clip.adjustments.temperature}
-                  min={-100}
-                  max={100}
-                  onChange={(v) => updateClip(clip.id, (c) => ({ ...c, adjustments: { ...c.adjustments, temperature: v } }))}
-                />
-                <SliderRow
-                  label="Ton (Hue)"
-                  value={clip.adjustments.hue}
-                  min={-180}
-                  max={180}
-                  suffix="°"
-                  onChange={(v) => updateClip(clip.id, (c) => ({ ...c, adjustments: { ...c.adjustments, hue: v } }))}
-                />
-                <SliderRow
-                  label="Bulanıklık"
-                  value={clip.adjustments.blur}
-                  min={0}
-                  max={25}
-                  suffix="px"
-                  onChange={(v) => updateClip(clip.id, (c) => ({ ...c, adjustments: { ...c.adjustments, blur: v } }))}
-                />
-                <SliderRow
-                  label="Vinyet"
-                  value={clip.adjustments.vignette}
-                  min={0}
-                  max={100}
-                  suffix="%"
-                  onChange={(v) => updateClip(clip.id, (c) => ({ ...c, adjustments: { ...c.adjustments, vignette: v } }))}
-                />
-              </div>
+
+                <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div style={{ fontWeight: 700, fontSize: 12, display: 'flex', alignItems: 'center', gap: 5 }}>
+                    <Sparkles size={13} color="#00d4e5" /> Gelişmiş Sinema Efektleri
+                  </div>
+                  <SliderRow
+                    label="Vinyet (Vignette)"
+                    value={clip.adjustments.vignette}
+                    min={0}
+                    max={100}
+                    suffix="%"
+                    onChange={(v) => updateClip(clip.id, (c) => ({ ...c, adjustments: { ...c.adjustments, vignette: v } }))}
+                  />
+                  <SliderRow
+                    label="Keskinlik (Sharpen)"
+                    value={clip.adjustments.sharpen}
+                    min={0}
+                    max={100}
+                    suffix="%"
+                    onChange={(v) => updateClip(clip.id, (c) => ({ ...c, adjustments: { ...c.adjustments, sharpen: v } }))}
+                  />
+                  <SliderRow
+                    label="Mat Sinema (Fade)"
+                    value={clip.adjustments.fade || 0}
+                    min={0}
+                    max={100}
+                    suffix="%"
+                    onChange={(v) => updateClip(clip.id, (c) => ({ ...c, adjustments: { ...c.adjustments, fade: v } }))}
+                  />
+                  <SliderRow
+                    label="Film Greni (Grain)"
+                    value={clip.adjustments.grain || 0}
+                    min={0}
+                    max={100}
+                    suffix="%"
+                    onChange={(v) => updateClip(clip.id, (c) => ({ ...c, adjustments: { ...c.adjustments, grain: v } }))}
+                  />
+                  <SliderRow
+                    label="Bulanıklık (Blur)"
+                    value={clip.adjustments.blur}
+                    min={0}
+                    max={25}
+                    suffix="px"
+                    onChange={(v) => updateClip(clip.id, (c) => ({ ...c, adjustments: { ...c.adjustments, blur: v } }))}
+                  />
+                </div>
+              </>
             )}
           </>
         )}

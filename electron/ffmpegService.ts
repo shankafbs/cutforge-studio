@@ -708,16 +708,25 @@ export function exportProjectWithFfmpeg(
       chain.push(FFMPEG_FILTER_MAP[clip.filterId]);
     }
 
-    // Color adjustments
+    // Advanced Color & Visual Adjustments (Exposure, Highlights, Shadows, Fade, Temperature, Tint, Sharpen, Blur, Vignette, Grain)
     const adj = clip.adjustments || {};
-    const br = ((adj.brightness || 0) + (adj.exposure || 0) * 0.7) / 100;
-    const ct = 1 + (adj.contrast || 0) / 100;
-    const sat = 1 + (adj.saturation || 0) / 100;
+    const br = ((adj.brightness || 0) + (adj.exposure || 0) * 0.7 + (adj.highlights || 0) * 0.2 + (adj.shadows || 0) * 0.2) / 100;
+    const ct = Math.max(0.2, 1 + ((adj.contrast || 0) - (adj.fade || 0) * 0.25) / 100);
+    const sat = Math.max(0, 1 + (adj.saturation || 0) / 100);
     if (Math.abs(br) > 0.005 || Math.abs(ct - 1) > 0.005 || Math.abs(sat - 1) > 0.005) {
       chain.push(`eq=brightness=${br.toFixed(2)}:contrast=${ct.toFixed(2)}:saturation=${sat.toFixed(2)}`);
     }
+    if ((adj.temperature && Math.abs(adj.temperature) > 1) || (adj.tint && Math.abs(adj.tint) > 1)) {
+      const temp = Math.max(-1, Math.min(1, (adj.temperature || 0) / 100)) * 0.22;
+      const tintVal = Math.max(-1, Math.min(1, (adj.tint || 0) / 100)) * 0.2;
+      chain.push(`colorbalance=rs=${temp.toFixed(3)}:gs=${(-tintVal).toFixed(3)}:bs=${(-temp).toFixed(3)}`);
+    }
     if (adj.hue && Math.abs(adj.hue) > 0.5) {
       chain.push(`hue=h=${adj.hue}`);
+    }
+    if (adj.sharpen > 0) {
+      const amt = Math.min(1.8, (adj.sharpen / 100) * 1.5).toFixed(2);
+      chain.push(`unsharp=5:5:${amt}:5:5:0.0`);
     }
     if (adj.blur > 0) {
       chain.push(`boxblur=${Math.min(20, Math.round(adj.blur))}:1`);
@@ -725,6 +734,10 @@ export function exportProjectWithFfmpeg(
     if (adj.vignette > 0) {
       const angle = ((adj.vignette / 100) * (Math.PI / 3)).toFixed(3);
       chain.push(`vignette=angle=${angle}`);
+    }
+    if (adj.grain > 0) {
+      const strength = Math.max(1, Math.min(35, Math.round((adj.grain / 100) * 28)));
+      chain.push(`noise=alls=${strength}:allf=t`);
     }
 
     // Optional Shape Masking (Letterbox 2.35:1, Split Horizontal/Vertical)
@@ -900,13 +913,15 @@ export function exportProjectWithFfmpeg(
     const endT = (clip.startTime + clip.duration).toFixed(3);
 
     const txtPath = path.join(tmpDir, `cutforge_txt_${Date.now()}_${idx}.txt`);
-    fs.writeFileSync(txtPath, String(t.content), 'utf-8');
+    const rawStr = t.uppercase ? String(t.content).toLocaleUpperCase('tr') : String(t.content);
+    fs.writeFileSync(txtPath, rawStr, 'utf-8');
     tempTextFiles.push(txtPath);
 
     const fontPath = t.fontWeight === 'normal' ? regFont || boldFont : boldFont || regFont;
     const fontColor = t.color || 'white';
     const borderW = Math.round(t.strokeWidth || 0);
     const borderColor = t.strokeColor || 'black';
+    const baseOpacity = Math.max(0, Math.min(1, Number(clip.transform?.opacity ?? 1)));
 
     const opts: string[] = [];
     if (fontPath) opts.push(`fontfile='${escapeFfmpegPath(fontPath)}'`);
@@ -916,6 +931,11 @@ export function exportProjectWithFfmpeg(
     opts.push(`fontcolor=${fontColor}`);
     opts.push(`borderw=${borderW}`);
     opts.push(`bordercolor=${borderColor}`);
+    if (t.shadowOffsetX || t.shadowOffsetY || (t.shadowBlur || 0) > 4) {
+      opts.push(`shadowx=${Math.round(((t.shadowOffsetX || 2) * outW) / 1280)}`);
+      opts.push(`shadowy=${Math.round(((t.shadowOffsetY || 2) * outW) / 1280)}`);
+      opts.push(`shadowcolor=black@0.75`);
+    }
     opts.push(`x=${xExpr}`);
     opts.push(`y=${yExpr}`);
     opts.push(`enable='between(t,${startT},${endT})'`);
@@ -923,20 +943,24 @@ export function exportProjectWithFfmpeg(
     const animDur = Math.min(clip.duration * 0.4, Math.max(0.15, Number(t.transitionDuration || 0.4)));
     const hasFadeIn = t.animation === 'fade' || t.animation === 'slideUp' || t.animation === 'cinematic';
     const hasFadeOut = t.exitAnimation === 'fade' || t.exitAnimation === 'slideDown' || t.exitAnimation === 'zoomOut';
+    const opStr = baseOpacity.toFixed(2);
     if (hasFadeIn && hasFadeOut) {
       opts.push(
-        `alpha='max(0,min(1,if(lt(t-${startT},${animDur.toFixed(2)}),(t-${startT})/${animDur.toFixed(2)},if(gt(t,${(clip.startTime + clip.duration - animDur).toFixed(2)}),(${endT}-t)/${animDur.toFixed(2)},1))))'`
+        `alpha='${opStr}*max(0,min(1,if(lt(t-${startT},${animDur.toFixed(2)}),(t-${startT})/${animDur.toFixed(2)},if(gt(t,${(clip.startTime + clip.duration - animDur).toFixed(2)}),(${endT}-t)/${animDur.toFixed(2)},1))))'`
       );
     } else if (hasFadeIn) {
-      opts.push(`alpha='max(0,min(1,(t-${startT})/${animDur.toFixed(2)}))'`);
+      opts.push(`alpha='${opStr}*max(0,min(1,(t-${startT})/${animDur.toFixed(2)}))'`);
     } else if (hasFadeOut) {
-      opts.push(`alpha='max(0,min(1,(${endT}-t)/${animDur.toFixed(2)}))'`);
+      opts.push(`alpha='${opStr}*max(0,min(1,(${endT}-t)/${animDur.toFixed(2)}))'`);
+    } else if (baseOpacity < 0.99) {
+      opts.push(`alpha='${opStr}'`);
     }
 
     if (t.backgroundOpacity > 0) {
+      const effBoxOp = (t.backgroundOpacity * baseOpacity).toFixed(2);
       opts.push(`box=1`);
-      opts.push(`boxcolor=${t.backgroundColor || 'black'}@${t.backgroundOpacity.toFixed(2)}`);
-      opts.push(`boxborderw=12`);
+      opts.push(`boxcolor=${t.backgroundColor || 'black'}@${effBoxOp}`);
+      opts.push(`boxborderw=${Math.max(6, Math.round(((t.boxPadding || 14) * outW) / 1280))}`);
     }
 
     filterParts.push(`[${currentVideoLabel}]drawtext=${opts.join(':')}[${nextLabel}]`);

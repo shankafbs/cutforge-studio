@@ -1,18 +1,120 @@
 import React, { useEffect, useState } from 'react';
+import { FilePlus2, History, LogOut, Save, X } from 'lucide-react';
 import { TopBar } from './components/TopBar';
 import { LeftSidebar } from './components/LeftSidebar';
 import { VideoPreview } from './components/VideoPreview';
 import { InspectorPanel } from './components/InspectorPanel';
 import { Timeline } from './components/Timeline';
 import { ExportModal } from './components/ExportModal';
+import { AutoCaptionModal } from './components/AutoCaptionModal';
 import { useEditorStore } from './store/editorStore';
 import { createId } from './utils/format';
 import { MediaAsset } from './types/editor';
+import { AutoSessionMeta } from './types/electron';
 
 export const App: React.FC = () => {
   const toasts = useEditorStore((s) => s.toasts);
   const dismissToast = useEditorStore((s) => s.dismissToast);
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
+
+  // Session auto-resume & close-confirmation modal state
+  const [resumePrompt, setResumePrompt] = useState<{ meta: AutoSessionMeta; content: string } | null>(null);
+  const [alwaysResumeChecked, setAlwaysResumeChecked] = useState(false);
+  const [showCloseModal, setShowCloseModal] = useState(false);
+
+  // On app startup: load preferences & last saved session (auto-resume or ask)
+  useEffect(() => {
+    if (!window.cutforge?.loadLastSession || !window.cutforge?.getPreferences) return;
+    let cancelled = false;
+
+    Promise.all([window.cutforge.getPreferences(), window.cutforge.loadLastSession()])
+      .then(([prefs, session]) => {
+        if (cancelled || !session) return;
+        const hasWork = (session.meta.clipCount || 0) > 0 || (session.meta.assetCount || 0) > 0;
+        if (!hasWork) return;
+
+        if (prefs?.startupBehavior === 'auto_resume') {
+          const st = useEditorStore.getState();
+          st.loadSerializedProject(session.content);
+          if (session.meta.projectFilePath) st.setLastProjectFilePath(session.meta.projectFilePath);
+          st.notify(`"${session.meta.projectName}" projesine kaldığınız yerden devam edildi!`, 'success');
+        } else if (prefs?.startupBehavior !== 'new') {
+          setResumePrompt(session);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Periodic background auto-save every 25s when project has content
+  useEffect(() => {
+    if (!window.cutforge?.saveAutoSession) return;
+    const timer = window.setInterval(() => {
+      const st = useEditorStore.getState();
+      if (st.clips.length === 0 && st.mediaAssets.length === 0) return;
+      const json = st.serializeProject();
+      window.cutforge
+        ?.saveAutoSession(json, {
+          projectName: st.projectName,
+          clipCount: st.clips.length,
+          assetCount: st.mediaAssets.length,
+          projectFilePath: st.lastProjectFilePath,
+        })
+        .catch(() => {});
+    }, 25000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // Intercept window close request from Electron main process
+  useEffect(() => {
+    if (!window.cutforge?.onRequestClose) return;
+    return window.cutforge.onRequestClose(() => {
+      const st = useEditorStore.getState();
+      if (st.clips.length === 0 && st.mediaAssets.length === 0) {
+        window.cutforge?.confirmClose();
+        return;
+      }
+      st.setIsPlaying(false);
+      setShowCloseModal(true);
+    });
+  }, []);
+
+  const persistAutoSessionNow = async (overridePath?: string | null) => {
+    if (!window.cutforge?.saveAutoSession) return;
+    const st = useEditorStore.getState();
+    const json = st.serializeProject();
+    await window.cutforge.saveAutoSession(json, {
+      projectName: st.projectName,
+      clipCount: st.clips.length,
+      assetCount: st.mediaAssets.length,
+      projectFilePath: overridePath ?? st.lastProjectFilePath,
+    });
+  };
+
+  const handleCloseSaveAndExit = async () => {
+    if (!window.cutforge) return;
+    const st = useEditorStore.getState();
+    const json = st.serializeProject();
+    const targetPath = st.lastProjectFilePath || (await window.cutforge.saveProjectDialog(st.projectName));
+    if (!targetPath) return; // User canceled save dialog
+    await window.cutforge.saveProjectFile(targetPath, json);
+    st.setLastProjectFilePath(targetPath);
+    await persistAutoSessionNow(targetPath);
+    await window.cutforge.confirmClose();
+  };
+
+  const handleCloseRememberAndExit = async () => {
+    await persistAutoSessionNow();
+    await window.cutforge?.confirmClose();
+  };
+
+  const handleCloseDiscardAndExit = async () => {
+    await window.cutforge?.clearLastSession?.();
+    await window.cutforge?.confirmClose();
+  };
 
   // Global CapCut-style keyboard shortcuts (including Ctrl+S)
   useEffect(() => {
@@ -31,9 +133,11 @@ export const App: React.FC = () => {
         e.preventDefault();
         const json = state.serializeProject();
         if (window.cutforge) {
-          const filePath = await window.cutforge.saveProjectDialog(state.projectName);
+          const filePath = state.lastProjectFilePath || (await window.cutforge.saveProjectDialog(state.projectName));
           if (filePath) {
             await window.cutforge.saveProjectFile(filePath, json);
+            state.setLastProjectFilePath(filePath);
+            await persistAutoSessionNow(filePath);
             state.notify('Proje kaydedildi (.cforge)', 'success');
           }
         }
@@ -203,6 +307,214 @@ export const App: React.FC = () => {
       </div>
       <Timeline />
       <ExportModal />
+      <AutoCaptionModal />
+
+      {/* Startup Resume Last Project Modal */}
+      {resumePrompt && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(6, 8, 12, 0.78)',
+            backdropFilter: 'blur(6px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 3300,
+          }}
+        >
+          <div
+            style={{
+              width: 430,
+              maxWidth: '92vw',
+              background: '#14171f',
+              border: '1px solid #2b3244',
+              borderRadius: 14,
+              padding: 18,
+              boxShadow: '0 24px 64px rgba(0,0,0,0.78)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 13,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <div
+                style={{
+                  width: 34,
+                  height: 34,
+                  borderRadius: 9,
+                  background: 'rgba(0, 212, 229, 0.16)',
+                  border: '1px solid rgba(0, 212, 229, 0.45)',
+                  color: '#00d4e5',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <History size={18} />
+              </div>
+              <div>
+                <div style={{ fontSize: 15, fontWeight: 700, color: '#eef1f6' }}>Kaldığın Yerden Devam Et</div>
+                <div style={{ fontSize: 11, color: '#8f98a8' }}>Son çalıştığın proje hazır</div>
+              </div>
+            </div>
+
+            <div
+              style={{
+                background: '#10131a',
+                border: '1px solid #232836',
+                borderRadius: 9,
+                padding: '10px 12px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 4,
+              }}
+            >
+              <div style={{ fontSize: 13, fontWeight: 700, color: '#00d4e5' }}>{resumePrompt.meta.projectName}</div>
+              <div style={{ fontSize: 11, color: '#9aa2b1' }}>
+                {resumePrompt.meta.clipCount} klip • {resumePrompt.meta.assetCount} medya dosyası
+              </div>
+              <div style={{ fontSize: 10, color: '#6e7787' }}>
+                Son kayıt: {new Date(resumePrompt.meta.savedAt).toLocaleString('tr-TR')}
+              </div>
+            </div>
+
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                fontSize: 11.5,
+                color: '#c4ccd9',
+                cursor: 'pointer',
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={alwaysResumeChecked}
+                onChange={(e) => setAlwaysResumeChecked(e.target.checked)}
+              />
+              Her zaman son projeden otomatik olarak başlat
+            </label>
+
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button
+                type="button"
+                className="btn-primary"
+                style={{ flex: 1, padding: '8px 12px' }}
+                onClick={async () => {
+                  const st = useEditorStore.getState();
+                  st.loadSerializedProject(resumePrompt.content);
+                  if (resumePrompt.meta.projectFilePath) {
+                    st.setLastProjectFilePath(resumePrompt.meta.projectFilePath);
+                  }
+                  if (alwaysResumeChecked) {
+                    await window.cutforge?.setPreferences?.({ startupBehavior: 'auto_resume' });
+                  }
+                  st.notify(`"${resumePrompt.meta.projectName}" yüklendi!`, 'success');
+                  setResumePrompt(null);
+                }}
+              >
+                <History size={14} /> Kaldığım Yerden Devam Et
+              </button>
+              <button
+                type="button"
+                className="btn-secondary"
+                style={{ padding: '8px 12px' }}
+                onClick={() => setResumePrompt(null)}
+              >
+                <FilePlus2 size={14} /> Yeni Proje
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Close Confirmation Save Modal */}
+      {showCloseModal && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(6, 8, 12, 0.8)',
+            backdropFilter: 'blur(6px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 3400,
+          }}
+        >
+          <div
+            style={{
+              width: 440,
+              maxWidth: '92vw',
+              background: '#14171f',
+              border: '1px solid #2c3345',
+              borderRadius: 14,
+              padding: 18,
+              boxShadow: '0 24px 64px rgba(0,0,0,0.82)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 13,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+                <Save size={18} color="#00d4e5" />
+                <span style={{ fontSize: 15, fontWeight: 700, color: '#eef1f6' }}>Projeyi Kaydetmek İster misin?</span>
+              </div>
+              <button type="button" className="btn-icon" onClick={() => setShowCloseModal(false)}>
+                <X size={14} />
+              </button>
+            </div>
+            <p style={{ margin: 0, fontSize: 12, color: '#a5aebd', lineHeight: 1.5 }}>
+              Uygulamayı kapatmadan önce <strong>{useEditorStore.getState().projectName}</strong> projesini kaydedebilir veya bir sonraki açılışta kaldığın yerden devam etmek üzere oturumu hatırlatabilirsin.
+            </p>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+              <button
+                type="button"
+                className="btn-primary"
+                style={{ width: '100%', padding: '9px 12px', justifyContent: 'center' }}
+                onClick={handleCloseSaveAndExit}
+              >
+                <Save size={14} /> Dosyaya Kaydet ve Çık (.cforge + Kaldığın Yer)
+              </button>
+              <button
+                type="button"
+                className="btn-secondary"
+                style={{
+                  width: '100%',
+                  padding: '8px 12px',
+                  justifyContent: 'center',
+                  borderColor: 'rgba(0, 212, 229, 0.4)',
+                  color: '#00d4e5',
+                }}
+                onClick={handleCloseRememberAndExit}
+              >
+                <History size={14} /> Kaldığım Yeri Hatırla ve Çık (Hızlı)
+              </button>
+              <div style={{ display: 'flex', gap: 7 }}>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  style={{ flex: 1, padding: '7px 10px', justifyContent: 'center', color: '#ff7b8a' }}
+                  onClick={handleCloseDiscardAndExit}
+                >
+                  <LogOut size={13} /> Kaydetmeden Çık
+                </button>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  style={{ flex: 1, padding: '7px 10px', justifyContent: 'center' }}
+                  onClick={() => setShowCloseModal(false)}
+                >
+                  İptal
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Drag & Drop Overlay */}
       {isDraggingFiles && (

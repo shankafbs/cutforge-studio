@@ -1,4 +1,4 @@
-import { ExportSettings } from './editor';
+import { ExportSettings, StartupBehavior } from './editor';
 
 export interface ProbedMedia {
   filePath: string;
@@ -27,6 +27,26 @@ export interface ExportProgressEvent {
   status: string;
 }
 
+export interface SpeechProgressEvent {
+  stage: 'extracting' | 'downloading' | 'transcribing' | 'done';
+  percent: number;
+  message: string;
+}
+
+export interface TranscribedSegment {
+  start: number;
+  end: number;
+  text: string;
+}
+
+export interface AutoSessionMeta {
+  projectName: string;
+  savedAt: string;
+  clipCount: number;
+  assetCount: number;
+  projectFilePath?: string | null;
+}
+
 export interface CutForgeAPI {
   openMediaDialog: () => Promise<string[]>;
   saveProjectDialog: (defaultName: string) => Promise<string | null>;
@@ -40,8 +60,37 @@ export interface CutForgeAPI {
   detectSilence: (filePath: string, noiseDb: number, minDuration: number) => Promise<SilenceInterval[]>;
   generateTTS: (text: string, voice: string, rate: number) => Promise<ProbedMedia>;
   listVoices: () => Promise<string[]>;
+  getSpeechStatus: () => Promise<{
+    whisperAvailable: boolean;
+    baseModelDownloaded: boolean;
+    smallModelDownloaded: boolean;
+    modelsDir: string;
+  }>;
+  transcribeClip: (req: {
+    filePath: string;
+    sourceStart: number;
+    clipDuration: number;
+    clipStartTime: number;
+    speed: number;
+    language?: string;
+    model?: 'base' | 'small';
+    provider?: 'whisper' | 'gemini';
+    geminiApiKey?: string;
+    geminiModel?: string;
+  }) => Promise<{ segments: TranscribedSegment[]; engine: string }>;
+  onSpeechProgress: (cb: (event: SpeechProgressEvent) => void) => () => void;
   saveProjectFile: (filePath: string, content: string) => Promise<boolean>;
   readProjectFile: (filePath: string) => Promise<string>;
+  saveAutoSession: (
+    content: string,
+    meta: Omit<AutoSessionMeta, 'savedAt'>
+  ) => Promise<AutoSessionMeta>;
+  loadLastSession: () => Promise<{ meta: AutoSessionMeta; content: string } | null>;
+  clearLastSession: () => Promise<boolean>;
+  getPreferences: () => Promise<{ startupBehavior: StartupBehavior }>;
+  setPreferences: (partial: { startupBehavior?: StartupBehavior }) => Promise<{ startupBehavior: StartupBehavior }>;
+  onRequestClose: (cb: () => void) => () => void;
+  confirmClose: () => Promise<void>;
   exportVideo: (payload: {
     project: unknown;
     settings: ExportSettings;

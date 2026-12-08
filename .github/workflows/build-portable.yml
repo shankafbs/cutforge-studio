@@ -47,6 +47,22 @@ jobs:
           Copy-Item $ffprobe.FullName -Destination "resources/bin/ffprobe.exe" -Force
           Get-ChildItem resources/bin
 
+      - name: Download Whisper.cpp CLI (Windows x64 for Turkish Auto-Captions)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path resources/bin/whisper | Out-Null
+          $wZip = "$env:RUNNER_TEMP\whisper-bin-x64.zip"
+          $wExtract = "$env:RUNNER_TEMP\whisper-extract"
+          Invoke-WebRequest -Uri "https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip" -OutFile $wZip
+          Expand-Archive -Path $wZip -DestinationPath $wExtract -Force
+          $wCli = Get-ChildItem -Path $wExtract -Recurse -Filter "whisper-cli.exe" | Select-Object -First 1
+          if (-not $wCli) { throw "whisper-cli.exe not found in archive" }
+          Copy-Item $wCli.FullName -Destination "resources/bin/whisper/whisper-cli.exe" -Force
+          Get-ChildItem -Path $wCli.DirectoryName -Filter "*.dll" | ForEach-Object {
+            Copy-Item $_.FullName -Destination "resources/bin/whisper/" -Force
+          }
+          Get-ChildItem resources/bin/whisper
+
       - name: Build Portable EXE
         run: npm run pack:portable
 

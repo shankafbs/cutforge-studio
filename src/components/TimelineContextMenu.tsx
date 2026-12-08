@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   ArrowLeftToLine,
   ArrowRightToLine,
+  Captions,
   Check,
   ChevronRight,
   ClipboardCopy,
@@ -445,16 +446,24 @@ export const TimelineContextMenu: React.FC<TimelineContextMenuProps> = ({ menu, 
 
           <Divider />
 
-          {/* Audio Controls */}
+          {/* Audio & AI Speech Controls */}
           {(clip.type === 'video' || clip.type === 'audio') && (
             <>
               {clip.type === 'video' && (
-                <MenuItem
-                  icon={<Music size={13} />}
-                  label="Sesi Ayır (Extract Audio)"
-                  onMouseEnter={() => setOpenSubmenu(null)}
-                  onClick={() => run(() => store.extractAudioFromClip(clip.id))}
-                />
+                <>
+                  <MenuItem
+                    icon={<Music size={13} />}
+                    label="Sesi Ayır (Extract Audio)"
+                    onMouseEnter={() => setOpenSubmenu(null)}
+                    onClick={() => run(() => store.extractAudioFromClip(clip.id))}
+                  />
+                  <MenuItem
+                    icon={<Volume2 size={13} color="#14b89a" />}
+                    label="Sesi Kurtar (Geri Getir + Koru)"
+                    onMouseEnter={() => setOpenSubmenu(null)}
+                    onClick={() => run(() => store.restoreClipAudio(clip.id))}
+                  />
+                </>
               )}
               <MenuItem
                 icon={clip.audio.muted ? <Volume2 size={13} /> : <VolumeX size={13} />}
@@ -463,6 +472,17 @@ export const TimelineContextMenu: React.FC<TimelineContextMenuProps> = ({ menu, 
                 active={clip.audio.muted}
                 onMouseEnter={() => setOpenSubmenu(null)}
                 onClick={() => run(() => store.toggleClipMute(targetIds))}
+              />
+              <MenuItem
+                icon={<Captions size={13} color="#ffd60a" />}
+                label="Altyazı Oluştur (Türkçe AI)"
+                onMouseEnter={() => setOpenSubmenu(null)}
+                onClick={() =>
+                  run(() => {
+                    store.setSelectedClipId(clip.id);
+                    store.setCaptionModalClipId(clip.id);
+                  })
+                }
               />
               <MenuItem
                 icon={<Sparkles size={13} />}

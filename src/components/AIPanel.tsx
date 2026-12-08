@@ -330,29 +330,67 @@ export const AIPanel: React.FC = () => {
         })}
       </div>
 
-      {/* 1. AUTO CAPTIONS */}
+      {/* 1. AUTO CAPTIONS (1-Click Turkish Speech-to-Text + Manual/SRT) */}
       {subTab === 'captions' && (
-        <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <span style={{ fontWeight: 700, fontSize: 12, display: 'flex', alignItems: 'center', gap: 5 }}>
-              <Captions size={14} color="#00d4e5" /> Otomatik Altyazı & Karaoke
-            </span>
-            <button className="btn-secondary" style={{ padding: '3px 8px', fontSize: 11 }} onClick={handleVoiceDictate}>
-              <Mic size={12} color={dictating ? '#ff4d6d' : '#00d4e5'} />
-              {dictating ? 'Dinliyor...' : 'Dikte Et'}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
+          <div
+            className="panel-card"
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 8,
+              background: 'linear-gradient(145deg, rgba(0,212,229,0.12), rgba(255,214,10,0.08))',
+              border: '1px solid rgba(0,212,229,0.38)',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <span style={{ fontWeight: 700, fontSize: 12, display: 'flex', alignItems: 'center', gap: 5, color: '#eef2f8' }}>
+                <Captions size={14} color="#ffd60a" /> Videodan Otomatik Türkçe Altyazı
+              </span>
+              <span className="badge-free-pro">WHISPER AI</span>
+            </div>
+            <p style={{ color: '#b7c2d4', fontSize: 11, lineHeight: 1.45, margin: 0 }}>
+              Videodaki konuşmayı tek tıkla otomatik Türkçe olarak algılar; <strong>Sinema Sarısı</strong>, <strong>Sinema Beyazı</strong> veya <strong>Viral Karaoke</strong> stilleriyle zaman çizelgesine ekler.
+            </p>
+            <button
+              type="button"
+              className="btn-primary"
+              style={{ width: '100%', padding: '8px 10px', fontSize: 11.5 }}
+              onClick={() => {
+                const st = useEditorStore.getState();
+                const target =
+                  (selectedClip && (selectedClip.type === 'video' || selectedClip.type === 'audio') ? selectedClip : null) ||
+                  st.clips.find((c) => c.type === 'video' || c.type === 'audio');
+                if (!target) {
+                  notify('Önce zaman çizelgesine konuşma içeren bir video veya ses ekleyin.', 'info');
+                  return;
+                }
+                st.setSelectedClipId(target.id);
+                st.setCaptionModalClipId(target.id);
+              }}
+            >
+              <Sparkles size={14} /> Konuşmayı Algıla & Altyazı Oluştur
             </button>
           </div>
-          <p style={{ color: '#8f98a8', fontSize: 11, lineHeight: 1.4 }}>
-            Metni yapıştırın veya mikrofonla konuşun; seçili klibin süresine göre otomatik kelime vurgulu Karaoke altyazılar oluşturulsun.
-          </p>
-          <textarea
-            className="input-dark"
-            rows={4}
-            placeholder="Örn: Bugün sizlere tamamen ücretsiz ve açık kaynaklı video düzenleme uygulamasını tanıtıyorum..."
-            value={captionScript}
-            onChange={(e) => setCaptionScript(e.target.value)}
-            style={{ resize: 'vertical', fontFamily: 'inherit' }}
-          />
+
+          <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <span style={{ fontWeight: 700, fontSize: 11.5, display: 'flex', alignItems: 'center', gap: 5 }}>
+                <Captions size={13} color="#00d4e5" /> Manuel Metin / .SRT Altyazı
+              </span>
+              <button className="btn-secondary" style={{ padding: '3px 8px', fontSize: 11 }} onClick={handleVoiceDictate}>
+                <Mic size={12} color={dictating ? '#ff4d6d' : '#00d4e5'} />
+                {dictating ? 'Dinliyor...' : 'Dikte Et'}
+              </button>
+            </div>
+            <textarea
+              className="input-dark"
+              rows={3}
+              placeholder="İsterseniz metni buraya yapıştırıp klibe dağıtabilir veya .SRT dosyası yükleyebilirsiniz..."
+              value={captionScript}
+              onChange={(e) => setCaptionScript(e.target.value)}
+              style={{ resize: 'vertical', fontFamily: 'inherit' }}
+            />
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
             <div style={{ flex: 1 }}>
               <label style={{ fontSize: 10, color: '#8f98a8', display: 'block', marginBottom: 3 }}>
@@ -387,6 +425,7 @@ export const AIPanel: React.FC = () => {
             <button className="btn-secondary" style={{ fontSize: 11 }} onClick={handleImportSRT}>
               .SRT İçe Aktar
             </button>
+          </div>
           </div>
         </div>
       )}

@@ -20,10 +20,30 @@ contextBridge.exposeInMainWorld('cutforge', {
   generateTTS: (text: string, voice: string, rate: number) =>
     ipcRenderer.invoke('ai:generateTTS', text, voice, rate),
   listVoices: () => ipcRenderer.invoke('ai:listVoices'),
+  getSpeechStatus: () => ipcRenderer.invoke('ai:speechStatus'),
+  transcribeClip: (req: unknown) => ipcRenderer.invoke('ai:transcribe', req),
+  onSpeechProgress: (cb: (event: any) => void) => {
+    const listener = (_: Electron.IpcRendererEvent, data: any) => cb(data);
+    ipcRenderer.on('speech:progress', listener);
+    return () => ipcRenderer.removeListener('speech:progress', listener);
+  },
 
   saveProjectFile: (filePath: string, content: string) =>
     ipcRenderer.invoke('project:save', filePath, content),
   readProjectFile: (filePath: string) => ipcRenderer.invoke('project:read', filePath),
+
+  saveAutoSession: (content: string, meta: unknown) =>
+    ipcRenderer.invoke('session:saveAuto', content, meta),
+  loadLastSession: () => ipcRenderer.invoke('session:loadLast'),
+  clearLastSession: () => ipcRenderer.invoke('session:clearLast'),
+  getPreferences: () => ipcRenderer.invoke('prefs:get'),
+  setPreferences: (partial: unknown) => ipcRenderer.invoke('prefs:set', partial),
+  onRequestClose: (cb: () => void) => {
+    const listener = () => cb();
+    ipcRenderer.on('app:request-close', listener);
+    return () => ipcRenderer.removeListener('app:request-close', listener);
+  },
+  confirmClose: () => ipcRenderer.invoke('app:confirmClose'),
 
   exportVideo: (payload: unknown) => ipcRenderer.invoke('export:start', payload),
   cancelExport: () => ipcRenderer.invoke('export:cancel'),

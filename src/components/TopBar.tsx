@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Download,
   FolderOpen,
+  History,
   Maximize2,
   Minus,
   Redo2,
@@ -14,6 +15,7 @@ import {
 } from 'lucide-react';
 import { useEditorStore } from '../store/editorStore';
 import { ASPECT_RATIOS } from '../utils/presets';
+import { StartupBehavior } from '../types/editor';
 
 export const TopBar: React.FC = () => {
   const projectName = useEditorStore((s) => s.projectName);
@@ -27,15 +29,44 @@ export const TopBar: React.FC = () => {
   const setShowExportModal = useEditorStore((s) => s.setShowExportModal);
   const serializeProject = useEditorStore((s) => s.serializeProject);
   const loadSerializedProject = useEditorStore((s) => s.loadSerializedProject);
+  const setLastProjectFilePath = useEditorStore((s) => s.setLastProjectFilePath);
   const resetProject = useEditorStore((s) => s.resetProject);
   const notify = useEditorStore((s) => s.notify);
+
+  const [startupPref, setStartupPref] = useState<StartupBehavior>('ask');
+
+  useEffect(() => {
+    window.cutforge?.getPreferences?.().then((p) => {
+      if (p?.startupBehavior) setStartupPref(p.startupBehavior);
+    }).catch(() => {});
+  }, []);
+
+  const cycleStartupPref = async () => {
+    const next: StartupBehavior = startupPref === 'ask' ? 'auto_resume' : 'ask';
+    setStartupPref(next);
+    await window.cutforge?.setPreferences?.({ startupBehavior: next });
+    notify(
+      next === 'auto_resume'
+        ? 'Açılış ayarı: Her zaman son projeden otomatik devam et'
+        : 'Açılış ayarı: Son projeye devam etmeyi sor',
+      'info'
+    );
+  };
 
   const handleSaveProject = async () => {
     const json = serializeProject();
     if (window.cutforge) {
-      const filePath = await window.cutforge.saveProjectDialog(projectName);
+      const state = useEditorStore.getState();
+      const filePath = state.lastProjectFilePath || (await window.cutforge.saveProjectDialog(projectName));
       if (!filePath) return;
       await window.cutforge.saveProjectFile(filePath, json);
+      setLastProjectFilePath(filePath);
+      await window.cutforge.saveAutoSession?.(json, {
+        projectName: state.projectName,
+        clipCount: state.clips.length,
+        assetCount: state.mediaAssets.length,
+        projectFilePath: filePath,
+      });
       notify('Proje kaydedildi (.cforge)', 'success');
     } else {
       const blob = new Blob([json], { type: 'application/json' });
@@ -54,6 +85,7 @@ export const TopBar: React.FC = () => {
       try {
         const content = await window.cutforge.readProjectFile(filePath);
         loadSerializedProject(content);
+        setLastProjectFilePath(filePath);
         notify('Proje açıldı!', 'success');
       } catch {
         notify('Proje dosyası okunamadı.', 'error');
@@ -110,7 +142,14 @@ export const TopBar: React.FC = () => {
 
         <div style={{ width: 1, height: 18, background: '#262b36', margin: '0 2px' }} />
 
-        <button className="btn-icon" title="Yeni Proje" onClick={resetProject}>
+        <button
+          className="btn-icon"
+          title="Yeni Proje"
+          onClick={() => {
+            resetProject();
+            setLastProjectFilePath(null);
+          }}
+        >
           <FilePlus2 size={15} />
         </button>
         <button className="btn-icon" title="Proje Aç (.cforge)" onClick={handleOpenProject}>
@@ -178,8 +217,26 @@ export const TopBar: React.FC = () => {
         </select>
       </div>
 
-      {/* Right: Export Button + Window Controls */}
+      {/* Right: Startup Resume Preference + Export Button + Window Controls */}
       <div className="no-drag" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        {window.cutforge && (
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={cycleStartupPref}
+            title="Açılışta son projeyi otomatik aç veya sor (değiştirmek için tıklayın)"
+            style={{
+              padding: '4px 8px',
+              fontSize: 10.5,
+              borderColor: startupPref === 'auto_resume' ? 'rgba(0,212,229,0.5)' : undefined,
+              color: startupPref === 'auto_resume' ? '#00d4e5' : '#9aa2b1',
+            }}
+          >
+            <History size={12} />
+            {startupPref === 'auto_resume' ? 'Açılış: Oto Devam' : 'Açılış: Sor'}
+          </button>
+        )}
+
         <button className="btn-primary" onClick={() => setShowExportModal(true)}>
           <Download size={14} />
           Dışa Aktar
