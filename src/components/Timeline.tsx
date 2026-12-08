@@ -3,6 +3,8 @@ import {
   ArrowLeftToLine,
   ArrowRightToLine,
   Bookmark,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   Eye,
   EyeOff,
@@ -20,6 +22,7 @@ import {
   RotateCw,
   Scissors,
   Snowflake,
+  Sparkles,
   Trash2,
   Unlock,
   Volume2,
@@ -30,7 +33,7 @@ import {
 } from 'lucide-react';
 import { useEditorStore } from '../store/editorStore';
 import { clamp, formatShortTime, formatTimecode } from '../utils/format';
-import { TRANSITION_PRESETS } from '../utils/presets';
+import { EFFECT_PRESETS, FILTER_PRESETS, TRANSITION_PRESETS } from '../utils/presets';
 import { SFX_LIBRARY, synthesizeSfxWav } from '../utils/sfxEngine';
 import { TimelineClip } from '../types/editor';
 import { ContextMenuState, TimelineContextMenu } from './TimelineContextMenu';
@@ -103,6 +106,7 @@ interface SeamDescriptor {
 export const Timeline: React.FC = () => {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const headerScrollRef = useRef<HTMLDivElement | null>(null);
+  const hScrollTrackRef = useRef<HTMLDivElement | null>(null);
 
   const tracks = useEditorStore((s) => s.tracks);
   const clips = useEditorStore((s) => s.clips);
@@ -152,6 +156,10 @@ export const Timeline: React.FC = () => {
   const extractAudioFromClip = useEditorStore((s) => s.extractAudioFromClip);
   const freezeFrameAtPlayhead = useEditorStore((s) => s.freezeFrameAtPlayhead);
   const mergeClips = useEditorStore((s) => s.mergeClips);
+  const addClipEffect = useEditorStore((s) => s.addClipEffect);
+  const removeClipEffect = useEditorStore((s) => s.removeClipEffect);
+  const clearClipEffects = useEditorStore((s) => s.clearClipEffects);
+  const clearClipFilter = useEditorStore((s) => s.clearClipFilter);
   const applySeamTransition = useEditorStore((s) => s.applySeamTransition);
   const applyTransitionToAllSeams = useEditorStore((s) => s.applyTransitionToAllSeams);
   const updateClip = useEditorStore((s) => s.updateClip);
@@ -165,6 +173,16 @@ export const Timeline: React.FC = () => {
 
   const [timelineHeight, setTimelineHeight] = useState(315);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const [effectMenu, setEffectMenu] = useState<{
+    x: number;
+    y: number;
+    clipId: string;
+    effectId: string | null;
+    effectName: string;
+    kind: 'effect' | 'filter' | 'overflow';
+    icon: string;
+    color: string;
+  } | null>(null);
   const [speedMenuOpen, setSpeedMenuOpen] = useState(false);
   const [hoverTime, setHoverTime] = useState<number | null>(null);
   const [snapGuideTime, setSnapGuideTime] = useState<number | null>(null);
@@ -172,6 +190,12 @@ export const Timeline: React.FC = () => {
   const [marquee, setMarquee] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
   const [isDraggingTransition, setIsDraggingTransition] = useState(false);
   const [dragOverSeamKey, setDragOverSeamKey] = useState<string | null>(null);
+  const [dragOverEffectClipId, setDragOverEffectClipId] = useState<string | null>(null);
+  const [scrollMetrics, setScrollMetrics] = useState<{
+    scrollLeft: number;
+    scrollWidth: number;
+    clientWidth: number;
+  }>({ scrollLeft: 0, scrollWidth: 960, clientWidth: 960 });
   const [seamPicker, setSeamPicker] = useState<{
     leftClipId: string;
     rightClipId: string;
@@ -182,13 +206,68 @@ export const Timeline: React.FC = () => {
   } | null>(null);
   const [seamDurationDraft, setSeamDurationDraft] = useState<number>(0.75);
 
+  const syncScrollMetrics = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    setScrollMetrics((prev) => {
+      if (
+        prev.scrollLeft === el.scrollLeft &&
+        prev.scrollWidth === el.scrollWidth &&
+        prev.clientWidth === el.clientWidth
+      ) {
+        return prev;
+      }
+      return {
+        scrollLeft: el.scrollLeft,
+        scrollWidth: el.scrollWidth,
+        clientWidth: el.clientWidth,
+      };
+    });
+  }, []);
+
+  const scrollTimelineTo = useCallback(
+    (nextLeft: number) => {
+      const el = scrollRef.current;
+      if (!el) return;
+      const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth);
+      el.scrollLeft = clamp(nextLeft, 0, maxScroll);
+      syncScrollMetrics();
+    },
+    [syncScrollMetrics]
+  );
+
+  const scrollTimelineBy = useCallback(
+    (deltaPx: number) => {
+      const el = scrollRef.current;
+      if (!el) return;
+      scrollTimelineTo(el.scrollLeft + deltaPx);
+    },
+    [scrollTimelineTo]
+  );
+
+  useEffect(() => {
+    syncScrollMetrics();
+  }, [timelineWidth, zoom, clips.length, syncScrollMetrics]);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => syncScrollMetrics());
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [syncScrollMetrics]);
+
   useEffect(() => {
     const clearDrag = () => {
       setIsDraggingTransition(false);
       setDragOverSeamKey(null);
+      setDragOverEffectClipId(null);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setSeamPicker(null);
+      if (e.key === 'Escape') {
+        setSeamPicker(null);
+        setEffectMenu(null);
+      }
     };
     window.addEventListener('dragend', clearDrag);
     window.addEventListener('drop', clearDrag);
@@ -201,7 +280,7 @@ export const Timeline: React.FC = () => {
   }, []);
 
   const [dragState, setDragState] = useState<{
-    mode: 'move' | 'trim-left' | 'trim-right' | 'scrub' | 'marquee' | 'resize-height' | 'fade-in' | 'fade-out';
+    mode: 'move' | 'trim-left' | 'trim-right' | 'scrub' | 'marquee' | 'resize-height' | 'fade-in' | 'fade-out' | 'hscroll';
     clipId?: string;
     startX: number;
     startY: number;
@@ -210,6 +289,9 @@ export const Timeline: React.FC = () => {
     initialStarts?: Record<string, number>;
     initialHeight?: number;
     initialFade?: number;
+    initialScrollLeft?: number;
+    trackUsablePx?: number;
+    maxScroll?: number;
   } | null>(null);
 
   const getSnapTime = useCallback(
@@ -238,7 +320,7 @@ export const Timeline: React.FC = () => {
     [snapEnabled, zoom]
   );
 
-  // Global mouse listeners for drag / trim / scrub / marquee / timeline-height resize
+  // Global mouse listeners for drag / trim / scrub / marquee / timeline-height resize / hscroll
   useEffect(() => {
     if (!dragState) return;
 
@@ -246,6 +328,15 @@ export const Timeline: React.FC = () => {
       if (dragState.mode === 'resize-height') {
         const dy = dragState.startY - e.clientY;
         setTimelineHeight(clamp((dragState.initialHeight ?? 315) + dy, 210, 540));
+        return;
+      }
+
+      if (dragState.mode === 'hscroll') {
+        const usable = Math.max(1, dragState.trackUsablePx ?? 1);
+        const maxScroll = Math.max(0, dragState.maxScroll ?? 0);
+        const dx = e.clientX - dragState.startX;
+        const nextLeft = (dragState.initialScrollLeft ?? 0) + (dx / usable) * maxScroll;
+        scrollTimelineTo(nextLeft);
         return;
       }
 
@@ -409,7 +500,7 @@ export const Timeline: React.FC = () => {
       window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('mouseup', handleMouseUp);
     };
-  }, [dragState, zoom, tracks, clips, fps, marquee, getSnapTime, moveClipsBatch, trimClipLeft, trimClipRight, setCurrentTime, setSelectedClipIds]);
+  }, [dragState, zoom, tracks, clips, fps, marquee, getSnapTime, moveClipsBatch, trimClipLeft, trimClipRight, setCurrentTime, setSelectedClipIds, scrollTimelineTo]);
 
   const startScrubAtEvent = (e: React.MouseEvent) => {
     if (!scrollRef.current) return;
@@ -420,12 +511,15 @@ export const Timeline: React.FC = () => {
     setDragState({ mode: 'scrub', startX: e.clientX, startY: e.clientY });
   };
 
-  // Ctrl + Mouse Wheel smooth zoom like CapCut Web
+  // Ctrl + Mouse Wheel smooth zoom & Shift + Mouse Wheel horizontal scroll (CapCut Web style)
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
     if (e.ctrlKey || e.metaKey) {
       e.preventDefault();
       const factor = e.deltaY < 0 ? 1.15 : 0.87;
       setZoom(Math.round(zoom * factor));
+    } else if (e.shiftKey && Math.abs(e.deltaY) > 0 && scrollRef.current) {
+      e.preventDefault();
+      scrollTimelineBy(e.deltaY);
     }
   };
 
@@ -460,8 +554,38 @@ export const Timeline: React.FC = () => {
     [clips]
   );
 
-  // Drop transition, media, or built-in SFX directly from LeftSidebar onto a specific timeline track & time!
+  // Drop effect, transition, media, or built-in SFX directly from LeftSidebar onto a specific timeline track & time!
   const handleLaneDrop = async (e: React.DragEvent<HTMLDivElement>, trackId: string, trackType: string) => {
+    const effectJson = e.dataTransfer.getData('application/x-cutforge-effect');
+    if (effectJson && scrollRef.current) {
+      e.preventDefault();
+      e.stopPropagation();
+      setDragOverEffectClipId(null);
+      try {
+        const parsed = JSON.parse(effectJson) as { id: string; name: string };
+        if (!parsed?.id) return;
+        const rect = scrollRef.current.getBoundingClientRect();
+        const dropX = e.clientX - rect.left + scrollRef.current.scrollLeft;
+        const dropTime = Math.max(0, dropX / zoom);
+        const targetClip = clips.find(
+          (c) =>
+            c.trackId === trackId &&
+            (c.type === 'video' || c.type === 'image') &&
+            dropTime >= c.startTime &&
+            dropTime <= c.startTime + c.duration
+        );
+        if (targetClip) {
+          setSelectedClipId(targetClip.id);
+          addClipEffect(targetClip.id, parsed.id, parsed.name);
+        } else {
+          notify('Efekt eklemek için bir video veya görsel klibin üzerine bırakın.', 'info');
+        }
+      } catch {
+        // ignore malformed payload
+      }
+      return;
+    }
+
     const transJson = e.dataTransfer.getData('application/x-cutforge-transition');
     if (transJson && scrollRef.current) {
       e.preventDefault();
@@ -988,11 +1112,13 @@ export const Timeline: React.FC = () => {
         {/* Right Scrollable Tracks & Playhead */}
         <div
           ref={scrollRef}
+          className="timeline-scroll-container"
           onWheel={handleWheel}
           onScroll={(e) => {
             if (headerScrollRef.current) {
               headerScrollRef.current.scrollTop = e.currentTarget.scrollTop;
             }
+            syncScrollMetrics();
           }}
           onMouseMove={(e) => {
             if (!scrollRef.current) return;
@@ -1104,6 +1230,23 @@ export const Timeline: React.FC = () => {
                   key={track.id}
                   onDragOver={(e) => {
                     const types = Array.from(e.dataTransfer.types || []);
+                    if (types.includes('application/x-cutforge-effect')) {
+                      if (track.type === 'video' && scrollRef.current) {
+                        e.preventDefault();
+                        e.dataTransfer.dropEffect = 'copy';
+                        const rect = scrollRef.current.getBoundingClientRect();
+                        const overTime = Math.max(0, (e.clientX - rect.left + scrollRef.current.scrollLeft) / zoom);
+                        const hit = trackClips.find(
+                          (c) =>
+                            (c.type === 'video' || c.type === 'image') &&
+                            overTime >= c.startTime &&
+                            overTime <= c.startTime + c.duration
+                        );
+                        const nextId = hit ? hit.id : null;
+                        if (nextId !== dragOverEffectClipId) setDragOverEffectClipId(nextId);
+                      }
+                      return;
+                    }
                     if (types.includes('application/x-cutforge-transition')) {
                       e.preventDefault();
                       e.dataTransfer.dropEffect = 'copy';
@@ -1131,9 +1274,13 @@ export const Timeline: React.FC = () => {
                       e.preventDefault();
                     }
                   }}
+                  onDragLeave={() => {
+                    if (dragOverEffectClipId) setDragOverEffectClipId(null);
+                  }}
                   onDrop={(e) => handleLaneDrop(e, track.id, track.type)}
                   onContextMenu={(e) => {
                     e.preventDefault();
+                    setEffectMenu(null);
                     if (!scrollRef.current) return;
                     const rect = scrollRef.current.getBoundingClientRect();
                     const clickTime = Math.max(0, (e.clientX - rect.left + scrollRef.current.scrollLeft) / zoom);
@@ -1219,12 +1366,15 @@ export const Timeline: React.FC = () => {
                         ? [asset.url]
                         : [];
 
+                    const isEffectDropTarget = dragOverEffectClipId === clip.id;
+
                     return (
                       <div
                         key={clip.id}
                         onContextMenu={(e) => {
                           e.preventDefault();
                           e.stopPropagation();
+                          setEffectMenu(null);
                           if (!scrollRef.current) return;
                           if (!selectedClipIds.includes(clip.id)) {
                             setSelectedClipId(clip.id);
@@ -1243,6 +1393,7 @@ export const Timeline: React.FC = () => {
                           if (e.button !== 0) return;
                           e.stopPropagation();
                           setContextMenu(null);
+                          setEffectMenu(null);
                           if (track.locked) return;
 
                           if (toolMode === 'blade') {
@@ -1296,7 +1447,9 @@ export const Timeline: React.FC = () => {
                           width,
                           height: track.height - 8,
                           background: palette.bg,
-                          border: isPrimary
+                          border: isEffectDropTarget
+                            ? '2px dashed #00f5d4'
+                            : isPrimary
                             ? '2px solid #ffffff'
                             : isSelected
                             ? '2px solid #00d4e5'
@@ -1304,11 +1457,15 @@ export const Timeline: React.FC = () => {
                           borderRadius: clip.type === 'audio' ? 9 : 7,
                           overflow: 'hidden',
                           cursor: track.locked ? 'not-allowed' : toolMode === 'blade' ? 'crosshair' : 'grab',
-                          boxShadow: isSelected ? '0 0 0 2px rgba(0,212,229,0.35)' : 'none',
+                          boxShadow: isEffectDropTarget
+                            ? '0 0 14px rgba(0, 245, 212, 0.65)'
+                            : isSelected
+                            ? '0 0 0 2px rgba(0,212,229,0.35)'
+                            : 'none',
                           opacity: clip.disabled ? 0.38 : 1,
                           display: 'flex',
                           flexDirection: 'column',
-                          justifyContent: clip.type === 'audio' ? 'center' : 'space-between',
+                          justifyContent: clip.type === 'audio' ? 'center' : 'flex-start',
                         }}
                       >
                         {/* Filmstrip Background for Video / Image */}
@@ -1401,6 +1558,7 @@ export const Timeline: React.FC = () => {
                             alignItems: 'center',
                             justifyContent: 'space-between',
                             gap: 4,
+                            flexShrink: 0,
                             pointerEvents: 'none',
                           }}
                         >
@@ -1444,13 +1602,211 @@ export const Timeline: React.FC = () => {
                           </span>
                         </div>
 
+                        {/* Dedicated Non-Overlapping Effect & Filter Icon Strip (Right-Click Any Icon to Remove) */}
+                        {(clip.type === 'video' || clip.type === 'image') &&
+                          (clip.effects.length > 0 || Boolean(clip.filterId)) &&
+                          (() => {
+                            const badgeItems: {
+                              key: string;
+                              id: string;
+                              name: string;
+                              shortName: string;
+                              icon: string;
+                              color: string;
+                              kind: 'effect' | 'filter';
+                            }[] = clip.effects.map((ef) => {
+                              const preset = EFFECT_PRESETS.find((p) => p.id === ef.id);
+                              return {
+                                key: `ef_${ef.id}`,
+                                id: ef.id,
+                                name: preset?.name || ef.name,
+                                shortName: preset?.shortName || ef.name.slice(0, 8),
+                                icon: preset?.icon || '✦',
+                                color: preset?.previewColor || '#00d4e5',
+                                kind: 'effect' as const,
+                              };
+                            });
+                            if (clip.filterId) {
+                              const flt = FILTER_PRESETS.find((f) => f.id === clip.filterId);
+                              badgeItems.push({
+                                key: `flt_${clip.filterId}`,
+                                id: clip.filterId,
+                                name: `Filtre: ${flt?.name || clip.filterId}`,
+                                shortName: (flt?.name || 'Filtre').slice(0, 8),
+                                icon: '🎨',
+                                color: '#38bdf8',
+                                kind: 'filter',
+                              });
+                            }
+
+                            const availW = Math.max(0, width - 22);
+                            const showLabels = availW >= badgeItems.length * 64;
+                            const iconSlotPx = 21; // 18px badge + 3px gap
+                            const maxFitIcons = Math.max(1, Math.floor(availW / iconSlotPx));
+                            const needsOverflow = !showLabels && badgeItems.length > maxFitIcons;
+                            const visibleItems = needsOverflow
+                              ? badgeItems.slice(0, Math.max(1, maxFitIcons - 1))
+                              : badgeItems;
+                            const hiddenCount = badgeItems.length - visibleItems.length;
+
+                            return (
+                              <div
+                                style={{
+                                  position: 'relative',
+                                  zIndex: 8,
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  flexWrap: 'nowrap',
+                                  gap: 3,
+                                  padding: '2px 11px 0',
+                                  height: 19,
+                                  minHeight: 19,
+                                  overflow: 'hidden',
+                                  flexShrink: 0,
+                                  pointerEvents: 'none',
+                                }}
+                              >
+                                {visibleItems.map((item) => (
+                                  <button
+                                    key={item.key}
+                                    type="button"
+                                    title={`${item.name} — Kaldırmak için sağ tıklayın`}
+                                    onMouseDown={(e) => {
+                                      e.stopPropagation();
+                                    }}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setSelectedClipId(clip.id);
+                                      setContextMenu(null);
+                                      setSeamPicker(null);
+                                      const r = e.currentTarget.getBoundingClientRect();
+                                      setEffectMenu({
+                                        x: r.left,
+                                        y: r.bottom + 4,
+                                        clipId: clip.id,
+                                        effectId: item.id,
+                                        effectName: item.name,
+                                        kind: item.kind,
+                                        icon: item.icon,
+                                        color: item.color,
+                                      });
+                                    }}
+                                    onContextMenu={(e) => {
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                      setSelectedClipId(clip.id);
+                                      setContextMenu(null);
+                                      setSeamPicker(null);
+                                      setEffectMenu({
+                                        x: e.clientX,
+                                        y: e.clientY,
+                                        clipId: clip.id,
+                                        effectId: item.id,
+                                        effectName: item.name,
+                                        kind: item.kind,
+                                        icon: item.icon,
+                                        color: item.color,
+                                      });
+                                    }}
+                                    style={{
+                                      pointerEvents: 'auto',
+                                      flexShrink: 0,
+                                      height: 16,
+                                      minWidth: showLabels ? undefined : 18,
+                                      padding: showLabels ? '0 5px' : '0 3px',
+                                      borderRadius: 4,
+                                      border: `1px solid ${item.color}`,
+                                      background: 'rgba(11, 14, 20, 0.88)',
+                                      boxShadow: `0 1px 4px rgba(0,0,0,0.65), inset 0 0 6px ${item.color}44`,
+                                      color: '#ffffff',
+                                      fontSize: 9.5,
+                                      fontWeight: 700,
+                                      lineHeight: 1,
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      justifyContent: 'center',
+                                      gap: 3,
+                                      cursor: 'pointer',
+                                      whiteSpace: 'nowrap',
+                                    }}
+                                  >
+                                    <span style={{ fontSize: 10, lineHeight: 1 }}>{item.icon}</span>
+                                    {showLabels && <span>{item.shortName}</span>}
+                                  </button>
+                                ))}
+
+                                {hiddenCount > 0 && (
+                                  <button
+                                    type="button"
+                                    title={`+${hiddenCount} efekt daha — Tüm efektleri görmek/kaldırmak için tıklayın veya sağ tıklayın`}
+                                    onMouseDown={(e) => e.stopPropagation()}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setSelectedClipId(clip.id);
+                                      setContextMenu(null);
+                                      setSeamPicker(null);
+                                      const r = e.currentTarget.getBoundingClientRect();
+                                      setEffectMenu({
+                                        x: r.left,
+                                        y: r.bottom + 4,
+                                        clipId: clip.id,
+                                        effectId: null,
+                                        effectName: `Tüm Efektler (${badgeItems.length})`,
+                                        kind: 'overflow',
+                                        icon: '✦',
+                                        color: '#00d4e5',
+                                      });
+                                    }}
+                                    onContextMenu={(e) => {
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                      setSelectedClipId(clip.id);
+                                      setContextMenu(null);
+                                      setSeamPicker(null);
+                                      setEffectMenu({
+                                        x: e.clientX,
+                                        y: e.clientY,
+                                        clipId: clip.id,
+                                        effectId: null,
+                                        effectName: `Tüm Efektler (${badgeItems.length})`,
+                                        kind: 'overflow',
+                                        icon: '✦',
+                                        color: '#00d4e5',
+                                      });
+                                    }}
+                                    style={{
+                                      pointerEvents: 'auto',
+                                      flexShrink: 0,
+                                      height: 16,
+                                      padding: '0 4px',
+                                      borderRadius: 4,
+                                      border: '1px solid #00d4e5',
+                                      background: 'rgba(0, 212, 229, 0.24)',
+                                      color: '#e0fbff',
+                                      fontSize: 9,
+                                      fontWeight: 800,
+                                      lineHeight: 1,
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      justifyContent: 'center',
+                                      cursor: 'pointer',
+                                    }}
+                                  >
+                                    +{hiddenCount}
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })()}
+
                         {/* Lower Audio Waveform Band for Video Clips */}
                         {clip.type === 'video' && slicedWave.length > 0 && !clip.audio.muted && (
                           <div
                             style={{
                               position: 'relative',
                               zIndex: 2,
-                              height: 18,
+                              height: 16,
+                              marginTop: 'auto',
                               display: 'flex',
                               alignItems: 'flex-end',
                               gap: 1,
@@ -1948,6 +2304,202 @@ export const Timeline: React.FC = () => {
         </div>
       </div>
 
+      {/* Dedicated Bottom Horizontal Scrollbar / Timeline Navigator Bar */}
+      {(() => {
+        const effScrollW = Math.max(scrollMetrics.scrollWidth, timelineWidth);
+        const effClientW = Math.max(1, scrollMetrics.clientWidth);
+        const maxScroll = Math.max(0, effScrollW - effClientW);
+        const canScroll = maxScroll > 2;
+        const thumbPct = canScroll ? clamp((effClientW / effScrollW) * 100, 9, 92) : 100;
+        const scrollRatio = canScroll ? clamp(scrollMetrics.scrollLeft / maxScroll, 0, 1) : 0;
+        const thumbLeftPct = scrollRatio * (100 - thumbPct);
+        const visibleStartSec = Math.max(0, scrollMetrics.scrollLeft / zoom);
+        const visibleEndSec = Math.min(totalDuration, (scrollMetrics.scrollLeft + effClientW) / zoom);
+        const isDraggingBar = dragState?.mode === 'hscroll';
+
+        return (
+          <div
+            style={{
+              height: 24,
+              flexShrink: 0,
+              background: '#10131a',
+              borderTop: '1px solid #222735',
+              display: 'flex',
+              alignItems: 'center',
+              userSelect: 'none',
+            }}
+          >
+            {/* Left Info Spacer Aligned with Track Headers */}
+            <div
+              style={{
+                width: TRACK_HEADER_W,
+                flexShrink: 0,
+                height: '100%',
+                borderRight: '1px solid #20242e',
+                padding: '0 10px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                fontSize: 10,
+                color: '#7f899b',
+                fontFamily: 'monospace',
+              }}
+              title="Zaman çizelgesi yatay kaydırma çubuğu (Shift + Fare Tekerleği ile de kaydırabilirsiniz)"
+            >
+              <span>⇄</span>
+              <span>
+                {formatShortTime(visibleStartSec)} – {formatShortTime(visibleEndSec)}
+              </span>
+            </div>
+
+            {/* Right Interactive Horizontal Scrollbar */}
+            <div
+              style={{
+                flex: 1,
+                height: '100%',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 5,
+                padding: '0 6px',
+              }}
+            >
+              <button
+                type="button"
+                className="btn-icon"
+                style={{ width: 20, height: 18, borderRadius: 4, flexShrink: 0 }}
+                disabled={!canScroll || scrollMetrics.scrollLeft <= 1}
+                title="Sola kaydır"
+                onClick={() => scrollTimelineBy(-Math.max(140, effClientW * 0.3))}
+              >
+                <ChevronLeft size={13} />
+              </button>
+
+              <div
+                ref={hScrollTrackRef}
+                title={canScroll ? 'Zaman çizelgesini sağa/sola kaydırmak için çubuğu sürükleyin veya tıklayın' : 'Tüm zaman çizelgesi görünür durumda'}
+                onMouseDown={(e) => {
+                  if (e.button !== 0 || !canScroll || !hScrollTrackRef.current) return;
+                  const rect = hScrollTrackRef.current.getBoundingClientRect();
+                  const clickFrac = clamp((e.clientX - rect.left) / Math.max(1, rect.width), 0, 1);
+                  const halfThumbFrac = thumbPct / 200;
+                  const targetRatio = clamp((clickFrac - halfThumbFrac) / Math.max(0.01, 1 - thumbPct / 100), 0, 1);
+                  const nextLeft = targetRatio * maxScroll;
+                  scrollTimelineTo(nextLeft);
+                  const trackUsablePx = Math.max(1, rect.width * ((100 - thumbPct) / 100));
+                  setDragState({
+                    mode: 'hscroll',
+                    startX: e.clientX,
+                    startY: e.clientY,
+                    initialScrollLeft: nextLeft,
+                    trackUsablePx,
+                    maxScroll,
+                  });
+                }}
+                style={{
+                  flex: 1,
+                  height: 14,
+                  borderRadius: 7,
+                  background: '#171c26',
+                  border: '1px solid #262d3d',
+                  position: 'relative',
+                  cursor: canScroll ? 'pointer' : 'default',
+                  overflow: 'hidden',
+                }}
+              >
+                {/* Mini Clip Position Footprints */}
+                {clips.map((c) => {
+                  const leftP = clamp((c.startTime / totalDuration) * 100, 0, 100);
+                  const widthP = clamp((c.duration / totalDuration) * 100, 0.5, 100 - leftP);
+                  const color =
+                    c.type === 'audio'
+                      ? 'rgba(20, 184, 154, 0.45)'
+                      : c.type === 'text' || c.type === 'caption'
+                      ? 'rgba(168, 85, 247, 0.45)'
+                      : 'rgba(0, 212, 229, 0.45)';
+                  return (
+                    <div
+                      key={c.id}
+                      style={{
+                        position: 'absolute',
+                        left: `${leftP}%`,
+                        width: `${widthP}%`,
+                        bottom: 1,
+                        height: 3,
+                        borderRadius: 2,
+                        background: color,
+                        pointerEvents: 'none',
+                      }}
+                    />
+                  );
+                })}
+
+                {/* Draggable Horizontal Thumb */}
+                <div
+                  onMouseDown={(e) => {
+                    if (e.button !== 0 || !canScroll || !hScrollTrackRef.current || !scrollRef.current) return;
+                    e.stopPropagation();
+                    const rect = hScrollTrackRef.current.getBoundingClientRect();
+                    const trackUsablePx = Math.max(1, rect.width * ((100 - thumbPct) / 100));
+                    setDragState({
+                      mode: 'hscroll',
+                      startX: e.clientX,
+                      startY: e.clientY,
+                      initialScrollLeft: scrollRef.current.scrollLeft,
+                      trackUsablePx,
+                      maxScroll,
+                    });
+                  }}
+                  style={{
+                    position: 'absolute',
+                    top: 1,
+                    bottom: 1,
+                    left: `${thumbLeftPct}%`,
+                    width: `${thumbPct}%`,
+                    minWidth: 34,
+                    borderRadius: 6,
+                    background: isDraggingBar
+                      ? 'linear-gradient(90deg, #00d4e5, #38bdf8)'
+                      : canScroll
+                      ? 'linear-gradient(90deg, #3b475f, #4c5b78)'
+                      : '#262d3d',
+                    border: isDraggingBar
+                      ? '1px solid #9ef5ff'
+                      : canScroll
+                      ? '1px solid rgba(0, 212, 229, 0.42)'
+                      : '1px solid #2e3648',
+                    boxShadow: isDraggingBar ? '0 0 10px rgba(0, 212, 229, 0.55)' : '0 1px 3px rgba(0,0,0,0.45)',
+                    cursor: canScroll ? (isDraggingBar ? 'grabbing' : 'grab') : 'default',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 2,
+                  }}
+                >
+                  {canScroll && (
+                    <>
+                      <span style={{ width: 1.5, height: 6, borderRadius: 1, background: isDraggingBar ? '#071318' : 'rgba(255,255,255,0.45)' }} />
+                      <span style={{ width: 1.5, height: 6, borderRadius: 1, background: isDraggingBar ? '#071318' : 'rgba(255,255,255,0.45)' }} />
+                      <span style={{ width: 1.5, height: 6, borderRadius: 1, background: isDraggingBar ? '#071318' : 'rgba(255,255,255,0.45)' }} />
+                    </>
+                  )}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                className="btn-icon"
+                style={{ width: 20, height: 18, borderRadius: 4, flexShrink: 0 }}
+                disabled={!canScroll || scrollMetrics.scrollLeft >= maxScroll - 1}
+                title="Sağa kaydır"
+                onClick={() => scrollTimelineBy(Math.max(140, effClientW * 0.3))}
+              >
+                <ChevronRight size={13} />
+              </button>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Live Drag / Trim Floating Tooltip */}
       {dragTooltip && (
         <div
@@ -2159,6 +2711,318 @@ export const Timeline: React.FC = () => {
                     </button>
                   )}
                 </div>
+              </div>
+            </>
+          );
+        })()}
+
+      {/* Dedicated Effect Badge Right-Click Context Menu */}
+      {effectMenu &&
+        (() => {
+          const targetClip = clips.find((c) => c.id === effectMenu.clipId);
+          if (!targetClip) return null;
+          const menuW = 228;
+          const estH = 120 + targetClip.effects.length * 28 + (targetClip.filterId ? 28 : 0);
+          const safeLeft = clamp(effectMenu.x, 10, Math.max(10, window.innerWidth - menuW - 10));
+          const safeTop = clamp(effectMenu.y, 10, Math.max(10, window.innerHeight - Math.min(340, estH) - 10));
+
+          return (
+            <>
+              <div
+                onClick={() => setEffectMenu(null)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  setEffectMenu(null);
+                }}
+                style={{ position: 'fixed', inset: 0, zIndex: 2790 }}
+              />
+              <div
+                onMouseDown={(e) => e.stopPropagation()}
+                style={{
+                  position: 'fixed',
+                  left: safeLeft,
+                  top: safeTop,
+                  width: menuW,
+                  background: '#141720',
+                  border: '1px solid #2d3548',
+                  borderRadius: 10,
+                  boxShadow: '0 16px 40px rgba(0, 0, 0, 0.78)',
+                  zIndex: 2800,
+                  overflow: 'hidden',
+                  padding: 6,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 4,
+                }}
+              >
+                {/* Header */}
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 6,
+                    padding: '4px 6px 6px',
+                    borderBottom: '1px solid #232938',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                    <span
+                      style={{
+                        width: 20,
+                        height: 20,
+                        borderRadius: 5,
+                        background: `${effectMenu.color}28`,
+                        border: `1px solid ${effectMenu.color}`,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        fontSize: 11,
+                        flexShrink: 0,
+                      }}
+                    >
+                      {effectMenu.icon}
+                    </span>
+                    <span
+                      style={{
+                        fontSize: 11.5,
+                        fontWeight: 700,
+                        color: '#eef0f4',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {effectMenu.effectName}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-icon"
+                    style={{ width: 20, height: 20 }}
+                    onClick={() => setEffectMenu(null)}
+                  >
+                    <X size={12} />
+                  </button>
+                </div>
+
+                {/* Primary Remove Action for Clicked Badge */}
+                {effectMenu.kind === 'effect' && effectMenu.effectId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      removeClipEffect(targetClip.id, effectMenu.effectId!);
+                      setEffectMenu(null);
+                    }}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 7,
+                      width: '100%',
+                      padding: '6px 8px',
+                      borderRadius: 6,
+                      border: '1px solid rgba(255, 77, 109, 0.38)',
+                      background: 'rgba(255, 77, 109, 0.14)',
+                      color: '#ff8da1',
+                      fontSize: 11.5,
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                    }}
+                  >
+                    <Trash2 size={13} />
+                    <span>Bu Efekti Kaldır</span>
+                  </button>
+                )}
+
+                {effectMenu.kind === 'filter' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearClipFilter(targetClip.id);
+                      setEffectMenu(null);
+                    }}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 7,
+                      width: '100%',
+                      padding: '6px 8px',
+                      borderRadius: 6,
+                      border: '1px solid rgba(255, 77, 109, 0.38)',
+                      background: 'rgba(255, 77, 109, 0.14)',
+                      color: '#ff8da1',
+                      fontSize: 11.5,
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                    }}
+                  >
+                    <Trash2 size={13} />
+                    <span>Renk Filtresini Kaldır</span>
+                  </button>
+                )}
+
+                {/* Stacked Effects List (always shown when >1 effect or opened from +N overflow) */}
+                {(targetClip.effects.length > 1 || effectMenu.kind === 'overflow') && (
+                  <div
+                    style={{
+                      marginTop: 2,
+                      paddingTop: 5,
+                      borderTop: '1px solid #232938',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 3,
+                      maxHeight: 160,
+                      overflowY: 'auto',
+                    }}
+                  >
+                    <div
+                      style={{
+                        fontSize: 10,
+                        fontWeight: 700,
+                        color: '#7f899b',
+                        padding: '0 4px 2px',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 4,
+                      }}
+                    >
+                      <Sparkles size={10} color="#00d4e5" />
+                      <span>Klipteki Aktif Efektler ({targetClip.effects.length})</span>
+                    </div>
+                    {targetClip.effects.map((ef) => {
+                      const preset = EFFECT_PRESETS.find((p) => p.id === ef.id);
+                      return (
+                        <div
+                          key={ef.id}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 6,
+                            padding: '4px 6px',
+                            borderRadius: 6,
+                            background: '#1b1f2b',
+                            border: `1px solid ${(preset?.previewColor || '#00d4e5')}44`,
+                          }}
+                        >
+                          <span
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: 5,
+                              fontSize: 11,
+                              color: '#e6ebf2',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            <span>{preset?.icon || '✦'}</span>
+                            <span>{preset?.name || ef.name}</span>
+                          </span>
+                          <button
+                            type="button"
+                            title={`${preset?.name || ef.name} efektini kaldır`}
+                            onClick={() => {
+                              removeClipEffect(targetClip.id, ef.id);
+                              if (targetClip.effects.length <= 1 && !targetClip.filterId) {
+                                setEffectMenu(null);
+                              }
+                            }}
+                            style={{
+                              width: 18,
+                              height: 18,
+                              borderRadius: 4,
+                              border: 'none',
+                              background: 'rgba(255, 77, 109, 0.16)',
+                              color: '#ff8da1',
+                              cursor: 'pointer',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              flexShrink: 0,
+                            }}
+                          >
+                            <X size={11} />
+                          </button>
+                        </div>
+                      );
+                    })}
+                    {targetClip.filterId &&
+                      (() => {
+                        const flt = FILTER_PRESETS.find((f) => f.id === targetClip.filterId);
+                        return (
+                          <div
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: 6,
+                              padding: '4px 6px',
+                              borderRadius: 6,
+                              background: '#1b1f2b',
+                              border: '1px solid rgba(56, 189, 248, 0.35)',
+                            }}
+                          >
+                            <span style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, color: '#e6ebf2' }}>
+                              <span>🎨</span>
+                              <span>Filtre: {flt?.name || targetClip.filterId}</span>
+                            </span>
+                            <button
+                              type="button"
+                              title="Renk filtresini kaldır"
+                              onClick={() => {
+                                clearClipFilter(targetClip.id);
+                                if (targetClip.effects.length === 0) setEffectMenu(null);
+                              }}
+                              style={{
+                                width: 18,
+                                height: 18,
+                                borderRadius: 4,
+                                border: 'none',
+                                background: 'rgba(255, 77, 109, 0.16)',
+                                color: '#ff8da1',
+                                cursor: 'pointer',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                flexShrink: 0,
+                              }}
+                            >
+                              <X size={11} />
+                            </button>
+                          </div>
+                        );
+                      })()}
+                  </div>
+                )}
+
+                {/* Clear All Effects Button */}
+                {targetClip.effects.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearClipEffects(targetClip.id);
+                      setEffectMenu(null);
+                    }}
+                    style={{
+                      marginTop: 2,
+                      padding: '5px 8px',
+                      borderRadius: 6,
+                      border: '1px solid #2d3548',
+                      background: '#1b1f2b',
+                      color: '#fca5a5',
+                      fontSize: 11,
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      textAlign: 'center',
+                    }}
+                  >
+                    Tüm Efektleri Temizle ({targetClip.effects.length})
+                  </button>
+                )}
               </div>
             </>
           );

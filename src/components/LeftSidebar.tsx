@@ -56,6 +56,8 @@ export const LeftSidebar: React.FC = () => {
   const selectedClipId = useEditorStore((s) => s.selectedClipId);
   const clips = useEditorStore((s) => s.clips);
   const updateClip = useEditorStore((s) => s.updateClip);
+  const addClipEffect = useEditorStore((s) => s.addClipEffect);
+  const removeClipEffect = useEditorStore((s) => s.removeClipEffect);
   const notify = useEditorStore((s) => s.notify);
 
   const selectedClip = clips.find((c) => c.id === selectedClipId) || null;
@@ -238,22 +240,15 @@ export const LeftSidebar: React.FC = () => {
 
   const toggleEffectOnSelected = (effectId: string, name: string) => {
     if (!selectedClip) {
-      notify('Efekt uygulamak için zaman çizelgesinden bir klip seçin.', 'info');
+      notify('Efekt uygulamak için zaman çizelgesinden bir video veya görsel klip seçin.', 'info');
       return;
     }
-    updateClip(
-      selectedClip.id,
-      (c) => {
-        const exists = c.effects.some((e) => e.id === effectId);
-        return {
-          ...c,
-          effects: exists
-            ? c.effects.filter((e) => e.id !== effectId)
-            : [...c.effects, { id: effectId, name, intensity: 75 }],
-        };
-      },
-      true
-    );
+    const exists = selectedClip.effects.some((e) => e.id === effectId);
+    if (exists) {
+      removeClipEffect(selectedClip.id, effectId);
+    } else {
+      addClipEffect(selectedClip.id, effectId, name);
+    }
   };
 
   const applyTransitionToSelected = (id: string, name: string) => {
@@ -1028,8 +1023,20 @@ export const LeftSidebar: React.FC = () => {
         {/* EFFECTS TAB */}
         {leftTab === 'effects' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <div style={{ fontSize: 11, color: '#8f98a8' }}>
-              Seçili klibe efekt eklemek veya kaldırmak için tıklayın (tüm Pro efektler ücretsiz):
+            <div
+              style={{
+                background: 'rgba(0, 212, 229, 0.08)',
+                border: '1px solid rgba(0, 212, 229, 0.26)',
+                borderRadius: 8,
+                padding: '7px 9px',
+                fontSize: 10.5,
+                lineHeight: 1.4,
+                color: '#bfeff4',
+              }}
+            >
+              <strong style={{ color: '#00d4e5' }}>İpucu:</strong> Birden fazla efekt ekleyebilirsiniz! Seçili klibe{' '}
+              <strong>tıklayın</strong> veya efekti <strong>sürükleyip timeline&apos;daki videonun üzerine</strong>{' '}
+              bırakın. Kaldırmak için klibin üzerindeki efekt simgesine <strong>sağ tıklayın</strong>.
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
               {EFFECT_PRESETS.map((ef) => {
@@ -1037,27 +1044,63 @@ export const LeftSidebar: React.FC = () => {
                 return (
                   <button
                     key={ef.id}
+                    draggable
+                    onDragStart={(e) => {
+                      e.dataTransfer.setData(
+                        'application/x-cutforge-effect',
+                        JSON.stringify({ id: ef.id, name: ef.name })
+                      );
+                      e.dataTransfer.effectAllowed = 'copy';
+                    }}
                     onClick={() => toggleEffectOnSelected(ef.id, ef.name)}
+                    title={`${ef.name} — Eklemek/kaldırmak için tıkla veya zaman çizelgesindeki videoya sürükle`}
                     style={{
                       background: isActive ? 'rgba(0,212,229,0.16)' : '#1b1e25',
                       border: isActive ? '1px solid #00d4e5' : '1px solid #282d38',
                       borderRadius: 8,
-                      padding: 10,
-                      cursor: 'pointer',
+                      padding: 9,
+                      cursor: 'grab',
                       textAlign: 'left',
                       position: 'relative',
                       color: '#eef0f4',
                     }}
                   >
+                    {isActive && (
+                      <span
+                        style={{
+                          position: 'absolute',
+                          top: 6,
+                          right: 6,
+                          width: 16,
+                          height: 16,
+                          borderRadius: '50%',
+                          background: '#00d4e5',
+                          color: '#061217',
+                          fontSize: 10,
+                          fontWeight: 900,
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                      >
+                        ✓
+                      </span>
+                    )}
                     <div
                       style={{
                         height: 36,
                         borderRadius: 6,
                         background: `linear-gradient(135deg, ${ef.previewColor}55, #12141a)`,
-                        border: `1px solid ${ef.previewColor}66`,
+                        border: `1px solid ${ef.previewColor}77`,
                         marginBottom: 6,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        fontSize: 18,
                       }}
-                    />
+                    >
+                      {ef.icon}
+                    </div>
                     <div style={{ fontSize: 11, fontWeight: 600 }}>{ef.name}</div>
                     <div style={{ fontSize: 10, color: '#7a8394' }}>{ef.category}</div>
                   </button>

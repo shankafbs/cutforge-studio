@@ -165,7 +165,11 @@ interface EditorState {
   pasteClipAttributes: (clipIds?: string[]) => void;
   replaceClipMedia: (clipId: string, asset: MediaAsset) => void;
 
-  // Keyframes, Transitions & Captions Export
+  // Keyframes, Effects, Transitions & Captions Export
+  addClipEffect: (clipId: string, effectId: string, name: string) => void;
+  removeClipEffect: (clipId: string, effectId: string) => void;
+  clearClipEffects: (clipId: string) => void;
+  clearClipFilter: (clipId: string) => void;
   addOrUpdateKeyframe: (clipId: string) => void;
   removeKeyframe: (clipId: string, keyframeId: string) => void;
   clearKeyframes: (clipId: string) => void;
@@ -194,8 +198,8 @@ interface EditorState {
 
 const DEFAULT_TRACKS: TimelineTrack[] = [
   { id: 'track_text_1', name: 'Metin / Altyazı', type: 'text', muted: false, hidden: false, locked: false, height: 44 },
-  { id: 'track_video_2', name: 'Katman Video', type: 'video', muted: false, hidden: false, locked: false, height: 60 },
-  { id: 'track_video_1', name: 'Ana Video', type: 'video', muted: false, hidden: false, locked: false, height: 70 },
+  { id: 'track_video_2', name: 'Katman Video', type: 'video', muted: false, hidden: false, locked: false, height: 66 },
+  { id: 'track_video_1', name: 'Ana Video', type: 'video', muted: false, hidden: false, locked: false, height: 74 },
   { id: 'track_audio_1', name: 'Ses / Müzik', type: 'audio', muted: false, hidden: false, locked: false, height: 52 },
 ];
 
@@ -1567,6 +1571,64 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     set((s) => ({ markers: s.markers.filter((m) => m.id !== id) })),
 
   clearMarkers: () => set({ markers: [] }),
+
+  addClipEffect: (clipId, effectId, name) => {
+    const state = get();
+    const clip = state.clips.find((c) => c.id === clipId);
+    if (!clip) return;
+    if (clip.type !== 'video' && clip.type !== 'image') {
+      state.notify('Efektler yalnızca video veya görsel kliplere eklenebilir.', 'info');
+      return;
+    }
+    if (clip.effects.some((e) => e.id === effectId)) {
+      state.notify(`"${name}" efekti bu klipte zaten aktif.`, 'info');
+      return;
+    }
+    state.pushHistory();
+    set((s) => ({
+      clips: s.clips.map((c) =>
+        c.id === clipId ? { ...c, effects: [...c.effects, { id: effectId, name, intensity: 75 }] } : c
+      ),
+    }));
+    state.notify(`"${name}" efekti eklendi!`, 'success');
+  },
+
+  removeClipEffect: (clipId, effectId) => {
+    const state = get();
+    const clip = state.clips.find((c) => c.id === clipId);
+    if (!clip) return;
+    const target = clip.effects.find((e) => e.id === effectId);
+    if (!target) return;
+    state.pushHistory();
+    set((s) => ({
+      clips: s.clips.map((c) =>
+        c.id === clipId ? { ...c, effects: c.effects.filter((e) => e.id !== effectId) } : c
+      ),
+    }));
+    state.notify(`"${target.name}" efekti kaldırıldı.`, 'info');
+  },
+
+  clearClipEffects: (clipId) => {
+    const state = get();
+    const clip = state.clips.find((c) => c.id === clipId);
+    if (!clip || clip.effects.length === 0) return;
+    state.pushHistory();
+    set((s) => ({
+      clips: s.clips.map((c) => (c.id === clipId ? { ...c, effects: [] } : c)),
+    }));
+    state.notify('Klipteki tüm efektler kaldırıldı.', 'info');
+  },
+
+  clearClipFilter: (clipId) => {
+    const state = get();
+    const clip = state.clips.find((c) => c.id === clipId);
+    if (!clip || !clip.filterId) return;
+    state.pushHistory();
+    set((s) => ({
+      clips: s.clips.map((c) => (c.id === clipId ? { ...c, filterId: null } : c)),
+    }));
+    state.notify('Renk filtresi kaldırıldı.', 'info');
+  },
 
   addOrUpdateKeyframe: (clipId) => {
     const state = get();

@@ -570,6 +570,11 @@ export const VideoPreview: React.FC = () => {
           const hasGlitch = clip.effects.some((e) => e.id === 'glitch');
           const hasVhs = clip.effects.some((e) => e.id === 'vhs');
           const hasFilmGrain = clip.effects.some((e) => e.id === 'film_grain');
+          const hasFlash = clip.effects.some((e) => e.id === 'flash');
+          const hasBloom = clip.effects.some((e) => e.id === 'bloom');
+          const hasChromatic = clip.effects.some((e) => e.id === 'chromatic');
+          const hasVignetteDark = clip.effects.some((e) => e.id === 'vignette_dark');
+          const hasPixelate = clip.effects.some((e) => e.id === 'pixelate');
 
           if (hasShake) {
             effDx = Math.sin(time * 42) * 10;
@@ -722,12 +727,48 @@ export const VideoPreview: React.FC = () => {
                 octx.putImageData(imgData, 0, 0);
                 ctx.drawImage(off, -drawW / 2, -drawH / 2, drawW, drawH);
               }
+            } else if (hasPixelate) {
+              if (!offscreenRef.current) offscreenRef.current = document.createElement('canvas');
+              const off = offscreenRef.current;
+              const pw = Math.max(24, Math.min(72, Math.round(drawW / 14)));
+              const ph = Math.max(16, Math.min(72, Math.round(drawH / 14)));
+              off.width = pw;
+              off.height = ph;
+              const octx = off.getContext('2d');
+              if (octx) {
+                octx.imageSmoothingEnabled = true;
+                octx.drawImage(sourceDrawable, 0, 0, pw, ph);
+                const prevSmooth = ctx.imageSmoothingEnabled;
+                ctx.imageSmoothingEnabled = false;
+                ctx.drawImage(off, -drawW / 2, -drawH / 2, drawW, drawH);
+                ctx.imageSmoothingEnabled = prevSmooth;
+              } else {
+                ctx.drawImage(sourceDrawable, -drawW / 2, -drawH / 2, drawW, drawH);
+              }
             } else {
               ctx.drawImage(sourceDrawable, -drawW / 2, -drawH / 2, drawW, drawH);
             }
 
             ctx.filter = 'none';
 
+            if (hasBloom) {
+              ctx.save();
+              ctx.globalAlpha = 0.34;
+              ctx.globalCompositeOperation = 'screen';
+              ctx.filter = 'blur(12px) brightness(1.35) saturate(1.25)';
+              ctx.drawImage(sourceDrawable, -drawW / 2, -drawH / 2, drawW, drawH);
+              ctx.restore();
+            }
+            if (hasChromatic) {
+              ctx.save();
+              ctx.globalAlpha = 0.28;
+              ctx.globalCompositeOperation = 'screen';
+              ctx.filter = 'hue-rotate(-35deg) saturate(1.8)';
+              ctx.drawImage(sourceDrawable, -drawW / 2 - 6, -drawH / 2, drawW, drawH);
+              ctx.filter = 'hue-rotate(155deg) saturate(1.8)';
+              ctx.drawImage(sourceDrawable, -drawW / 2 + 6, -drawH / 2, drawW, drawH);
+              ctx.restore();
+            }
             if (hasGlitch) {
               ctx.save();
               ctx.globalAlpha = 0.35;
@@ -743,6 +784,16 @@ export const VideoPreview: React.FC = () => {
                 ctx.fillRect(-drawW / 2, y, drawW, 2);
               }
               ctx.restore();
+            }
+            if (hasFlash) {
+              const pulse = Math.pow(Math.max(0, Math.sin(time * 5.2)), 6);
+              if (pulse > 0.02) {
+                ctx.save();
+                ctx.globalCompositeOperation = 'screen';
+                ctx.fillStyle = `rgba(255, 255, 255, ${(pulse * 0.72).toFixed(2)})`;
+                ctx.fillRect(-drawW / 2, -drawH / 2, drawW, drawH);
+                ctx.restore();
+              }
             }
             if ((clip.adjustments.fade || 0) > 0) {
               ctx.save();
@@ -765,11 +816,11 @@ export const VideoPreview: React.FC = () => {
               }
               ctx.restore();
             }
-            if (clip.adjustments.vignette > 0) {
-              const vig = clip.adjustments.vignette / 100;
-              const grad = ctx.createRadialGradient(0, 0, drawW * 0.22, 0, 0, drawW * 0.72);
+            if (clip.adjustments.vignette > 0 || hasVignetteDark) {
+              const vig = Math.max(clip.adjustments.vignette / 100, hasVignetteDark ? 0.82 : 0);
+              const grad = ctx.createRadialGradient(0, 0, drawW * 0.2, 0, 0, drawW * 0.7);
               grad.addColorStop(0, 'rgba(0,0,0,0)');
-              grad.addColorStop(1, `rgba(0,0,0,${(vig * 0.88).toFixed(2)})`);
+              grad.addColorStop(1, `rgba(0,0,0,${(vig * 0.9).toFixed(2)})`);
               ctx.fillStyle = grad;
               ctx.fillRect(-drawW / 2, -drawH / 2, drawW, drawH);
             }

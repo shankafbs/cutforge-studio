@@ -350,22 +350,24 @@ export const FILTER_PRESETS: FilterPreset[] = [
 export interface EffectPreset {
   id: string;
   name: string;
+  shortName: string;
+  icon: string;
   category: string;
   badge?: string;
   previewColor: string;
 }
 
 export const EFFECT_PRESETS: EffectPreset[] = [
-  { id: 'glitch', name: 'RGB Glitch', category: 'Trend', badge: 'PRO', previewColor: '#ff006e' },
-  { id: 'vhs', name: 'VHS Kaset', category: 'Retro', previewColor: '#8338ec' },
-  { id: 'shake', name: 'Kamera Sarsıntısı', category: 'Aksiyon', badge: 'PRO', previewColor: '#fb5607' },
-  { id: 'zoom_pulse', name: 'Ritim Zoom', category: 'Müzik', previewColor: '#00bbf9' },
-  { id: 'flash', name: 'Flaş Patlaması', category: 'Geçiş', previewColor: '#fee440' },
-  { id: 'bloom', name: 'Rüya Parıltısı', category: 'Sinema', badge: 'PRO', previewColor: '#f15bb5' },
-  { id: 'chromatic', name: 'Kromatik Sapma', category: 'Trend', previewColor: '#00f5d4' },
-  { id: 'film_grain', name: 'Film Greni', category: 'Sinema', previewColor: '#6c757d' },
-  { id: 'vignette_dark', name: 'Sinematik Vinyet', category: 'Sinema', previewColor: '#212529' },
-  { id: 'pixelate', name: '8-Bit Mozaik', category: 'Eğlence', previewColor: '#3a86ff' },
+  { id: 'glitch', name: 'RGB Glitch', shortName: 'Glitch', icon: '⚡', category: 'Trend', badge: 'PRO', previewColor: '#ff006e' },
+  { id: 'vhs', name: 'VHS Kaset', shortName: 'VHS', icon: '📼', category: 'Retro', previewColor: '#8338ec' },
+  { id: 'shake', name: 'Kamera Sarsıntısı', shortName: 'Sarsıntı', icon: '📳', category: 'Aksiyon', badge: 'PRO', previewColor: '#fb5607' },
+  { id: 'zoom_pulse', name: 'Ritim Zoom', shortName: 'Zoom', icon: '🎯', category: 'Müzik', previewColor: '#00bbf9' },
+  { id: 'flash', name: 'Flaş Patlaması', shortName: 'Flaş', icon: '✦', category: 'Geçiş', previewColor: '#eab308' },
+  { id: 'bloom', name: 'Rüya Parıltısı', shortName: 'Parıltı', icon: '🌸', category: 'Sinema', badge: 'PRO', previewColor: '#f15bb5' },
+  { id: 'chromatic', name: 'Kromatik Sapma', shortName: 'RGB', icon: '🌈', category: 'Trend', previewColor: '#00d4b8' },
+  { id: 'film_grain', name: 'Film Greni', shortName: 'Gren', icon: '🎞', category: 'Sinema', previewColor: '#94a3b8' },
+  { id: 'vignette_dark', name: 'Sinematik Vinyet', shortName: 'Vinyet', icon: '◉', category: 'Sinema', previewColor: '#64748b' },
+  { id: 'pixelate', name: '8-Bit Mozaik', shortName: 'Mozaik', icon: '▦', category: 'Eğlence', previewColor: '#3a86ff' },
 ];
 
 export interface TransitionPreset {
