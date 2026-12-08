@@ -139,12 +139,14 @@ export const Timeline: React.FC = () => {
   const toggleTrackMute = useEditorStore((s) => s.toggleTrackMute);
   const toggleTrackHidden = useEditorStore((s) => s.toggleTrackHidden);
   const toggleTrackLock = useEditorStore((s) => s.toggleTrackLock);
+  const removeTrack = useEditorStore((s) => s.removeTrack);
   const splitClipAtPlayhead = useEditorStore((s) => s.splitClipAtPlayhead);
   const splitClipAtTime = useEditorStore((s) => s.splitClipAtTime);
   const trimStartToPlayhead = useEditorStore((s) => s.trimStartToPlayhead);
   const trimEndToPlayhead = useEditorStore((s) => s.trimEndToPlayhead);
   const deleteClips = useEditorStore((s) => s.deleteClips);
   const duplicateClip = useEditorStore((s) => s.duplicateClip);
+  const moveClipToNewAudioTrack = useEditorStore((s) => s.moveClipToNewAudioTrack);
   const moveClipsBatch = useEditorStore((s) => s.moveClipsBatch);
   const compactTrackGaps = useEditorStore((s) => s.compactTrackGaps);
   const trimClipLeft = useEditorStore((s) => s.trimClipLeft);
@@ -193,6 +195,19 @@ export const Timeline: React.FC = () => {
   const [isDraggingTransition, setIsDraggingTransition] = useState(false);
   const [dragOverSeamKey, setDragOverSeamKey] = useState<string | null>(null);
   const [dragOverEffectClipId, setDragOverEffectClipId] = useState<string | null>(null);
+  const [dragOverNewAudioZone, setDragOverNewAudioZone] = useState(false);
+  const [pendingNewAudioDrop, setPendingNewAudioDrop] = useState<{
+    clipId: string;
+    startTime: number;
+    duration: number;
+    name: string;
+  } | null>(null);
+  const pendingNewAudioDropRef = useRef<{
+    clipId: string;
+    startTime: number;
+    duration: number;
+    name: string;
+  } | null>(null);
   const [scrollMetrics, setScrollMetrics] = useState<{
     scrollLeft: number;
     scrollWidth: number;
@@ -264,6 +279,7 @@ export const Timeline: React.FC = () => {
       setIsDraggingTransition(false);
       setDragOverSeamKey(null);
       setDragOverEffectClipId(null);
+      setDragOverNewAudioZone(false);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -395,12 +411,16 @@ export const Timeline: React.FC = () => {
         setSnapGuideTime(guide);
         const delta = finalStart - primaryInit;
 
-        // Detect compatible target track when dragging a single clip
+        // Detect compatible target track OR downward drag past last track to spawn a new audio track!
         let targetTrackId: string | undefined;
+        let wantsNewAudioTrack = false;
         if (movingIds.size === 1 && scrollRef.current && primaryClip) {
           const rect = scrollRef.current.getBoundingClientRect();
           const relY = e.clientY - rect.top + scrollRef.current.scrollTop - RULER_H;
-          if (relY >= 0) {
+          const totalTracksH = tracks.reduce((sum, tr) => sum + tr.height, 0);
+          if (primaryClip.type === 'audio' && relY >= totalTracksH - 4) {
+            wantsNewAudioTrack = true;
+          } else if (relY >= 0) {
             let accY = 0;
             for (const tr of tracks) {
               if (relY >= accY && relY < accY + tr.height && !tr.locked) {
@@ -415,6 +435,28 @@ export const Timeline: React.FC = () => {
               accY += tr.height;
             }
           }
+        }
+
+        if (wantsNewAudioTrack && primaryClip) {
+          const nextPending = {
+            clipId: primaryClip.id,
+            startTime: Math.max(0, finalStart),
+            duration: primaryClip.duration,
+            name: primaryClip.name,
+          };
+          pendingNewAudioDropRef.current = nextPending;
+          setPendingNewAudioDrop(nextPending);
+          setDragTooltip({
+            x: e.clientX,
+            y: e.clientY - 34,
+            text: `↓ Yeni Ses Katmanı • ${formatTimecode(nextPending.startTime, fps)}`,
+          });
+          return;
+        }
+
+        if (pendingNewAudioDropRef.current) {
+          pendingNewAudioDropRef.current = null;
+          setPendingNewAudioDrop(null);
         }
 
         moveClipsBatch(
@@ -511,19 +553,46 @@ export const Timeline: React.FC = () => {
         }
       }
 
-      // Auto-close gaps when Ripple Mode (Otomatik Boşluk Kapatma) is enabled after trim or move!
-      const liveState = useEditorStore.getState();
-      if (
-        liveState.rippleMode &&
-        (dragState.mode === 'move' || dragState.mode === 'trim-left' || dragState.mode === 'trim-right') &&
-        dragState.clipId
-      ) {
-        const updatedClip = liveState.clips.find((c) => c.id === dragState.clipId);
-        const tracksToCompact = new Set<string>();
-        if (dragState.initialTrackId) tracksToCompact.add(dragState.initialTrackId);
-        if (updatedClip?.trackId) tracksToCompact.add(updatedClip.trackId);
-        for (const tid of tracksToCompact) {
-          compactTrackGaps(tid, false);
+      // If an audio clip was dragged down below the last track, create a brand-new audio track and place it there!
+      const pendingAudio = pendingNewAudioDropRef.current;
+      if (dragState.mode === 'move' && pendingAudio) {
+        pendingNewAudioDropRef.current = null;
+        setPendingNewAudioDrop(null);
+        // First restore static clips on original track if any shifted earlier in the drag
+        if (dragState.initialTrackSnapshot) {
+          const snap = dragState.initialTrackSnapshot;
+          useEditorStore.setState((s) => ({
+            clips: s.clips.map((c) =>
+              c.id !== pendingAudio.clipId && snap[c.id]
+                ? { ...c, startTime: snap[c.id].startTime, trackId: snap[c.id].trackId }
+                : c
+            ),
+          }));
+        }
+        moveClipToNewAudioTrack(pendingAudio.clipId, pendingAudio.startTime, false);
+        if (useEditorStore.getState().rippleMode && dragState.initialTrackId) {
+          compactTrackGaps(dragState.initialTrackId, false);
+        }
+        requestAnimationFrame(() => {
+          if (scrollRef.current) {
+            scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+          }
+        });
+      } else {
+        // Auto-close gaps when Ripple Mode (Otomatik Boşluk Kapatma) is enabled after trim or move!
+        const liveState = useEditorStore.getState();
+        if (
+          liveState.rippleMode &&
+          (dragState.mode === 'move' || dragState.mode === 'trim-left' || dragState.mode === 'trim-right') &&
+          dragState.clipId
+        ) {
+          const updatedClip = liveState.clips.find((c) => c.id === dragState.clipId);
+          const tracksToCompact = new Set<string>();
+          if (dragState.initialTrackId) tracksToCompact.add(dragState.initialTrackId);
+          if (updatedClip?.trackId) tracksToCompact.add(updatedClip.trackId);
+          for (const tid of tracksToCompact) {
+            compactTrackGaps(tid, false);
+          }
         }
       }
 
@@ -539,7 +608,7 @@ export const Timeline: React.FC = () => {
       window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('mouseup', handleMouseUp);
     };
-  }, [dragState, zoom, tracks, clips, fps, marquee, getSnapTime, moveClipsBatch, compactTrackGaps, trimClipLeft, trimClipRight, setCurrentTime, setSelectedClipIds, scrollTimelineTo]);
+  }, [dragState, zoom, tracks, clips, fps, marquee, getSnapTime, moveClipsBatch, moveClipToNewAudioTrack, compactTrackGaps, trimClipLeft, trimClipRight, setCurrentTime, setSelectedClipIds, scrollTimelineTo]);
 
   const startScrubAtEvent = (e: React.MouseEvent) => {
     if (!scrollRef.current) return;
@@ -756,6 +825,78 @@ export const Timeline: React.FC = () => {
     const rawDropTime = Math.max(0, (e.clientX - rect.left + scrollRef.current.scrollLeft) / zoom);
     const dropTime = getSnapTime(rawDropTime, new Set()).time;
     addAssetToTimeline(asset, dropTime, compat ? trackId : undefined);
+  };
+
+  // CapCut-style bottom drop lane: dropping an audio asset or SFX here ALWAYS creates a fresh audio track row below!
+  const handleNewAudioZoneDrop = async (e: React.DragEvent<HTMLDivElement>) => {
+    setDragOverNewAudioZone(false);
+    if (!scrollRef.current) return;
+    const rect = scrollRef.current.getBoundingClientRect();
+    const rawDropTime = Math.max(0, (e.clientX - rect.left + scrollRef.current.scrollLeft) / zoom);
+    const dropTime = getSnapTime(rawDropTime, new Set()).time;
+
+    const sfxId = e.dataTransfer.getData('application/x-cutforge-sfx');
+    if (sfxId) {
+      e.preventDefault();
+      e.stopPropagation();
+      const preset = SFX_LIBRARY.find((p) => p.id === sfxId);
+      if (!preset) return;
+      const existing = useEditorStore.getState().mediaAssets.find((a) => a.id === `sfx_${preset.id}`);
+      if (existing) {
+        addAssetToTimeline(existing, dropTime, '__NEW_AUDIO_TRACK__');
+        requestAnimationFrame(() => {
+          if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+        });
+        return;
+      }
+      try {
+        if (window.cutforge?.materializeSfx) {
+          const probed = await window.cutforge.materializeSfx(preset.id);
+          const asset = { id: `sfx_${preset.id}`, ...probed };
+          addMediaAssets([asset]);
+          addAssetToTimeline(asset, dropTime, '__NEW_AUDIO_TRACK__');
+        } else {
+          const gen = synthesizeSfxWav(preset.id, 44100);
+          const copy = new Uint8Array(gen.wavBytes.byteLength);
+          copy.set(gen.wavBytes);
+          const url = URL.createObjectURL(new Blob([copy.buffer], { type: 'audio/wav' }));
+          const asset = {
+            id: `sfx_${preset.id}`,
+            name: preset.name,
+            type: 'audio' as const,
+            filePath: `${preset.id}.wav`,
+            url,
+            duration: gen.duration,
+            size: copy.byteLength,
+            hasAudio: true,
+            waveform: gen.waveform,
+          };
+          addMediaAssets([asset]);
+          addAssetToTimeline(asset, dropTime, '__NEW_AUDIO_TRACK__');
+        }
+        requestAnimationFrame(() => {
+          if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+        });
+      } catch (err) {
+        notify(`Ses efekti eklenemedi: ${String(err)}`, 'error');
+      }
+      return;
+    }
+
+    const assetId = e.dataTransfer.getData('application/x-cutforge-asset');
+    if (!assetId) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const asset = mediaAssets.find((a) => a.id === assetId);
+    if (!asset) return;
+    if (asset.type === 'audio') {
+      addAssetToTimeline(asset, dropTime, '__NEW_AUDIO_TRACK__');
+      requestAnimationFrame(() => {
+        if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+      });
+    } else {
+      addAssetToTimeline(asset, dropTime);
+    }
   };
 
   // Ruler ticks
@@ -1168,9 +1309,57 @@ export const Timeline: React.FC = () => {
                   >
                     {track.locked ? <Lock size={12} color="#f59e0b" /> : <Unlock size={12} />}
                   </button>
+                  {track.id !== 'track_video_1' &&
+                    track.id !== 'track_audio_1' &&
+                    track.id !== 'track_text_1' &&
+                    !clips.some((c) => c.trackId === track.id) && (
+                      <button
+                        className="btn-icon"
+                        style={{ width: 18, height: 20, color: '#7f899b' }}
+                        title="Boş katmanı kaldır"
+                        onClick={() => removeTrack(track.id)}
+                      >
+                        <X size={11} />
+                      </button>
+                    )}
                 </div>
               </div>
             ))}
+
+            {/* Aligned Bottom + Yeni Ses Katmanı Header Row */}
+            <button
+              type="button"
+              onClick={() => {
+                addTrack('audio');
+                requestAnimationFrame(() => {
+                  if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+                });
+              }}
+              title="Yeni ses katmanı oluştur (veya bir ses dosyasını alt satıra sürükleyip bırakın)"
+              style={{
+                width: '100%',
+                height: 46,
+                border: 'none',
+                borderBottom: '1px dashed #222a36',
+                background:
+                  dragOverNewAudioZone || pendingNewAudioDrop
+                    ? 'rgba(16, 185, 129, 0.16)'
+                    : 'rgba(16, 185, 129, 0.03)',
+                color: dragOverNewAudioZone || pendingNewAudioDrop ? '#34d399' : '#6c798c',
+                padding: '0 10px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                fontSize: 10.5,
+                fontWeight: 700,
+                cursor: 'pointer',
+                textAlign: 'left',
+                transition: 'background 0.12s, color 0.12s',
+              }}
+            >
+              <Plus size={12} color="#10b981" />
+              <span>Yeni Ses Katmanı</span>
+            </button>
           </div>
         </div>
 
@@ -2318,6 +2507,86 @@ export const Timeline: React.FC = () => {
                 </div>
               );
             })}
+
+            {/* CapCut-Style Bottom Audio Drop Lane: Drag Any Audio File / SFX / Audio Clip Here to Spawn a New Audio Track! */}
+            <div
+              onDragOver={(e) => {
+                const types = Array.from(e.dataTransfer.types || []);
+                if (
+                  types.includes('application/x-cutforge-audio-asset') ||
+                  types.includes('application/x-cutforge-sfx') ||
+                  types.includes('application/x-cutforge-asset')
+                ) {
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = 'copy';
+                  if (!dragOverNewAudioZone) setDragOverNewAudioZone(true);
+                }
+              }}
+              onDragLeave={() => {
+                if (dragOverNewAudioZone) setDragOverNewAudioZone(false);
+              }}
+              onDrop={handleNewAudioZoneDrop}
+              style={{
+                height: 46,
+                position: 'relative',
+                borderBottom:
+                  dragOverNewAudioZone || pendingNewAudioDrop
+                    ? '1.5px dashed #10b981'
+                    : '1px dashed #1d2430',
+                background:
+                  dragOverNewAudioZone || pendingNewAudioDrop
+                    ? 'rgba(16, 185, 129, 0.14)'
+                    : 'rgba(16, 185, 129, 0.02)',
+                display: 'flex',
+                alignItems: 'center',
+                paddingLeft: 14,
+                transition: 'background 0.12s, border-color 0.12s',
+              }}
+            >
+              {!pendingNewAudioDrop && (
+                <span
+                  style={{
+                    fontSize: 10.5,
+                    fontWeight: 600,
+                    color: dragOverNewAudioZone ? '#34d399' : '#4f5b6e',
+                    pointerEvents: 'none',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  {dragOverNewAudioZone
+                    ? '↓ Bırakın: Yeni ses katmanı otomatik oluşturulacak'
+                    : '↓ Yeni ses katmanı (Ses 2, Ses 3...) açmak için ses dosyasını veya klibi bu satıra sürükleyin'}
+                </span>
+              )}
+
+              {pendingNewAudioDrop && (
+                <div
+                  style={{
+                    position: 'absolute',
+                    left: pendingNewAudioDrop.startTime * zoom,
+                    top: 5,
+                    width: Math.max(24, pendingNewAudioDrop.duration * zoom),
+                    height: 36,
+                    borderRadius: 8,
+                    border: '2px dashed #34d399',
+                    background: 'rgba(16, 185, 129, 0.34)',
+                    boxShadow: '0 0 14px rgba(16, 185, 129, 0.45)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    padding: '0 10px',
+                    fontSize: 11,
+                    fontWeight: 700,
+                    color: '#ecfdf5',
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    pointerEvents: 'none',
+                  }}
+                >
+                  + Yeni Ses Katmanı: {pendingNewAudioDrop.name}
+                </div>
+              )}
+            </div>
 
             {/* Hover Ghost Line (CapCut Web style) */}
             {hoverTime !== null && !dragState && (

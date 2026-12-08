@@ -538,6 +538,9 @@ export const LeftSidebar: React.FC = () => {
                           draggable
                           onDragStart={(e) => {
                             e.dataTransfer.setData('application/x-cutforge-asset', asset.id);
+                            if (asset.type === 'audio') {
+                              e.dataTransfer.setData('application/x-cutforge-audio-asset', '1');
+                            }
                             e.dataTransfer.effectAllowed = 'copy';
                           }}
                           onDoubleClick={() => addAssetToTimeline(asset)}

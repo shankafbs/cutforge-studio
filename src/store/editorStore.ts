@@ -115,6 +115,7 @@ interface EditorState {
 
   // Tracks
   addTrack: (type: TimelineTrack['type']) => string;
+  removeTrack: (trackId: string) => void;
   toggleTrackMute: (trackId: string) => void;
   toggleTrackHidden: (trackId: string) => void;
   toggleTrackLock: (trackId: string) => void;
@@ -131,6 +132,7 @@ interface EditorState {
   applyTextStyleToAllCaptions: (sourceClipId: string) => void;
   updateClip: (clipId: string, updater: (clip: TimelineClip) => TimelineClip, recordHistory?: boolean) => void;
   moveClip: (clipId: string, newStartTime: number, newTrackId?: string) => void;
+  moveClipToNewAudioTrack: (clipId: string, newStartTime: number, recordHistory?: boolean) => string | null;
   moveClipsBatch: (
     initialStarts: Record<string, number>,
     deltaTime: number,
@@ -348,6 +350,23 @@ function compactTrackClips(
   };
 }
 
+function hasOverlapOnTrack(
+  clips: TimelineClip[],
+  trackId: string,
+  startTime: number,
+  duration: number,
+  excludeId?: string
+): boolean {
+  const endTime = startTime + duration;
+  return clips.some(
+    (c) =>
+      c.trackId === trackId &&
+      c.id !== excludeId &&
+      c.startTime < endTime - 0.02 &&
+      c.startTime + c.duration > startTime + 0.02
+  );
+}
+
 export const useEditorStore = create<EditorState>((set, get) => ({
   projectName: 'Adsız Proje',
   aspectRatio: ASPECT_RATIOS[0],
@@ -552,12 +571,30 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       muted: false,
       hidden: false,
       locked: false,
-      height: type === 'video' ? 62 : 48,
+      height: type === 'video' ? 66 : type === 'audio' ? 52 : 44,
     };
     set((state) => ({
       tracks: type === 'audio' ? [...state.tracks, newTrack] : [newTrack, ...state.tracks],
     }));
     return id;
+  },
+
+  removeTrack: (trackId) => {
+    const state = get();
+    const tr = state.tracks.find((t) => t.id === trackId);
+    if (!tr) return;
+    if (tr.id === 'track_video_1' || tr.id === 'track_audio_1' || tr.id === 'track_text_1') return;
+    const sameTypeCount = state.tracks.filter((t) => t.type === tr.type).length;
+    if (sameTypeCount <= 1) return;
+    if (state.clips.some((c) => c.trackId === trackId)) {
+      state.notify('Katmanı silmek için önce içindeki klipleri taşıyın veya silin.', 'info');
+      return;
+    }
+    state.pushHistory();
+    set((s) => ({
+      tracks: s.tracks.filter((t) => t.id !== trackId),
+    }));
+    state.notify(`"${tr.name}" kaldırıldı.`, 'info');
   },
 
   toggleTrackMute: (trackId) =>
@@ -579,14 +616,47 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const state = get();
     state.pushHistory();
     const targetTrackType: TimelineTrack['type'] = asset.type === 'audio' ? 'audio' : 'video';
-    let targetTrack = trackId
-      ? state.tracks.find((t) => t.id === trackId)
-      : state.tracks.find((t) => t.id === (targetTrackType === 'audio' ? 'track_audio_1' : 'track_video_1')) ||
-        state.tracks.find((t) => t.type === targetTrackType);
+    const duration = asset.type === 'image' ? 5 : Math.max(0.5, asset.duration || 5);
+    const createTrackWithoutHistory = (type: TimelineTrack['type']): TimelineTrack => {
+      const id = createId(`track_${type}`);
+      const labels: Record<TimelineTrack['type'], string> = {
+        video: 'Video Katmanı',
+        audio: 'Ses Katmanı',
+        text: 'Metin Katmanı',
+        effect: 'Efekt Katmanı',
+      };
+      const curTracks = get().tracks;
+      const count = curTracks.filter((t) => t.type === type).length + 1;
+      const newTrack: TimelineTrack = {
+        id,
+        name: `${labels[type]} ${count}`,
+        type,
+        muted: false,
+        hidden: false,
+        locked: false,
+        height: type === 'video' ? 66 : type === 'audio' ? 52 : 44,
+      };
+      set((s) => ({
+        tracks: type === 'audio' ? [...s.tracks, newTrack] : [newTrack, ...s.tracks],
+      }));
+      return newTrack;
+    };
 
-    if (!targetTrack) {
-      const newId = state.addTrack(targetTrackType);
-      targetTrack = get().tracks.find((t) => t.id === newId)!;
+    let targetTrack: TimelineTrack | undefined;
+    let createdNewAudioTrackName: string | null = null;
+
+    if (asset.type === 'audio' && trackId === '__NEW_AUDIO_TRACK__') {
+      targetTrack = createTrackWithoutHistory('audio');
+      createdNewAudioTrackName = targetTrack.name;
+    } else {
+      targetTrack = trackId
+        ? state.tracks.find((t) => t.id === trackId)
+        : state.tracks.find((t) => t.id === (targetTrackType === 'audio' ? 'track_audio_1' : 'track_video_1')) ||
+          state.tracks.find((t) => t.type === targetTrackType);
+
+      if (!targetTrack) {
+        targetTrack = createTrackWithoutHistory(targetTrackType);
+      }
     }
 
     const trackClips = get().clips.filter((c) => c.trackId === targetTrack!.id);
@@ -595,7 +665,30 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         ? Math.max(0, startTime)
         : trackClips.reduce((max, c) => Math.max(max, c.startTime + c.duration), 0);
 
-    const duration = asset.type === 'image' ? 5 : Math.max(0.5, asset.duration || 5);
+    // CapCut-style multi-layer audio: if an audio file/SFX is dropped onto an occupied timestamp,
+    // automatically find the next free lower audio track or create a new audio track so overlapping sounds stay organized!
+    if (
+      asset.type === 'audio' &&
+      startTime !== undefined &&
+      trackId !== '__NEW_AUDIO_TRACK__' &&
+      hasOverlapOnTrack(get().clips, targetTrack.id, defaultStart, duration)
+    ) {
+      const allAudioTracks = get().tracks.filter((t) => t.type === 'audio' && !t.locked);
+      const startIdx = Math.max(0, allAudioTracks.findIndex((t) => t.id === targetTrack!.id));
+      let freeTrack: TimelineTrack | undefined;
+      for (let i = startIdx + 1; i < allAudioTracks.length; i++) {
+        if (!hasOverlapOnTrack(get().clips, allAudioTracks[i].id, defaultStart, duration)) {
+          freeTrack = allAudioTracks[i];
+          break;
+        }
+      }
+      if (!freeTrack) {
+        freeTrack = createTrackWithoutHistory('audio');
+        createdNewAudioTrackName = freeTrack.name;
+      }
+      targetTrack = freeTrack;
+    }
+
     const clip = createBaseClip({
       id: createId('clip'),
       trackId: targetTrack.id,
@@ -620,6 +713,10 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         inspectorTab: asset.type === 'audio' ? 'audio' : 'video',
       };
     });
+
+    if (createdNewAudioTrackName) {
+      get().notify(`${createdNewAudioTrackName} otomatik oluşturuldu!`, 'success');
+    }
   },
 
   addTextClip: (textPartial, startTime, duration = 4, name) => {
@@ -785,6 +882,42 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         clips: resolveTrackNoOverlap(moved, destTrackId, new Set([clipId])),
       };
     });
+  },
+
+  moveClipToNewAudioTrack: (clipId, newStartTime, recordHistory = false) => {
+    const state = get();
+    const clip = state.clips.find((c) => c.id === clipId);
+    if (!clip || clip.type !== 'audio') return null;
+
+    if (recordHistory) state.pushHistory();
+
+    const audioCount = state.tracks.filter((t) => t.type === 'audio').length + 1;
+    const newTrackId = createId('track_audio');
+    const newTrack: TimelineTrack = {
+      id: newTrackId,
+      name: `Ses Katmanı ${audioCount}`,
+      type: 'audio',
+      muted: false,
+      hidden: false,
+      locked: false,
+      height: 52,
+    };
+
+    set((s) => ({
+      tracks: [...s.tracks, newTrack],
+      clips: s.clips.map((c) =>
+        c.id === clipId
+          ? {
+              ...c,
+              trackId: newTrackId,
+              startTime: Math.max(0, Number(newStartTime.toFixed(4))),
+            }
+          : c
+      ),
+    }));
+
+    get().notify(`${newTrack.name} oluşturuldu!`, 'success');
+    return newTrackId;
   },
 
   moveClipsBatch: (initialStarts, deltaTime, primaryClipId, newTrackId, initialTrackSnapshot) => {
@@ -1337,10 +1470,22 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }
 
     state.pushHistory();
-    let audioTrack = state.tracks.find((t) => t.type === 'audio');
+    let audioTrack = state.tracks.find(
+      (t) => t.type === 'audio' && !t.locked && !hasOverlapOnTrack(state.clips, t.id, clip.startTime, clip.duration)
+    );
     if (!audioTrack) {
-      const tid = state.addTrack('audio');
-      audioTrack = get().tracks.find((t) => t.id === tid)!;
+      const count = get().tracks.filter((t) => t.type === 'audio').length + 1;
+      const newTrack: TimelineTrack = {
+        id: createId('track_audio'),
+        name: `Ses Katmanı ${count}`,
+        type: 'audio',
+        muted: false,
+        hidden: false,
+        locked: false,
+        height: 52,
+      };
+      set((s) => ({ tracks: [...s.tracks, newTrack] }));
+      audioTrack = newTrack;
     }
 
     const audioClip: TimelineClip = createBaseClip({
@@ -1393,10 +1538,22 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
     let extraAudioClip: TimelineClip | null = null;
     if (!hasExtractedCopy) {
-      let audioTrack = state.tracks.find((t) => t.type === 'audio');
+      let audioTrack = state.tracks.find(
+        (t) => t.type === 'audio' && !t.locked && !hasOverlapOnTrack(state.clips, t.id, clip.startTime, clip.duration)
+      );
       if (!audioTrack) {
-        const tid = state.addTrack('audio');
-        audioTrack = get().tracks.find((t) => t.id === tid)!;
+        const count = get().tracks.filter((t) => t.type === 'audio').length + 1;
+        const newTrack: TimelineTrack = {
+          id: createId('track_audio'),
+          name: `Ses Katmanı ${count}`,
+          type: 'audio',
+          muted: false,
+          hidden: false,
+          locked: false,
+          height: 52,
+        };
+        set((s) => ({ tracks: [...s.tracks, newTrack] }));
+        audioTrack = newTrack;
       }
       extraAudioClip = createBaseClip({
         id: createId('aud'),
