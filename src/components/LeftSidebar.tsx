@@ -80,6 +80,16 @@ export const LeftSidebar: React.FC = () => {
   const [transitionDuration, setTransitionDuration] = useState<number>(0.7);
   const [lastTransitionId, setLastTransitionId] = useState<string>('fade');
 
+  const contentScrollRef = useRef<HTMLDivElement | null>(null);
+  const prevMediaCountRef = useRef<number>(mediaAssets.length);
+
+  useEffect(() => {
+    if (mediaAssets.length > prevMediaCountRef.current && leftTab === 'media' && contentScrollRef.current) {
+      contentScrollRef.current.scrollTop = 0;
+    }
+    prevMediaCountRef.current = mediaAssets.length;
+  }, [mediaAssets.length, leftTab]);
+
   useEffect(() => {
     return () => {
       if (previewAudioRef.current) {
@@ -359,7 +369,7 @@ export const LeftSidebar: React.FC = () => {
       </div>
 
       {/* Tab Content Area */}
-      <div style={{ flex: 1, overflowY: 'auto', padding: 10, minHeight: 0 }}>
+      <div ref={contentScrollRef} style={{ flex: 1, overflowY: 'auto', padding: 10, minHeight: 0 }}>
         {/* MEDIA TAB */}
         {leftTab === 'media' &&
           (() => {

@@ -536,7 +536,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   addMediaAssets: (assets) =>
     set((state) => ({
-      mediaAssets: [...state.mediaAssets, ...assets],
+      mediaAssets: [...assets, ...state.mediaAssets],
     })),
 
   updateMediaAssetThumbnails: (assetId, thumbnails) =>
@@ -573,9 +573,20 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       locked: false,
       height: type === 'video' ? 66 : type === 'audio' ? 52 : 44,
     };
-    set((state) => ({
-      tracks: type === 'audio' ? [...state.tracks, newTrack] : [newTrack, ...state.tracks],
-    }));
+    set((state) => {
+      if (type === 'audio') {
+        return { tracks: [...state.tracks, newTrack] };
+      }
+      if (type === 'video') {
+        const firstVideoIdx = state.tracks.findIndex((t) => t.type === 'video');
+        if (firstVideoIdx >= 0) {
+          const next = [...state.tracks];
+          next.splice(firstVideoIdx, 0, newTrack);
+          return { tracks: next };
+        }
+      }
+      return { tracks: [newTrack, ...state.tracks] };
+    });
     return id;
   },
 
