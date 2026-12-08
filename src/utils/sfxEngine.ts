@@ -1,10 +1,13 @@
+import realSfxCatalog from './realSfxCatalog.json';
+
 export type SfxCategory =
   | 'all'
   | 'cinematic'
+  | 'music'
   | 'weapons'
-  | 'vehicles'
+  | 'transitions'
   | 'film'
-  | 'transitions';
+  | 'social';
 
 export interface SfxPreset {
   id: string;
@@ -13,62 +16,23 @@ export interface SfxPreset {
   duration: number;
   tags: string;
   badge?: string;
+  isMusic?: boolean;
+  maxSeconds?: number;
+  license?: string;
+  sourceUrl: string;
 }
 
 export const SFX_CATEGORIES: { id: SfxCategory; label: string }[] = [
   { id: 'all', label: 'Tümü' },
   { id: 'cinematic', label: 'Sinematik & Fragman' },
-  { id: 'weapons', label: 'Silah & Kavga' },
-  { id: 'vehicles', label: 'Araç & Motor' },
-  { id: 'film', label: 'Film & Dizi' },
-  { id: 'transitions', label: 'Geçiş & Sosyal' },
+  { id: 'music', label: 'Müzikler (CC0)' },
+  { id: 'weapons', label: 'Silah & Aksiyon' },
+  { id: 'transitions', label: 'Whoosh & Glitch' },
+  { id: 'film', label: 'Film & Atmosfer' },
+  { id: 'social', label: 'Sosyal & Komedi' },
 ];
 
-export const SFX_LIBRARY: SfxPreset[] = [
-  // Sinematik & Fragman
-  { id: 'cinematic_boom', name: 'Sinematik Boom (Braam)', category: 'cinematic', duration: 3.4, tags: 'boom braam fragman bass darbe sinema', badge: 'POPÜLER' },
-  { id: 'cinematic_ending', name: 'Sinematik Bitiş (Final Hit)', category: 'cinematic', duration: 4.0, tags: 'ending bitis final kapanis fragman', badge: 'PRO' },
-  { id: 'trailer_riser', name: 'Fragman Yükseliş (Riser)', category: 'cinematic', duration: 3.6, tags: 'riser yukselis gerilim fragman gecis' },
-  { id: 'trailer_tension_drone', name: 'Karanlık Gerilim Drone', category: 'cinematic', duration: 6.0, tags: 'gerilim drone korku dizi atmosfer' },
-  { id: 'epic_trailer_music', name: 'Epik Fragman Müziği', category: 'cinematic', duration: 8.0, tags: 'fragman muzik epik davul aksiyon', badge: 'MÜZİK' },
-  { id: 'action_trailer_beat', name: 'Aksiyon Fragman Ritmi', category: 'cinematic', duration: 8.0, tags: 'aksiyon ritim davul taiko fragman muzik', badge: 'MÜZİK' },
-  { id: 'drama_series_piano', name: 'Dizi Dramatik Piyano & Pad', category: 'cinematic', duration: 8.0, tags: 'dizi dramatik piyano duygusal fon muzik', badge: 'MÜZİK' },
-  { id: 'reverse_cymbal', name: 'Ters Zil Yükseliş', category: 'cinematic', duration: 2.2, tags: 'ters zil cymbal gecis yukselis' },
-
-  // Silah & Kavga
-  { id: 'pistol_shot', name: 'Tabanca Atışı (9mm)', category: 'weapons', duration: 1.4, tags: 'silah tabanca ates mermi aksiyon', badge: 'POPÜLER' },
-  { id: 'shotgun_blast', name: 'Pompalı / Ağır Tüfek', category: 'weapons', duration: 1.9, tags: 'silah pompali tufek agir patlama' },
-  { id: 'silenced_gun', name: 'Susturuculu Silah', category: 'weapons', duration: 0.85, tags: 'susturucu silah taktik ajan gizli' },
-  { id: 'gun_reload', name: 'Silah Kurma / Şarjör', category: 'weapons', duration: 1.1, tags: 'sarjor silah kurma mekanizma metal' },
-  { id: 'knife_slash', name: 'Bıçak Çekme & Kesme', category: 'weapons', duration: 1.0, tags: 'bicak kesme metal kilic aksiyon' },
-  { id: 'sword_clash', name: 'Bıçak / Kılıç Çarpışması', category: 'weapons', duration: 1.5, tags: 'kilic bicak carpisma dovus metal' },
-  { id: 'heavy_punch', name: 'Ağır Yumruk Darbesi', category: 'weapons', duration: 0.9, tags: 'kavga yumruk darbe dovus vurus', badge: 'POPÜLER' },
-  { id: 'fight_slap', name: 'Tokat / Hızlı Kavga Darbesi', category: 'weapons', duration: 0.7, tags: 'tokat kavga darbe hizli vurus' },
-  { id: 'big_explosion', name: 'Büyük Film Patlaması', category: 'weapons', duration: 3.4, tags: 'patlama bomba alev aksiyon film' },
-
-  // Araç & Motor
-  { id: 'car_ignition', name: 'Araba Motoru Çalıştırma', category: 'vehicles', duration: 2.8, tags: 'araba motor calistirma kontak mars' },
-  { id: 'sports_car_rev', name: 'Spor Araba Gazlama (V8)', category: 'vehicles', duration: 3.0, tags: 'araba gaz spor motor egzoz yaris', badge: 'PRO' },
-  { id: 'motorcycle_pass', name: 'Motosiklet Hızlı Geçiş', category: 'vehicles', duration: 2.6, tags: 'motor motosiklet gecis hiz doppler' },
-  { id: 'tire_screech', name: 'Lastik Kayması / Drift', category: 'vehicles', duration: 2.1, tags: 'lastik drift fren kayma araba' },
-  { id: 'car_horn', name: 'Araba Kornası', category: 'vehicles', duration: 1.3, tags: 'korna araba trafik ses' },
-  { id: 'police_siren', name: 'Polis / Acil Durum Sireni', category: 'vehicles', duration: 4.0, tags: 'polis siren ambulans aksiyon dizi' },
-
-  // Film, Dizi & Ortam
-  { id: 'door_slam', name: 'Sert Kapı Çarpma', category: 'film', duration: 1.1, tags: 'kapi carpma sert film dizi oda' },
-  { id: 'creaky_door', name: 'Korku Kapı Gıcırtısı', category: 'film', duration: 2.2, tags: 'kapi gicirti korku gerilim eski' },
-  { id: 'door_knock', name: 'Kapı Çalma (3 Vuruş)', category: 'film', duration: 1.4, tags: 'kapi calma tiklatma ev sahne' },
-  { id: 'heartbeat_tension', name: 'Gerilim Kalp Atışı', category: 'film', duration: 4.0, tags: 'kalp atisi gerilim dizi korku heyecan' },
-  { id: 'ticking_clock', name: 'Gerilim Saat Tik-Tak', category: 'film', duration: 4.0, tags: 'saat tiktak zaman gerilim geri sayim' },
-  { id: 'camera_shutter', name: 'Kamera Deklanşörü', category: 'film', duration: 0.65, tags: 'kamera fotograf cekim deklansor' },
-  { id: 'crowd_applause', name: 'Alkış & Stadyum Coşkusu', category: 'film', duration: 3.5, tags: 'alkis kalabalik seyirci zafer' },
-
-  // Geçiş & Sosyal Medya
-  { id: 'fast_whoosh', name: 'Hızlı Geçiş Whoosh', category: 'transitions', duration: 0.75, tags: 'whoosh gecis hizli ruzgar reels', badge: 'POPÜLER' },
-  { id: 'deep_whoosh', name: 'Sinematik Bass Whoosh', category: 'transitions', duration: 1.35, tags: 'whoosh bass sinematik gecis derin' },
-  { id: 'glitch_zap', name: 'Dijital Glitch Bozulma', category: 'transitions', duration: 0.9, tags: 'glitch bozulma dijital siber efekt' },
-  { id: 'social_pop', name: 'Sosyal Medya Pop / Ding', category: 'transitions', duration: 0.6, tags: 'pop bildirim ding reels tiktok abone' },
-];
+export const SFX_LIBRARY: SfxPreset[] = realSfxCatalog as SfxPreset[];
 
 // Deterministic PRNG so each SFX sounds consistent and rich
 function createRng(seed: number) {

@@ -70,31 +70,83 @@ export interface AIBackgroundSettings {
   threshold: number; // 0 to 100
 }
 
+export type VoiceEffectPreset =
+  | 'none'
+  | 'deep'
+  | 'chipmunk'
+  | 'robot'
+  | 'megaphone'
+  | 'echo'
+  | 'demon'
+  | 'helium'
+  | 'radio'
+  | 'podcast';
+
 export interface AudioSettings {
-  volume: number; // 0 to 2 (200%)
+  volume: number; // 0 to 3 (300% boost)
   muted: boolean;
   fadeIn: number; // seconds
   fadeOut: number; // seconds
   noiseReduction: boolean;
-  pitch: number; // 0.5 to 2.0
+  pitch: number; // legacy multiplier (default 1)
+  pitchSemitones?: number; // -12 to +12 semitones
+  preservesPitch?: boolean; // default true (keep natural pitch when speed changes)
+  voiceEffect?: VoiceEffectPreset;
+  eqBass?: number; // -12 to +12 dB
+  eqMid?: number; // -12 to +12 dB
+  eqTreble?: number; // -12 to +12 dB
+  pan?: number; // -1 (left) to +1 (right)
+  autoNormalize?: boolean; // broadcast loudness normalization
 }
 
 export type TextEntranceAnimation =
   | 'none'
   | 'fade'
   | 'pop'
+  | 'elasticPop'
   | 'slideUp'
   | 'slideDown'
   | 'slideLeft'
   | 'slideRight'
+  | 'flyInLeft'
+  | 'flyInRight'
+  | 'wipeRight'
+  | 'wipeLeft'
   | 'zoomIn'
+  | 'blurIn'
+  | 'spinIn'
   | 'typewriter'
   | 'karaoke'
   | 'bounce'
   | 'glitch'
   | 'cinematic';
 
-export type TextExitAnimation = 'none' | 'fade' | 'slideDown' | 'zoomOut';
+export type TextExitAnimation =
+  | 'none'
+  | 'fade'
+  | 'wipeRight'
+  | 'wipeLeft'
+  | 'wipeUp'
+  | 'flyOutUp'
+  | 'flyOutRight'
+  | 'flyOutLeft'
+  | 'slideDown'
+  | 'dropOut'
+  | 'zoomOut'
+  | 'zoomBurstOut'
+  | 'blurOut'
+  | 'spinOut'
+  | 'glitchOut'
+  | 'typewriterErase';
+
+export type TextLoopAnimation =
+  | 'none'
+  | 'pulse'
+  | 'float'
+  | 'shake'
+  | 'wave'
+  | 'flicker'
+  | 'rainbow';
 
 export type TextEffectPresetId =
   | 'none'
@@ -135,6 +187,7 @@ export interface TextSettings {
   letterSpacing: number;
   animation: TextEntranceAnimation;
   exitAnimation?: TextExitAnimation;
+  loopAnimation?: TextLoopAnimation;
   transitionDuration?: number; // seconds (0.15..1.5)
   karaokeHighlightColor?: string;
   stylePresetId?: string;
@@ -230,6 +283,8 @@ export interface AISettings {
   provider: 'gemini' | 'ollama';
   geminiApiKey: string;
   geminiModel: string;
+  groqApiKey?: string;
+  openaiApiKey?: string;
   ollamaUrl: string;
   ollamaModel: string;
 }
@@ -246,6 +301,7 @@ export interface ExportSettings {
   codec: 'libx264' | 'libx265';
   audioBitrate: '256k' | '320k';
   includeAudio: boolean;
+  useHardwareAccel?: boolean;
 }
 
 export interface ExportPlatformPreset {

@@ -63,6 +63,9 @@ jobs:
           }
           Get-ChildItem resources/bin/whisper
 
+      - name: Download & Bundle Real CC0 SFX & Music Library (62 Tracks)
+        run: node scripts/fetch-real-sfx.mjs
+
       - name: Build Portable EXE
         run: npm run pack:portable
 
@@ -87,5 +90,5 @@ jobs:
           } else {
             gh release create $tag $exe `
               --title "CutForge Studio $tag (Portable Free Pro)" `
-              --notes "CutForge Studio $tag — 34 dahili sinematik SFX ve fragman müziği kütüphanesi, tam Giriş/Çıkış (Fade In/Out) geçiş stüdyosu, 13 giriş + 4 çıkış yazı animasyonu ve başlık şablonları, anahtar kare (Keyframe) & Ken Burns kamera hareketleri, şekil maskeleri, otomatik bulanık Reels arka planı, zaman çizelgesi yer imleri ve FFmpeg 7 kararlılık düzeltmeleri."
+              --notes "CutForge Studio $tag — 62 gerçek stüdyo kaydı CC0 ses efekti ve kısa fon müziği kütüphanesi, 20 giriş + 16 çıkış (silinerek/uçarak/harf harf kaybolma) + 6 döngü CapCut Pro yazı animasyonu, Whisper Large-v3-Turbo + Groq/OpenAI + .SRT/.VTT altyazı içe aktarma, tam ses değiştirici (10 efekt, pitch, 3 bant EQ, hız/ton koruma, %300 ses yükseltme) ve NVENC/QSV/AMF GPU donanım hızlandırmalı süper hızlı dışa aktarma."
           }

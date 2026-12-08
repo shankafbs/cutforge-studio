@@ -5,10 +5,12 @@ import {
   cancelActiveExport,
   checkFfmpegAvailable,
   createPreviewProxy,
+  detectHardwareEncoders,
   detectSilence,
   exportProjectWithFfmpeg,
   extractVideoFilmstrip,
   generateWindowsTTS,
+  getBuiltInSfxPreview,
   listWindowsVoices,
   materializeBuiltInSfx,
   probeMediaFile,
@@ -118,6 +120,21 @@ function registerIpcHandlers() {
     return res.canceled ? [] : res.filePaths;
   });
 
+  ipcMain.handle('dialog:openSubtitle', async () => {
+    const res = await dialog.showOpenDialog({
+      title: 'Altyazı Dosyası İçe Aktar (.SRT / .VTT)',
+      properties: ['openFile'],
+      filters: [{ name: 'Altyazı Dosyaları', extensions: ['srt', 'vtt'] }],
+    });
+    if (res.canceled || !res.filePaths[0]) return null;
+    const fp = res.filePaths[0];
+    return {
+      filePath: fp,
+      name: path.basename(fp),
+      content: fs.readFileSync(fp, 'utf-8'),
+    };
+  });
+
   ipcMain.handle('dialog:saveProject', async (_e, defaultName: string) => {
     const res = await dialog.showSaveDialog({
       title: 'Projeyi Kaydet',
@@ -154,6 +171,7 @@ function registerIpcHandlers() {
     createPreviewProxy(filePath, hasAudio)
   );
   ipcMain.handle('sfx:materialize', (_e, sfxId: string) => materializeBuiltInSfx(sfxId));
+  ipcMain.handle('sfx:preview', (_e, sfxId: string) => getBuiltInSfxPreview(sfxId));
   ipcMain.handle('ai:detectSilence', (_e, filePath: string, noiseDb: number, minDuration: number) =>
     detectSilence(filePath, noiseDb, minDuration)
   );
@@ -201,6 +219,8 @@ function registerIpcHandlers() {
     allowWindowClose = true;
     mainWindow?.close();
   });
+
+  ipcMain.handle('export:hwInfo', () => detectHardwareEncoders());
 
   ipcMain.handle('export:start', async (_e, payload: { project: any; settings: any }) => {
     return exportProjectWithFfmpeg(payload.project, payload.settings, (ev) => {

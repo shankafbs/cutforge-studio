@@ -19,7 +19,15 @@ import {
   X,
 } from 'lucide-react';
 import { useEditorStore } from '../store/editorStore';
-import { CanvasBackgroundMode, InspectorTab, MaskShape, TextEntranceAnimation, TextExitAnimation } from '../types/editor';
+import {
+  CanvasBackgroundMode,
+  InspectorTab,
+  MaskShape,
+  TextEntranceAnimation,
+  TextExitAnimation,
+  TextLoopAnimation,
+  VoiceEffectPreset,
+} from '../types/editor';
 import {
   CANVAS_GRADIENTS,
   DEFAULT_ADJUSTMENTS,
@@ -1036,11 +1044,14 @@ export const InspectorPanel: React.FC = () => {
                   )}
                 </div>
 
-                {/* Animations Card */}
+                {/* Animations Card — 20 Entrance + 16 Exit + 6 Loop CapCut Pro */}
                 <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
-                  <div style={{ fontWeight: 700, fontSize: 12 }}>Yazı Animasyonları</div>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <span style={{ fontWeight: 700, fontSize: 12 }}>CapCut Pro Yazı Animasyonları</span>
+                    <span style={{ fontSize: 9.5, color: '#00d4e5', fontWeight: 700 }}>42 EFEKT</span>
+                  </div>
                   <div>
-                    <label style={{ fontSize: 11, color: '#9aa2b1', display: 'block', marginBottom: 4 }}>Giriş Animasyonu</label>
+                    <label style={{ fontSize: 11, color: '#9aa2b1', display: 'block', marginBottom: 4 }}>Giriş Animasyonu (In)</label>
                     <select
                       className="input-dark"
                       value={clip.text.animation}
@@ -1053,22 +1064,29 @@ export const InspectorPanel: React.FC = () => {
                     >
                       <option value="none">Yok</option>
                       <option value="fade">Fade In (Yumuşak Belirme)</option>
+                      <option value="wipeRight">Soldan Sağa Silinerek Açıl (Wipe)</option>
+                      <option value="wipeLeft">Sağdan Sola Silinerek Açıl (Wipe)</option>
+                      <option value="flyInLeft">Soldan Uçarak Gir (Fly In)</option>
+                      <option value="flyInRight">Sağdan Uçarak Gir (Fly In)</option>
                       <option value="pop">Pop (Büyüyerek Patlama)</option>
+                      <option value="elasticPop">Elastik Yaylı Patlama (Elastic Pop)</option>
                       <option value="slideUp">Aşağıdan Yukarı Kaydır</option>
                       <option value="slideDown">Yukarıdan Aşağı Kaydır</option>
                       <option value="slideLeft">Sağdan Sola Kaydır</option>
                       <option value="slideRight">Soldan Sağa Kaydır</option>
                       <option value="zoomIn">Yakınlaşarak Gir (Zoom In)</option>
+                      <option value="blurIn">Bulanıklıktan Netleş (Blur In)</option>
+                      <option value="spinIn">Dönerek Gir (Spin In)</option>
                       <option value="cinematic">Sinematik Fragman Açılışı</option>
                       <option value="glitch">Aksiyon Glitch Başlık</option>
-                      <option value="typewriter">Daktilo (Harf Harf)</option>
+                      <option value="typewriter">Daktilo (Harf Harf Yaz)</option>
                       <option value="karaoke">Viral Karaoke (Kelime Vurgulu)</option>
                       <option value="bounce">Zıplama (Bounce)</option>
                     </select>
                   </div>
 
                   <div>
-                    <label style={{ fontSize: 11, color: '#9aa2b1', display: 'block', marginBottom: 4 }}>Çıkış Animasyonu</label>
+                    <label style={{ fontSize: 11, color: '#9aa2b1', display: 'block', marginBottom: 4 }}>Çıkış Animasyonu (Out)</label>
                     <select
                       className="input-dark"
                       value={clip.text.exitAnimation || 'none'}
@@ -1081,8 +1099,42 @@ export const InspectorPanel: React.FC = () => {
                     >
                       <option value="none">Yok</option>
                       <option value="fade">Fade Out (Yumuşak Kaybolma)</option>
+                      <option value="wipeRight">Silinerek Kaybol (Soldan Sağa)</option>
+                      <option value="wipeLeft">Silinerek Kaybol (Sağdan Sola)</option>
+                      <option value="wipeUp">Yukarı Silinerek Kaybol</option>
+                      <option value="flyOutUp">Yukarı Uçarak Kaybol (Fly Out)</option>
+                      <option value="flyOutRight">Sağa Uçarak Kaybol (Fly Out)</option>
+                      <option value="flyOutLeft">Sola Uçarak Kaybol (Fly Out)</option>
+                      <option value="typewriterErase">Harf Harf Silinerek Kaybol</option>
+                      <option value="blurOut">Bulanıklaşarak Kaybol (Blur Out)</option>
+                      <option value="spinOut">Dönerek Kaybol (Spin Out)</option>
+                      <option value="dropOut">Yerçekimiyle Düşerek Çık (Drop Out)</option>
+                      <option value="zoomBurstOut">Patlayarak Büyüyüp Kaybol (Burst)</option>
+                      <option value="glitchOut">Glitch Bozulmayla Kaybol</option>
                       <option value="slideDown">Aşağı Kayarak Çık</option>
-                      <option value="zoomOut">Uzaklaşarak Çık (Zoom Out)</option>
+                      <option value="zoomOut">Küçülerek Çık (Zoom Out)</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label style={{ fontSize: 11, color: '#9aa2b1', display: 'block', marginBottom: 4 }}>Sürekli Döngü (Loop)</label>
+                    <select
+                      className="input-dark"
+                      value={clip.text.loopAnimation || 'none'}
+                      onChange={(e) =>
+                        updateClip(clip.id, (c) => ({
+                          ...c,
+                          text: c.text ? { ...c.text, loopAnimation: e.target.value as TextLoopAnimation } : undefined,
+                        }))
+                      }
+                    >
+                      <option value="none">Yok</option>
+                      <option value="pulse">Nabız / Büyüyüp Küçülme (Pulse)</option>
+                      <option value="float">Havada Süzülme (Float)</option>
+                      <option value="wave">Yumuşak Dalga (Wave)</option>
+                      <option value="shake">Enerjik Titreşim (Shake)</option>
+                      <option value="flicker">Neon Titrek Işık (Flicker)</option>
+                      <option value="rainbow">Gökkuşağı Renk Akışı (Rainbow)</option>
                     </select>
                   </div>
 
@@ -1120,63 +1172,283 @@ export const InspectorPanel: React.FC = () => {
               </>
             )}
 
-            {/* AUDIO TAB */}
+            {/* AUDIO STUDIO TAB (CapCut Pro Voice Changer, Speed/Pitch, 3-Band EQ, Pan, Normalize, 300% Boost) */}
             {inspectorTab === 'audio' && (
-              <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 11 }}>
-                <div style={{ fontWeight: 700, fontSize: 12 }}>Ses Ayarları</div>
-                <SliderRow
-                  label="Ses Düzeyi"
-                  value={clip.audio.volume * 100}
-                  min={0}
-                  max={200}
-                  suffix="%"
-                  onChange={(v) =>
-                    updateClip(clip.id, (c) => ({ ...c, audio: { ...c.audio, volume: v / 100 } }))
-                  }
-                />
-                <SliderRow
-                  label="Giriş Solma (Audio Fade In)"
-                  value={clip.audio.fadeIn}
-                  min={0}
-                  max={5}
-                  step={0.1}
-                  suffix=" sn"
-                  onChange={(v) => updateClip(clip.id, (c) => ({ ...c, audio: { ...c.audio, fadeIn: v } }))}
-                />
-                <SliderRow
-                  label="Çıkış Solma (Audio Fade Out)"
-                  value={clip.audio.fadeOut}
-                  min={0}
-                  max={5}
-                  step={0.1}
-                  suffix=" sn"
-                  onChange={(v) => updateClip(clip.id, (c) => ({ ...c, audio: { ...c.audio, fadeOut: v } }))}
-                />
-                <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: 'pointer' }}>
-                  <span>Sesi Kapat (Mute)</span>
-                  <input
-                    type="checkbox"
-                    checked={clip.audio.muted}
-                    onChange={(e) =>
-                      updateClip(clip.id, (c) => ({ ...c, audio: { ...c.audio, muted: e.target.checked } }), true)
+              <>
+                <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <span style={{ fontWeight: 700, fontSize: 12 }}>Ses Düzeyi & Solma</span>
+                    <button
+                      className="btn-icon"
+                      title="Tüm Ses Ayarlarını Sıfırla"
+                      onClick={() =>
+                        updateClip(
+                          clip.id,
+                          (c) => ({
+                            ...c,
+                            audio: {
+                              volume: 1,
+                              muted: false,
+                              fadeIn: 0,
+                              fadeOut: 0,
+                              noiseReduction: false,
+                              pitch: 1,
+                              pitchSemitones: 0,
+                              preservesPitch: true,
+                              voiceEffect: 'none',
+                              eqBass: 0,
+                              eqMid: 0,
+                              eqTreble: 0,
+                              pan: 0,
+                              autoNormalize: false,
+                            },
+                          }),
+                          true
+                        )
+                      }
+                    >
+                      <RotateCcw size={13} />
+                    </button>
+                  </div>
+                  <SliderRow
+                    label="Ses Düzeyi (Yükseltme %300)"
+                    value={clip.audio.volume * 100}
+                    min={0}
+                    max={300}
+                    suffix="%"
+                    onChange={(v) =>
+                      updateClip(clip.id, (c) => ({ ...c, audio: { ...c.audio, volume: v / 100 } }))
                     }
                   />
-                </label>
-                <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: 'pointer' }}>
-                  <span>FFmpeg Gürültü Azaltma (afftdn)</span>
-                  <input
-                    type="checkbox"
-                    checked={clip.audio.noiseReduction}
-                    onChange={(e) =>
-                      updateClip(
-                        clip.id,
-                        (c) => ({ ...c, audio: { ...c.audio, noiseReduction: e.target.checked } }),
-                        true
-                      )
+                  <SliderRow
+                    label="Giriş Solma (Audio Fade In)"
+                    value={clip.audio.fadeIn}
+                    min={0}
+                    max={5}
+                    step={0.1}
+                    suffix=" sn"
+                    onChange={(v) => updateClip(clip.id, (c) => ({ ...c, audio: { ...c.audio, fadeIn: v } }))}
+                  />
+                  <SliderRow
+                    label="Çıkış Solma (Audio Fade Out)"
+                    value={clip.audio.fadeOut}
+                    min={0}
+                    max={5}
+                    step={0.1}
+                    suffix=" sn"
+                    onChange={(v) => updateClip(clip.id, (c) => ({ ...c, audio: { ...c.audio, fadeOut: v } }))}
+                  />
+                  <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: 'pointer' }}>
+                    <span>Sesi Kapat (Mute)</span>
+                    <input
+                      type="checkbox"
+                      checked={clip.audio.muted}
+                      onChange={(e) =>
+                        updateClip(clip.id, (c) => ({ ...c, audio: { ...c.audio, muted: e.target.checked } }), true)
+                      }
+                    />
+                  </label>
+                </div>
+
+                {/* Speed, Pitch Shift & Reverse */}
+                <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
+                  <div style={{ fontWeight: 700, fontSize: 12 }}>Ses Hızı, Tonu & Ters Çevirme</div>
+                  <SliderRow
+                    label="Hızlandırma / Yavaşlatma"
+                    value={clip.speed}
+                    min={0.25}
+                    max={4}
+                    step={0.05}
+                    suffix="x"
+                    onChange={(v) =>
+                      updateClip(clip.id, (c) => {
+                        const ratio = c.speed / v;
+                        return { ...c, speed: v, duration: Math.max(0.2, c.duration * ratio) };
+                      })
                     }
                   />
-                </label>
-              </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: 3 }}>
+                    {[0.5, 0.75, 1, 1.25, 1.5, 2].map((sp) => (
+                      <button
+                        key={sp}
+                        type="button"
+                        className="btn-secondary"
+                        style={{
+                          padding: '3px 0',
+                          fontSize: 10,
+                          borderColor: Math.abs(clip.speed - sp) < 0.01 ? '#00d4e5' : undefined,
+                          color: Math.abs(clip.speed - sp) < 0.01 ? '#00d4e5' : undefined,
+                        }}
+                        onClick={() =>
+                          updateClip(
+                            clip.id,
+                            (c) => ({ ...c, speed: sp, duration: Math.max(0.2, (c.duration * c.speed) / sp) }),
+                            true
+                          )
+                        }
+                      >
+                        {sp}x
+                      </button>
+                    ))}
+                  </div>
+                  <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: 'pointer', fontSize: 11 }}>
+                    <span>Hız Değişince Ses Tonunu Koru</span>
+                    <input
+                      type="checkbox"
+                      checked={clip.audio.preservesPitch !== false}
+                      onChange={(e) =>
+                        updateClip(
+                          clip.id,
+                          (c) => ({ ...c, audio: { ...c.audio, preservesPitch: e.target.checked } }),
+                          true
+                        )
+                      }
+                    />
+                  </label>
+                  <SliderRow
+                    label="Ses Tonu (Pitch Shift)"
+                    value={clip.audio.pitchSemitones || 0}
+                    min={-12}
+                    max={12}
+                    step={1}
+                    suffix=" ton"
+                    onChange={(v) =>
+                      updateClip(clip.id, (c) => ({
+                        ...c,
+                        audio: { ...c.audio, pitchSemitones: v, pitch: Number(Math.pow(2, v / 12).toFixed(3)) },
+                      }))
+                    }
+                  />
+                  <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: 'pointer', fontSize: 11 }}>
+                    <span>Sesi / Klibi Ters Çevir (Reverse)</span>
+                    <input
+                      type="checkbox"
+                      checked={clip.reversed}
+                      onChange={(e) => updateClip(clip.id, (c) => ({ ...c, reversed: e.target.checked }), true)}
+                    />
+                  </label>
+                </div>
+
+                {/* CapCut Pro Voice Changer (10 Presets) */}
+                <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <span style={{ fontWeight: 700, fontSize: 12 }}>Ses Değiştirici (Voice Changer)</span>
+                    <span style={{ fontSize: 9.5, color: '#a855f7', fontWeight: 700 }}>10 EFEKT</span>
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 5 }}>
+                    {(
+                      [
+                        { id: 'none', label: 'Doğal Ses' },
+                        { id: 'deep', label: 'Kalın / Bas Ses' },
+                        { id: 'chipmunk', label: 'Sincap (İnce)' },
+                        { id: 'helium', label: 'Helyum Balon' },
+                        { id: 'robot', label: 'Robot / Siber' },
+                        { id: 'megaphone', label: 'Megafon / Telefon' },
+                        { id: 'echo', label: 'Yankı / Stadyum' },
+                        { id: 'demon', label: 'Korku / Şeytan' },
+                        { id: 'radio', label: 'Eski Radyo' },
+                        { id: 'podcast', label: 'Podcast Sıcak Vokal' },
+                      ] as { id: VoiceEffectPreset; label: string }[]
+                    ).map((vp) => {
+                      const active = (clip.audio.voiceEffect || 'none') === vp.id;
+                      return (
+                        <button
+                          key={vp.id}
+                          type="button"
+                          onClick={() =>
+                            updateClip(
+                              clip.id,
+                              (c) => ({ ...c, audio: { ...c.audio, voiceEffect: vp.id } }),
+                              true
+                            )
+                          }
+                          style={{
+                            padding: '6px 7px',
+                            borderRadius: 7,
+                            border: active ? '1.5px solid #00d4e5' : '1px solid #282e3c',
+                            background: active ? 'rgba(0, 212, 229, 0.16)' : '#171a22',
+                            color: active ? '#e9feff' : '#b7c0d0',
+                            fontSize: 10.5,
+                            fontWeight: active ? 700 : 600,
+                            cursor: 'pointer',
+                            textAlign: 'left',
+                          }}
+                        >
+                          {vp.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 3-Band EQ, Stereo Pan, Normalize & Noise Reduction */}
+                <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
+                  <div style={{ fontWeight: 700, fontSize: 12 }}>3-Bant Ekolayzır, Pan & Temizleme</div>
+                  <SliderRow
+                    label="Bas (Low 110Hz)"
+                    value={clip.audio.eqBass || 0}
+                    min={-12}
+                    max={12}
+                    step={0.5}
+                    suffix=" dB"
+                    onChange={(v) => updateClip(clip.id, (c) => ({ ...c, audio: { ...c.audio, eqBass: v } }))}
+                  />
+                  <SliderRow
+                    label="Orta Vokal (Mid 1kHz)"
+                    value={clip.audio.eqMid || 0}
+                    min={-12}
+                    max={12}
+                    step={0.5}
+                    suffix=" dB"
+                    onChange={(v) => updateClip(clip.id, (c) => ({ ...c, audio: { ...c.audio, eqMid: v } }))}
+                  />
+                  <SliderRow
+                    label="Tiz Parlaklık (Treble 6.5kHz)"
+                    value={clip.audio.eqTreble || 0}
+                    min={-12}
+                    max={12}
+                    step={0.5}
+                    suffix=" dB"
+                    onChange={(v) => updateClip(clip.id, (c) => ({ ...c, audio: { ...c.audio, eqTreble: v } }))}
+                  />
+                  <SliderRow
+                    label="Stereo Pan (Sol ↔ Sağ)"
+                    value={Math.round((clip.audio.pan || 0) * 100)}
+                    min={-100}
+                    max={100}
+                    suffix="%"
+                    onChange={(v) => updateClip(clip.id, (c) => ({ ...c, audio: { ...c.audio, pan: v / 100 } }))}
+                  />
+                  <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: 'pointer', fontSize: 11 }}>
+                    <span>Otomatik Ses Dengeleme (Normalize)</span>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(clip.audio.autoNormalize)}
+                      onChange={(e) =>
+                        updateClip(
+                          clip.id,
+                          (c) => ({ ...c, audio: { ...c.audio, autoNormalize: e.target.checked } }),
+                          true
+                        )
+                      }
+                    />
+                  </label>
+                  <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: 'pointer', fontSize: 11 }}>
+                    <span>FFmpeg Gürültü Azaltma (afftdn)</span>
+                    <input
+                      type="checkbox"
+                      checked={clip.audio.noiseReduction}
+                      onChange={(e) =>
+                        updateClip(
+                          clip.id,
+                          (c) => ({ ...c, audio: { ...c.audio, noiseReduction: e.target.checked } }),
+                          true
+                        )
+                      }
+                    />
+                  </label>
+                </div>
+              </>
             )}
 
             {/* SPEED TAB */}
@@ -1222,6 +1494,20 @@ export const InspectorPanel: React.FC = () => {
                     </button>
                   ))}
                 </div>
+                <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: 'pointer' }}>
+                  <span>Ses Tonunu Koru (Preserves Pitch)</span>
+                  <input
+                    type="checkbox"
+                    checked={clip.audio.preservesPitch !== false}
+                    onChange={(e) =>
+                      updateClip(
+                        clip.id,
+                        (c) => ({ ...c, audio: { ...c.audio, preservesPitch: e.target.checked } }),
+                        true
+                      )
+                    }
+                  />
+                </label>
                 <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: 'pointer' }}>
                   <span>Ters Oynat (Reverse)</span>
                   <input

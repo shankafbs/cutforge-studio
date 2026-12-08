@@ -158,6 +158,26 @@ export const VideoPreview: React.FC = () => {
   const proxyInFlightRef = useRef<Set<string>>(new Set());
   const proxyCompletedRef = useRef<Set<string>>(new Set());
   const proxyFailedRef = useRef<Set<string>>(new Set());
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const clipAudioGraphRef = useRef<
+    Map<
+      string,
+      {
+        source: MediaElementAudioSourceNode;
+        bass: BiquadFilterNode;
+        mid: BiquadFilterNode;
+        treble: BiquadFilterNode;
+        voiceHp: BiquadFilterNode;
+        voiceLp: BiquadFilterNode;
+        voicePeak: BiquadFilterNode;
+        echoDelay: DelayNode;
+        echoGain: GainNode;
+        dryGain: GainNode;
+        panner: StereoPannerNode;
+        masterGain: GainNode;
+      }
+    >
+  >(new Map());
 
   const aspectRatio = useEditorStore((s) => s.aspectRatio);
   const fps = useEditorStore((s) => s.fps);
@@ -902,9 +922,14 @@ export const VideoPreview: React.FC = () => {
             let textOffsetX = 0;
             let textOffsetY = 0;
             let textAlpha = 1;
+            let textRotDeg = 0;
+            let textBlurPx = 0;
             let extraSpacing = t.letterSpacing || 0;
+            let textWipeClip: { dir: 'left' | 'right' | 'up'; ratio: number; erase?: boolean } | null = null;
+            let activeGlitch = false;
+            let rainbowHueShift: number | null = null;
 
-            // Entrance Animations (13 styles)
+            // Entrance Animations (20 CapCut Pro styles)
             const pin = Math.min(1, localTime / animD);
             const easeIn = 1 - Math.pow(1 - pin, 3);
             switch (t.animation) {
@@ -915,6 +940,15 @@ export const VideoPreview: React.FC = () => {
                 textScale *= 0.35 + 0.65 * (1 + Math.sin(pin * Math.PI * 0.5) * 0.16);
                 textAlpha *= Math.min(1, pin * 2);
                 break;
+              case 'elasticPop': {
+                const elastic =
+                  pin >= 1
+                    ? 1
+                    : Math.pow(2, -9 * pin) * Math.sin((pin * 10 - 0.75) * ((2 * Math.PI) / 3)) + 1;
+                textScale *= Math.max(0.1, elastic);
+                textAlpha *= Math.min(1, pin * 3);
+                break;
+              }
               case 'slideUp':
                 textOffsetY += (1 - easeIn) * 48;
                 textAlpha *= easeIn;
@@ -931,8 +965,32 @@ export const VideoPreview: React.FC = () => {
                 textOffsetX -= (1 - easeIn) * 90;
                 textAlpha *= easeIn;
                 break;
+              case 'flyInLeft':
+                textOffsetX -= (1 - easeIn) * previewWidth * 0.72;
+                textAlpha *= Math.min(1, pin * 2.2);
+                break;
+              case 'flyInRight':
+                textOffsetX += (1 - easeIn) * previewWidth * 0.72;
+                textAlpha *= Math.min(1, pin * 2.2);
+                break;
+              case 'wipeRight':
+                if (pin < 1) textWipeClip = { dir: 'right', ratio: easeIn };
+                break;
+              case 'wipeLeft':
+                if (pin < 1) textWipeClip = { dir: 'left', ratio: easeIn };
+                break;
               case 'zoomIn':
                 textScale *= 0.5 + 0.5 * easeIn;
+                textAlpha *= easeIn;
+                break;
+              case 'blurIn':
+                textBlurPx += (1 - easeIn) * 18;
+                textScale *= 1.15 - 0.15 * easeIn;
+                textAlpha *= easeIn;
+                break;
+              case 'spinIn':
+                textRotDeg += (1 - easeIn) * -360;
+                textScale *= 0.25 + 0.75 * easeIn;
                 textAlpha *= easeIn;
                 break;
               case 'bounce':
@@ -945,28 +1003,127 @@ export const VideoPreview: React.FC = () => {
               case 'glitch':
                 if (localTime < animD || Math.sin(time * 24) > 0.86) {
                   textOffsetX += Math.sin(time * 95) * 8;
+                  activeGlitch = true;
                 }
                 break;
             }
 
-            // Exit Animations (Fade Out / Slide Down / Zoom Out)
+            // Continuous Loop Animations (6 CapCut Pro styles)
+            switch (t.loopAnimation) {
+              case 'pulse':
+                textScale *= 1 + Math.sin(localTime * 5.2) * 0.065;
+                break;
+              case 'float':
+                textOffsetY += Math.sin(localTime * 3.4) * 10;
+                break;
+              case 'shake':
+                textOffsetX += Math.sin(localTime * 38) * 4.5;
+                textOffsetY += Math.cos(localTime * 31) * 3.5;
+                break;
+              case 'wave':
+                textRotDeg += Math.sin(localTime * 4.2) * 4.5;
+                textOffsetY += Math.cos(localTime * 4.2) * 5;
+                break;
+              case 'flicker':
+                textAlpha *= 0.62 + 0.38 * (Math.sin(localTime * 28) > -0.35 ? 1 : 0.25);
+                break;
+              case 'rainbow':
+                rainbowHueShift = (localTime * 150) % 360;
+                break;
+            }
+
+            // Exit Animations (16 CapCut Pro styles — Silinerek Kaybolma, Uçarak Kaybolma, Harf Harf Silinme, vb.)
+            let exitEraseRatio: number | null = null;
             if (t.exitAnimation && t.exitAnimation !== 'none' && remainingTime < animD) {
-              const pout = Math.min(1, remainingTime / animD);
+              const pout = Math.max(0, Math.min(1, remainingTime / animD)); // 1 -> 0 as clip ends
+              const pExit = 1 - pout; // 0 -> 1 as clip exits
               const easeOut = 1 - Math.pow(1 - pout, 3);
-              if (t.exitAnimation === 'fade') {
-                textAlpha *= easeOut;
-              } else if (t.exitAnimation === 'slideDown') {
-                textOffsetY += (1 - easeOut) * 42;
-                textAlpha *= easeOut;
-              } else if (t.exitAnimation === 'zoomOut') {
-                textScale *= 0.5 + 0.5 * easeOut;
-                textAlpha *= easeOut;
+              const easeAccel = pExit * pExit * pExit;
+              switch (t.exitAnimation) {
+                case 'fade':
+                  textAlpha *= easeOut;
+                  break;
+                case 'wipeRight':
+                  // Silinerek Kaybolma (Soldan Sağa silinir)
+                  textWipeClip = { dir: 'right', ratio: pout, erase: true };
+                  break;
+                case 'wipeLeft':
+                  // Silinerek Kaybolma (Sağdan Sola silinir)
+                  textWipeClip = { dir: 'left', ratio: pout, erase: true };
+                  break;
+                case 'wipeUp':
+                  // Yukarı Silinerek Kaybolma
+                  textWipeClip = { dir: 'up', ratio: pout, erase: true };
+                  break;
+                case 'flyOutUp':
+                  // Yukarı Uçarak Kaybolma
+                  textOffsetY -= easeAccel * previewHeight * 0.58;
+                  textScale *= 1 + easeAccel * 0.14;
+                  textAlpha *= Math.min(1, pout * 1.45);
+                  break;
+                case 'flyOutRight':
+                  // Sağa Uçarak Kaybolma
+                  textOffsetX += easeAccel * previewWidth * 0.78;
+                  textRotDeg += easeAccel * 12;
+                  textAlpha *= Math.min(1, pout * 1.45);
+                  break;
+                case 'flyOutLeft':
+                  // Sola Uçarak Kaybolma
+                  textOffsetX -= easeAccel * previewWidth * 0.78;
+                  textRotDeg -= easeAccel * 12;
+                  textAlpha *= Math.min(1, pout * 1.45);
+                  break;
+                case 'slideDown':
+                  textOffsetY += (1 - easeOut) * 48;
+                  textAlpha *= easeOut;
+                  break;
+                case 'dropOut':
+                  // Yerçekimiyle Düşerek Çıkma
+                  textOffsetY += easeAccel * previewHeight * 0.52;
+                  textRotDeg += easeAccel * 26;
+                  textAlpha *= Math.min(1, pout * 1.4);
+                  break;
+                case 'zoomOut':
+                  textScale *= 0.45 + 0.55 * easeOut;
+                  textAlpha *= easeOut;
+                  break;
+                case 'zoomBurstOut':
+                  // Büyüyerek Patlayıp Kaybolma
+                  textScale *= 1 + easeAccel * 1.65;
+                  textBlurPx += easeAccel * 14;
+                  textAlpha *= easeOut;
+                  break;
+                case 'blurOut':
+                  // Bulanıklaşarak Kaybolma
+                  textBlurPx += (1 - easeOut) * 20;
+                  textAlpha *= easeOut;
+                  break;
+                case 'spinOut':
+                  // Dönerek Küçülüp Kaybolma
+                  textRotDeg += (1 - easeOut) * 360;
+                  textScale *= Math.max(0.05, easeOut);
+                  textAlpha *= easeOut;
+                  break;
+                case 'glitchOut':
+                  activeGlitch = true;
+                  textOffsetX += Math.sin(time * 120) * (1 - pout) * 22;
+                  textAlpha *= Math.max(0, pout * (Math.sin(time * 75) > -0.3 ? 1 : 0.3));
+                  break;
+                case 'typewriterErase':
+                  exitEraseRatio = pout;
+                  break;
               }
             }
 
             ctx.globalAlpha *= Math.max(0, Math.min(1, textAlpha));
-            ctx.scale(textScale, textScale);
             ctx.translate(textOffsetX, textOffsetY);
+            if (Math.abs(textRotDeg) > 0.05) {
+              ctx.rotate((textRotDeg * Math.PI) / 180);
+            }
+            ctx.scale(textScale, textScale);
+            if (textBlurPx > 0.3) {
+              ctx.filter = `blur(${textBlurPx.toFixed(1)}px)`;
+            }
 
             const scaledFontSize = (t.fontSize * previewWidth) / 1280;
             const fontStylePrefix = t.italic ? 'italic ' : '';
@@ -983,6 +1140,10 @@ export const VideoPreview: React.FC = () => {
               const chars = Math.max(1, Math.floor(progress * rawContent.length * 1.4));
               displayText = rawContent.slice(0, chars);
             }
+            if (exitEraseRatio !== null) {
+              const keep = Math.max(0, Math.ceil(displayText.length * exitEraseRatio));
+              displayText = displayText.slice(0, keep);
+            }
 
             const lines = displayText.split('\n');
             const lineHeight = scaledFontSize * 1.24;
@@ -990,14 +1151,46 @@ export const VideoPreview: React.FC = () => {
             const padX = t.boxPadding ?? 18;
             const padY = Math.max(6, Math.round(padX * 0.56));
             const boxR = t.boxRadius ?? 10;
-            const boxW = maxLineW + padX * 2;
+            const boxW = Math.max(24, maxLineW + padX * 2);
             const boxH = lines.length * lineHeight + padY * 2;
+            const bx = t.align === 'center' ? -boxW / 2 : t.align === 'right' ? -boxW + padX : -padX;
 
-            if (t.backgroundOpacity > 0) {
+            // Apply Canvas Clip-Rect for Wipe Entrance & Wipe Erase (Silinerek Kaybolma!)
+            if (textWipeClip) {
+              const margin = 40;
+              const cw = boxW + margin * 2;
+              const ch = boxH + margin * 2;
+              const cx0 = bx - margin;
+              const cy0 = -boxH / 2 - margin;
+              const r = Math.max(0, Math.min(1, textWipeClip.ratio));
+              ctx.beginPath();
+              if (textWipeClip.erase) {
+                if (textWipeClip.dir === 'right') {
+                  // Left-to-right erase: keep right side shrinking to 0
+                  const cutX = cw * (1 - r);
+                  ctx.rect(cx0 + cutX, cy0, cw - cutX, ch);
+                } else if (textWipeClip.dir === 'left') {
+                  // Right-to-left erase: keep left side shrinking to 0
+                  ctx.rect(cx0, cy0, cw * r, ch);
+                } else {
+                  // Bottom-to-top wipe erase
+                  ctx.rect(cx0, cy0, cw, ch * r);
+                }
+              } else {
+                if (textWipeClip.dir === 'right') {
+                  ctx.rect(cx0, cy0, cw * r, ch);
+                } else {
+                  const visW = cw * r;
+                  ctx.rect(cx0 + (cw - visW), cy0, visW, ch);
+                }
+              }
+              ctx.clip();
+            }
+
+            if (t.backgroundOpacity > 0 && displayText.length > 0) {
               ctx.save();
               ctx.fillStyle = t.backgroundColor;
               ctx.globalAlpha *= t.backgroundOpacity;
-              const bx = t.align === 'center' ? -boxW / 2 : t.align === 'right' ? -boxW + padX : -padX;
               ctx.beginPath();
               ctx.roundRect(bx, -boxH / 2, boxW, boxH, boxR);
               ctx.fill();
@@ -1005,6 +1198,9 @@ export const VideoPreview: React.FC = () => {
             }
 
             const resolveFillStyle = (ly: number): string | CanvasGradient => {
+              if (rainbowHueShift !== null) {
+                return `hsl(${Math.round(rainbowHueShift)}, 95%, 62%)`;
+              }
               if (t.gradientColors && t.gradientColors.length === 2) {
                 const g = ctx.createLinearGradient(0, ly - scaledFontSize * 0.55, 0, ly + scaledFontSize * 0.55);
                 g.addColorStop(0, t.gradientColors[0]);
@@ -1023,7 +1219,7 @@ export const VideoPreview: React.FC = () => {
             ctx.shadowOffsetX = shOffX;
             ctx.shadowOffsetY = shOffY;
 
-            if (t.animation === 'karaoke' && lines.length === 1) {
+            if (t.animation === 'karaoke' && lines.length === 1 && displayText.length > 0) {
               const words = displayText.split(/\s+/).filter(Boolean);
               const activeWordIdx = Math.min(words.length - 1, Math.floor(progress * words.length));
               const totalW = ctx.measureText(displayText).width;
@@ -1051,11 +1247,11 @@ export const VideoPreview: React.FC = () => {
                 ctx.fillText(wordWithSpace, xCursor, 0);
                 xCursor += ctx.measureText(wordWithSpace).width;
               });
-            } else {
+            } else if (displayText.length > 0) {
               const startY = -((lines.length - 1) * lineHeight) / 2;
               lines.forEach((line, lIdx) => {
                 const ly = startY + lIdx * lineHeight;
-                if (t.animation === 'glitch') {
+                if (activeGlitch || t.animation === 'glitch') {
                   ctx.save();
                   ctx.fillStyle = 'rgba(0, 245, 212, 0.65)';
                   ctx.fillText(line, -4, ly);
@@ -1093,6 +1289,7 @@ export const VideoPreview: React.FC = () => {
                 ctx.fillText(line, 0, ly);
               });
             }
+            ctx.filter = 'none';
             ctx.shadowOffsetX = 0;
             ctx.shadowOffsetY = 0;
           }
@@ -1271,6 +1468,16 @@ export const VideoPreview: React.FC = () => {
         lastFrameCacheRef.current.delete(cid);
         seekStateRef.current.delete(cid);
         playingClipsRef.current.delete(cid);
+        const ag = clipAudioGraphRef.current.get(cid);
+        if (ag) {
+          try {
+            ag.source.disconnect();
+            ag.masterGain.disconnect();
+          } catch {
+            // ignore
+          }
+          clipAudioGraphRef.current.delete(cid);
+        }
       }
     }
     for (const [aid] of imgMap.entries()) {
@@ -1443,13 +1650,174 @@ export const VideoPreview: React.FC = () => {
       trackMuted: boolean,
       localTime: number
     ) => {
-      let vol = masterMutedRef.current || trackMuted || clip.audio.muted || clip.reversed || clip.frozen ? 0 : clip.audio.volume;
-      if (clip.audio.fadeIn > 0 && localTime < clip.audio.fadeIn) {
-        vol *= Math.max(0, localTime / clip.audio.fadeIn);
+      const aud = clip.audio;
+      let vol = masterMutedRef.current || trackMuted || aud.muted || clip.reversed || clip.frozen ? 0 : aud.volume;
+      if (aud.fadeIn > 0 && localTime < aud.fadeIn) {
+        vol *= Math.max(0, localTime / aud.fadeIn);
       }
-      if (clip.audio.fadeOut > 0 && clip.duration - localTime < clip.audio.fadeOut) {
-        vol *= Math.max(0, (clip.duration - localTime) / clip.audio.fadeOut);
+      if (aud.fadeOut > 0 && clip.duration - localTime < aud.fadeOut) {
+        vol *= Math.max(0, (clip.duration - localTime) / aud.fadeOut);
       }
+
+      // Live Preserves Pitch toggle (CapCut speed pitch lock!)
+      const wantPreservePitch = aud.preservesPitch !== false;
+      const pitchEl = el as HTMLMediaElement & { preservesPitch?: boolean; webkitPreservesPitch?: boolean };
+      if (typeof pitchEl.preservesPitch === 'boolean' && pitchEl.preservesPitch !== wantPreservePitch) {
+        pitchEl.preservesPitch = wantPreservePitch;
+      }
+      if (typeof pitchEl.webkitPreservesPitch === 'boolean' && pitchEl.webkitPreservesPitch !== wantPreservePitch) {
+        pitchEl.webkitPreservesPitch = wantPreservePitch;
+      }
+
+      const voiceEffect = aud.voiceEffect || 'none';
+      const eqBass = aud.eqBass || 0;
+      const eqMid = aud.eqMid || 0;
+      const eqTreble = aud.eqTreble || 0;
+      const pan = aud.pan || 0;
+      const needsWebAudio =
+        vol > 1.01 ||
+        voiceEffect !== 'none' ||
+        Math.abs(eqBass) >= 0.5 ||
+        Math.abs(eqMid) >= 0.5 ||
+        Math.abs(eqTreble) >= 0.5 ||
+        Math.abs(pan) >= 0.03 ||
+        clipAudioGraphRef.current.has(clip.id);
+
+      if (needsWebAudio && typeof AudioContext !== 'undefined') {
+        try {
+          if (!audioCtxRef.current) {
+            audioCtxRef.current = new AudioContext();
+          }
+          const actx = audioCtxRef.current;
+          if (actx.state === 'suspended') {
+            actx.resume().catch(() => {});
+          }
+          let graph = clipAudioGraphRef.current.get(clip.id);
+          if (!graph) {
+            const source = actx.createMediaElementSource(el);
+            const bass = actx.createBiquadFilter();
+            bass.type = 'lowshelf';
+            bass.frequency.value = 110;
+            const mid = actx.createBiquadFilter();
+            mid.type = 'peaking';
+            mid.frequency.value = 1000;
+            mid.Q.value = 1.0;
+            const treble = actx.createBiquadFilter();
+            treble.type = 'highshelf';
+            treble.frequency.value = 6500;
+            const voiceHp = actx.createBiquadFilter();
+            voiceHp.type = 'highpass';
+            voiceHp.frequency.value = 20;
+            const voiceLp = actx.createBiquadFilter();
+            voiceLp.type = 'lowpass';
+            voiceLp.frequency.value = 20000;
+            const voicePeak = actx.createBiquadFilter();
+            voicePeak.type = 'peaking';
+            voicePeak.frequency.value = 1400;
+            voicePeak.Q.value = 1.2;
+            const echoDelay = actx.createDelay(0.6);
+            echoDelay.delayTime.value = 0.18;
+            const echoGain = actx.createGain();
+            echoGain.gain.value = 0;
+            const dryGain = actx.createGain();
+            dryGain.gain.value = 1;
+            const panner = actx.createStereoPanner();
+            const masterGain = actx.createGain();
+
+            source.connect(bass);
+            bass.connect(mid);
+            mid.connect(treble);
+            treble.connect(voiceHp);
+            voiceHp.connect(voiceLp);
+            voiceLp.connect(voicePeak);
+            voicePeak.connect(dryGain);
+            voicePeak.connect(echoDelay);
+            echoDelay.connect(echoGain);
+            echoGain.connect(panner);
+            dryGain.connect(panner);
+            panner.connect(masterGain);
+            masterGain.connect(actx.destination);
+
+            graph = { source, bass, mid, treble, voiceHp, voiceLp, voicePeak, echoDelay, echoGain, dryGain, panner, masterGain };
+            clipAudioGraphRef.current.set(clip.id, graph);
+          }
+
+          // Apply 3-Band EQ + Voice Changer tonal shaping live
+          let extraBass = 0;
+          let extraTreble = 0;
+          let hpFreq = 20;
+          let lpFreq = 20000;
+          let peakGain = 0;
+          let echoAmt = 0;
+          let echoTime = 0.18;
+          switch (voiceEffect) {
+            case 'deep':
+              extraBass = 8;
+              extraTreble = -4;
+              lpFreq = 5500;
+              break;
+            case 'chipmunk':
+              hpFreq = 260;
+              extraTreble = 5;
+              break;
+            case 'helium':
+              hpFreq = 380;
+              extraTreble = 7;
+              break;
+            case 'demon':
+              extraBass = 11;
+              extraTreble = -5;
+              echoAmt = 0.42;
+              echoTime = 0.065;
+              break;
+            case 'robot':
+              hpFreq = 220;
+              lpFreq = 3800;
+              peakGain = 8;
+              echoAmt = 0.55;
+              echoTime = 0.022;
+              break;
+            case 'megaphone':
+              hpFreq = 540;
+              lpFreq = 2600;
+              peakGain = 9;
+              break;
+            case 'echo':
+              echoAmt = 0.5;
+              echoTime = 0.19;
+              break;
+            case 'radio':
+              hpFreq = 350;
+              lpFreq = 2900;
+              peakGain = 5;
+              break;
+            case 'podcast':
+              hpFreq = 85;
+              extraBass = 3.5;
+              extraTreble = 2.5;
+              peakGain = 2;
+              break;
+          }
+
+          graph.bass.gain.value = eqBass + extraBass;
+          graph.mid.gain.value = eqMid;
+          graph.treble.gain.value = eqTreble + extraTreble;
+          graph.voiceHp.frequency.value = hpFreq;
+          graph.voiceLp.frequency.value = lpFreq;
+          graph.voicePeak.gain.value = peakGain;
+          graph.echoDelay.delayTime.value = echoTime;
+          graph.echoGain.gain.value = echoAmt;
+          graph.panner.pan.value = Math.max(-1, Math.min(1, pan));
+          graph.masterGain.gain.value = Math.max(0, Math.min(3, vol));
+
+          el.volume = 1;
+          el.muted = vol === 0;
+          return;
+        } catch {
+          // Fallback to native element volume if Web Audio fails
+        }
+      }
+
       const clampedVol = Math.max(0, Math.min(1, vol));
       el.volume = clampedVol;
       el.muted = clampedVol === 0;

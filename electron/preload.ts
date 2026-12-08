@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron';
 
 contextBridge.exposeInMainWorld('cutforge', {
   openMediaDialog: () => ipcRenderer.invoke('dialog:openMedia'),
+  openSubtitleDialog: () => ipcRenderer.invoke('dialog:openSubtitle'),
   saveProjectDialog: (defaultName: string) => ipcRenderer.invoke('dialog:saveProject', defaultName),
   openProjectDialog: () => ipcRenderer.invoke('dialog:openProject'),
   saveExportDialog: (defaultName: string, format: string) =>
@@ -15,6 +16,7 @@ contextBridge.exposeInMainWorld('cutforge', {
   createPreviewProxy: (filePath: string, hasAudio = true) =>
     ipcRenderer.invoke('media:createPreviewProxy', filePath, hasAudio),
   materializeSfx: (sfxId: string) => ipcRenderer.invoke('sfx:materialize', sfxId),
+  previewSfx: (sfxId: string) => ipcRenderer.invoke('sfx:preview', sfxId),
   detectSilence: (filePath: string, noiseDb: number, minDuration: number) =>
     ipcRenderer.invoke('ai:detectSilence', filePath, noiseDb, minDuration),
   generateTTS: (text: string, voice: string, rate: number) =>
@@ -45,6 +47,7 @@ contextBridge.exposeInMainWorld('cutforge', {
   },
   confirmClose: () => ipcRenderer.invoke('app:confirmClose'),
 
+  getHardwareEncoders: () => ipcRenderer.invoke('export:hwInfo'),
   exportVideo: (payload: unknown) => ipcRenderer.invoke('export:start', payload),
   cancelExport: () => ipcRenderer.invoke('export:cancel'),
   onExportProgress: (cb: (event: any) => void) => {

@@ -116,7 +116,7 @@ export const LeftSidebar: React.FC = () => {
     return entry;
   };
 
-  const handlePreviewSfx = (preset: SfxPreset) => {
+  const handlePreviewSfx = async (preset: SfxPreset) => {
     if (previewAudioRef.current) {
       previewAudioRef.current.pause();
       previewAudioRef.current = null;
@@ -125,13 +125,29 @@ export const LeftSidebar: React.FC = () => {
       setPlayingSfxId(null);
       return;
     }
-    const entry = getOrBuildSfxPreview(preset);
-    const audio = new Audio(entry.url);
-    audio.onended = () => setPlayingSfxId(null);
-    audio.onerror = () => setPlayingSfxId(null);
-    previewAudioRef.current = audio;
     setPlayingSfxId(preset.id);
-    audio.play().catch(() => setPlayingSfxId(null));
+    try {
+      let playUrl = '';
+      if (window.cutforge?.previewSfx) {
+        const res = await window.cutforge.previewSfx(preset.id);
+        playUrl = res.url;
+      } else {
+        playUrl = preset.sourceUrl || getOrBuildSfxPreview(preset).url;
+      }
+      const audio = new Audio(playUrl);
+      audio.onended = () => setPlayingSfxId(null);
+      audio.onerror = () => {
+        const fb = getOrBuildSfxPreview(preset);
+        const fbAudio = new Audio(fb.url);
+        fbAudio.onended = () => setPlayingSfxId(null);
+        previewAudioRef.current = fbAudio;
+        fbAudio.play().catch(() => setPlayingSfxId(null));
+      };
+      previewAudioRef.current = audio;
+      await audio.play();
+    } catch {
+      setPlayingSfxId(null);
+    }
   };
 
   const handleAddSfxToTimeline = async (preset: SfxPreset) => {
@@ -812,7 +828,7 @@ export const LeftSidebar: React.FC = () => {
                 }}
                 onClick={() => setAudioSubTab('sfx')}
               >
-                <Volume2 size={13} /> SFX & Fragman ({SFX_LIBRARY.length})
+                <Volume2 size={13} /> Gerçek SFX & Müzik ({SFX_LIBRARY.length})
               </button>
               <button
                 className="btn-secondary"
@@ -831,6 +847,20 @@ export const LeftSidebar: React.FC = () => {
 
             {audioSubTab === 'sfx' ? (
               <>
+                <div
+                  style={{
+                    fontSize: 10,
+                    color: '#6fffe9',
+                    background: 'rgba(16, 185, 129, 0.1)',
+                    border: '1px solid rgba(16, 185, 129, 0.28)',
+                    borderRadius: 6,
+                    padding: '5px 8px',
+                    lineHeight: 1.35,
+                  }}
+                >
+                  ✓ <strong>62 Gerçek Stüdyo Kaydı (CC0 Telifsiz)</strong> — 50 gerçek SFX + 12 fon müziği, ticari kullanıma açık.
+                </div>
+
                 {/* Search input */}
                 <div style={{ position: 'relative' }}>
                   <Search
@@ -841,7 +871,7 @@ export const LeftSidebar: React.FC = () => {
                   <input
                     className="input-dark"
                     style={{ paddingLeft: 28, fontSize: 11 }}
-                    placeholder="Silah, boom, fragman, kapı, araba, bıçak, kavga..."
+                    placeholder="Silah, boom, müzik, lo-fi, whoosh, glitch, komedi, alkış..."
                     value={sfxQuery}
                     onChange={(e) => setSfxQuery(e.target.value)}
                   />

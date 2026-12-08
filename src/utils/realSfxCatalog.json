@@ -1,0 +1,621 @@
+[
+  {
+    "id": "cinematic_boom",
+    "name": "Sinematik Boom (Gerçek Braam)",
+    "category": "cinematic",
+    "duration": 2.3,
+    "tags": "boom braam fragman bass darbe sinema intro",
+    "badge": "POPÜLER",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/soundkit/sfx/cinematic-braam.wav"
+  },
+  {
+    "id": "aggressive_braam",
+    "name": "Agresif Fragman Braam",
+    "category": "cinematic",
+    "duration": 2.1,
+    "tags": "braam sert aksiyon fragman bas",
+    "badge": "PRO",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/soundkit/sfx/aggressive-braam.wav"
+  },
+  {
+    "id": "cinematic_ending",
+    "name": "Sinematik Final Darbe (Massive Slam)",
+    "category": "cinematic",
+    "duration": 3.1,
+    "tags": "ending bitis final kapanis slam fragman",
+    "badge": "POPÜLER",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/sfx-kit/cinematic-hits/cinematic-slam-massive.wav"
+  },
+  {
+    "id": "cinematic_impact",
+    "name": "Derin Sinematik Impact",
+    "category": "cinematic",
+    "duration": 4.0,
+    "tags": "impact darbe sinema efekt bas",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/barty-motion-graphics/impact/fs-177242-cinematic-impact.ogg"
+  },
+  {
+    "id": "dramatic_hit",
+    "name": "Dramatik Film Vuruşu",
+    "category": "cinematic",
+    "duration": 4.0,
+    "tags": "dramatik hit vurus dizi sahne",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/barty-motion-graphics/impact/fs-222517-dramatic-hit.ogg"
+  },
+  {
+    "id": "michael_bay_hit",
+    "name": "Hollywood Aksiyon Darbesi",
+    "category": "cinematic",
+    "duration": 4.0,
+    "tags": "hollywood aksiyon boom patlama fragman",
+    "badge": "PRO",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/barty-motion-graphics/impact/fs-347561-micheal-bay-hit.ogg"
+  },
+  {
+    "id": "sub_bass_drop",
+    "name": "Sub Bass Drop (Derin Düşüş)",
+    "category": "cinematic",
+    "duration": 6.0,
+    "tags": "sub bass drop derin gecis sinematik",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/soundkit/sfx/cinematic-sub-drop.wav"
+  },
+  {
+    "id": "trailer_riser",
+    "name": "Fragman Yükseliş (Dramatic Riser)",
+    "category": "cinematic",
+    "duration": 2.1,
+    "tags": "riser yukselis gerilim fragman gecis",
+    "badge": "POPÜLER",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/soundkit/sfx/cinematic-dramatic-film-riser.wav"
+  },
+  {
+    "id": "strings_riser",
+    "name": "Orkestra Yaylı Gerilim Yükselişi",
+    "category": "cinematic",
+    "duration": 5.5,
+    "tags": "yayli orkestra riser gerilim korku",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/soundkit/sfx/cinematic-strings-riser.wav"
+  },
+  {
+    "id": "reverse_cymbal",
+    "name": "Ters Zil Yükseliş (Reverse Cymbal)",
+    "category": "cinematic",
+    "duration": 3.1,
+    "tags": "ters zil cymbal gecis yukselis",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/soundkit/sfx/reverse-cymbal-crash.wav"
+  },
+  {
+    "id": "trailer_tension_drone",
+    "name": "Karanlık Gerilim Atmosferi",
+    "category": "cinematic",
+    "duration": 15.0,
+    "maxSeconds": 15,
+    "tags": "gerilim drone korku dizi atmosfer karanlik",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/redeclipse-ambience/ominous.ogg"
+  },
+
+  {
+    "id": "epic_trailer_music",
+    "name": "Epik Savaş & Fragman Müziği",
+    "category": "music",
+    "duration": 30.0,
+    "maxSeconds": 30,
+    "isMusic": true,
+    "tags": "fragman muzik epik savas orkestra aksiyon",
+    "badge": "MÜZİK",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/SoundSafari/CC0-1.0-Music/main/chosic.com/Battle(chosic.com).mp3"
+  },
+  {
+    "id": "action_trailer_beat",
+    "name": "Aksiyon Elektronik Ritim (Techno Drive)",
+    "category": "music",
+    "duration": 30.0,
+    "maxSeconds": 30,
+    "isMusic": true,
+    "tags": "aksiyon elektronik techno ritim edit muzik",
+    "badge": "MÜZİK",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/soundkit/music-beds/techno-drive.mp3"
+  },
+  {
+    "id": "drama_series_piano",
+    "name": "Duygusal Piyano Fon Müziği",
+    "category": "music",
+    "duration": 30.0,
+    "maxSeconds": 30,
+    "isMusic": true,
+    "tags": "piyano duygusal dramatik dizi fon muzik",
+    "badge": "MÜZİK",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/soundkit/music-beds/emotional-piano.mp3"
+  },
+  {
+    "id": "music_orchestral_ending",
+    "name": "Sinematik Orkestra Final Müziği",
+    "category": "music",
+    "duration": 30.0,
+    "maxSeconds": 30,
+    "isMusic": true,
+    "tags": "orkestra final kapanis sinematik muzik",
+    "badge": "MÜZİK",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/soundkit/music-beds/orchestral-ending.mp3"
+  },
+  {
+    "id": "music_power_beat",
+    "name": "Güçlü Reels & Spor Ritmi",
+    "category": "music",
+    "duration": 30.0,
+    "maxSeconds": 30,
+    "isMusic": true,
+    "tags": "reels tiktok spor motivasyon beat ritim muzik",
+    "badge": "POPÜLER",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/soundkit/music-beds/power-of-the-beat.mp3"
+  },
+  {
+    "id": "music_cyberpunk",
+    "name": "Cyberpunk Synthwave Gece Müziği",
+    "category": "music",
+    "duration": 30.0,
+    "maxSeconds": 30,
+    "isMusic": true,
+    "tags": "cyberpunk synthwave neon gece oyun edit muzik",
+    "badge": "MÜZİK",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/soundkit/music-beds/cyberpunk-moonlight-sonata.mp3"
+  },
+  {
+    "id": "music_cinematic_pad",
+    "name": "Belgesel & Sinematik Atmosfer Pad",
+    "category": "music",
+    "duration": 30.0,
+    "maxSeconds": 30,
+    "isMusic": true,
+    "tags": "belgesel pad atmosfer uzay derin fon muzik",
+    "badge": "MÜZİK",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/soundkit/music-beds/cinematic-synth-pad.mp3"
+  },
+  {
+    "id": "music_vlog_happy",
+    "name": "Neşeli Vlog & Macera Müziği",
+    "category": "music",
+    "duration": 30.0,
+    "maxSeconds": 30,
+    "isMusic": true,
+    "tags": "vlog mutlu neseli youtube gezi muzik",
+    "badge": "MÜZİK",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/soundkit/music-beds/happy-adventure.mp3"
+  },
+  {
+    "id": "music_lofi_chill",
+    "name": "Sakin Lo-Fi / Öğleden Sonra",
+    "category": "music",
+    "duration": 30.0,
+    "maxSeconds": 30,
+    "isMusic": true,
+    "tags": "lofi chill sakin sohbet podcast arka plan muzik",
+    "badge": "POPÜLER",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/soundkit/music-beds/casual-afternoon.mp3"
+  },
+  {
+    "id": "music_summer_vlog",
+    "name": "Yaz Anıları (Akustik Vlog)",
+    "category": "music",
+    "duration": 30.0,
+    "maxSeconds": 30,
+    "isMusic": true,
+    "tags": "yaz tatil akustik vlog sicak muzik",
+    "badge": "MÜZİK",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/soundkit/music-beds/summer-memories.mp3"
+  },
+  {
+    "id": "music_tension_chase",
+    "name": "Yüz Yüze Gerilim & Takip Müziği",
+    "category": "music",
+    "duration": 30.0,
+    "maxSeconds": 30,
+    "isMusic": true,
+    "tags": "gerilim takip aksiyon sahne muzik",
+    "badge": "MÜZİK",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/SoundSafari/CC0-1.0-Music/main/chosic.com/Komiku_-_05_-_Face_to_face_tension(chosic.com).mp3"
+  },
+  {
+    "id": "music_corporate_clean",
+    "name": "Kurumsal Sunum & Tanıtım Fon Müziği",
+    "category": "music",
+    "duration": 30.0,
+    "maxSeconds": 30,
+    "isMusic": true,
+    "tags": "kurumsal sunum tanitim reklam teknoloji muzik",
+    "badge": "MÜZİK",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/SoundSafari/CC0-1.0-Music/main/chosic.com/HinaCC0_003_For-presentation(chosic.com).mp3"
+  },
+
+  {
+    "id": "pistol_shot",
+    "name": "Gerçek Silah Atışı (Hızlı)",
+    "category": "weapons",
+    "duration": 0.4,
+    "tags": "silah tabanca tufek ates mermi aksiyon",
+    "badge": "POPÜLER",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/lavender-cc0-sounds/warfork-cc0/sounds/weapons/machinegun_fire.ogg"
+  },
+  {
+    "id": "shotgun_blast",
+    "name": "Pompalı Tüfek Atışı",
+    "category": "weapons",
+    "duration": 1.2,
+    "tags": "silah pompali tufek agir patlama aksiyon",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/lavender-cc0-sounds/warfork-cc0/sounds/weapons/riotgun_fire_strong.ogg"
+  },
+  {
+    "id": "sniper_heavy",
+    "name": "Keskin Nişancı / Ağır Atış",
+    "category": "weapons",
+    "duration": 0.9,
+    "tags": "sniper keskin nisanci tufek agir silah",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/lavender-cc0-sounds/warfork-cc0/sounds/weapons/instagun_strong.ogg"
+  },
+  {
+    "id": "rocket_fire",
+    "name": "Roket Fırlatma",
+    "category": "weapons",
+    "duration": 0.9,
+    "tags": "roket fuze firlatma savas aksiyon",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/lavender-cc0-sounds/warfork-cc0/sounds/weapons/rocket_fire_strong.ogg"
+  },
+  {
+    "id": "big_explosion",
+    "name": "Büyük Patlama (Gerçek Kayıt)",
+    "category": "weapons",
+    "duration": 1.8,
+    "tags": "patlama bomba alev aksiyon film",
+    "badge": "POPÜLER",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/lavender-cc0-sounds/warfork-cc0/sounds/weapons/rocket_strong_explosion.ogg"
+  },
+  {
+    "id": "explosive_whoosh",
+    "name": "Patlayıcı Aksiyon Geçiş Darbesi",
+    "category": "weapons",
+    "duration": 2.5,
+    "tags": "patlama impact whoosh aksiyon gecis",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/soundkit/sfx/explosive-impact-whoosh.wav"
+  },
+  {
+    "id": "heavy_punch",
+    "name": "Ağır Yumruk Darbesi",
+    "category": "weapons",
+    "duration": 0.5,
+    "tags": "kavga yumruk darbe dovus vurus",
+    "badge": "POPÜLER",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/barty-motion-graphics/impact/kenney-impact-impactpunch-heavy-000.ogg"
+  },
+  {
+    "id": "fight_slap",
+    "name": "Hızlı Yumruk Savurma (Swish)",
+    "category": "weapons",
+    "duration": 0.3,
+    "tags": "tokat kavga savurma hizli dovus",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/soundkit/sfx/punch-swish.wav"
+  },
+  {
+    "id": "knife_slash",
+    "name": "Bıçak / Kılıç Savurma",
+    "category": "weapons",
+    "duration": 0.8,
+    "tags": "bicak kesme metal kilic aksiyon",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/soundkit/sfx/metal-skimmer-whoosh.wav"
+  },
+  {
+    "id": "sword_clash",
+    "name": "Metal / Kılıç Çarpışması",
+    "category": "weapons",
+    "duration": 1.1,
+    "tags": "kilic bicak carpisma dovus metal",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/soundkit/sfx/metal-hammer-hit-1.wav"
+  },
+
+  {
+    "id": "fast_whoosh",
+    "name": "Hızlı Geçiş Whoosh (Keskin)",
+    "category": "transitions",
+    "duration": 0.3,
+    "tags": "whoosh gecis hizli ruzgar reels",
+    "badge": "POPÜLER",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/sfx-kit/whooshes/whoosh-fast-hard.wav"
+  },
+  {
+    "id": "deep_whoosh",
+    "name": "Sinematik Fragman Whoosh",
+    "category": "transitions",
+    "duration": 1.6,
+    "tags": "whoosh bass sinematik gecis derin fragman",
+    "badge": "PRO",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/soundkit/sfx/sliding-trailer-whoosh.wav"
+  },
+  {
+    "id": "whip_zoom_whoosh",
+    "name": "Kamera Zoom / Whip Geçişi",
+    "category": "transitions",
+    "duration": 2.1,
+    "tags": "whip zoom kamera whoosh gecis edit",
+    "badge": "POPÜLER",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/soundkit/sfx/whoosh-for-whip-zoom.wav"
+  },
+  {
+    "id": "air_whoosh",
+    "name": "Yumuşak Hava Whoosh",
+    "category": "transitions",
+    "duration": 0.7,
+    "tags": "hava whoosh yumusak yazi gecis",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/soundkit/sfx/air-whoosh.wav"
+  },
+  {
+    "id": "glitch_zap",
+    "name": "Dijital Glitch Geçişi",
+    "category": "transitions",
+    "duration": 0.4,
+    "tags": "glitch bozulma dijital siber efekt gecis",
+    "badge": "POPÜLER",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/soundkit/sfx/digital-glitch-transition.wav"
+  },
+  {
+    "id": "vhs_glitch",
+    "name": "VHS Kaset Bozulma",
+    "category": "transitions",
+    "duration": 1.2,
+    "tags": "vhs kaset retro bozulma glitch",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/soundkit/sfx/vhs-glitch.wav"
+  },
+  {
+    "id": "vhs_rewind",
+    "name": "VHS Geri Sarma (Rewind)",
+    "category": "transitions",
+    "duration": 4.0,
+    "tags": "geri sarma rewind vhs kaset gecis",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/barty-motion-graphics/glitch/fs-339521-vhs-rewind-forward-and-eject.ogg"
+  },
+  {
+    "id": "vinyl_scratch",
+    "name": "Plak Çizilme (Record Scratch)",
+    "category": "transitions",
+    "duration": 0.8,
+    "tags": "plak cizilme dj scratch komedi durdurma",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/soundkit/sfx/vinyl-scratch.wav"
+  },
+  {
+    "id": "radio_static",
+    "name": "Radyo Frekans / Parazit Geçişi",
+    "category": "transitions",
+    "duration": 4.8,
+    "tags": "radyo parazit statik frekans gecis",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/soundkit/sfx/radio-static-transition.wav"
+  },
+
+  {
+    "id": "door_slam",
+    "name": "Gerçek Kapı Kapanma",
+    "category": "film",
+    "duration": 0.7,
+    "tags": "kapi carpma kapanma film dizi oda",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/jinglescript-sfx/door-close-1.wav"
+  },
+  {
+    "id": "creaky_door",
+    "name": "Korku Kapı Gıcırtısı",
+    "category": "film",
+    "duration": 0.8,
+    "tags": "kapi gicirti korku gerilim eski",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/jinglescript-sfx/door-creak.wav"
+  },
+  {
+    "id": "camera_shutter",
+    "name": "DSLR Kamera Deklanşörü",
+    "category": "film",
+    "duration": 0.3,
+    "tags": "kamera fotograf cekim deklansor",
+    "badge": "POPÜLER",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/soundkit/sfx/camera-shutter-snap.wav"
+  },
+  {
+    "id": "camera_flash",
+    "name": "Kamera Flaş & Çekim",
+    "category": "film",
+    "duration": 2.9,
+    "tags": "kamera flas cekim paparazzi",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/soundkit/sfx/camera-shutter-flash.wav"
+  },
+  {
+    "id": "ticking_clock",
+    "name": "Gerilim Saat Tik-Tak",
+    "category": "film",
+    "duration": 3.0,
+    "tags": "saat tiktak zaman gerilim",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/sfx-kit/time/time-clock.wav"
+  },
+  {
+    "id": "countdown_clock",
+    "name": "Geri Sayım / Alarm",
+    "category": "film",
+    "duration": 3.6,
+    "tags": "geri sayim countdown saat yarisma",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/sfx-kit/time/time-countdown.wav"
+  },
+  {
+    "id": "police_siren",
+    "name": "Acil Durum / Alarm Sireni",
+    "category": "film",
+    "duration": 4.0,
+    "tags": "polis siren alarm acil aksiyon",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/redeclipse-ambience/alarm.ogg"
+  },
+  {
+    "id": "thunder_massive",
+    "name": "Dev Gök Gürültüsü (Fırtına)",
+    "category": "film",
+    "duration": 4.9,
+    "tags": "gok gurultusu yildirim firtina doga korku",
+    "badge": "PRO",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/sfx-kit/cinematic-hits/cinematic-thunder-massive.wav"
+  },
+  {
+    "id": "eerie_wind",
+    "name": "Rüzgar & Gerilim Ortamı",
+    "category": "film",
+    "duration": 15.0,
+    "maxSeconds": 15,
+    "tags": "ruzgar atmosfer doga korku gece",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/redeclipse-ambience/eerie_wind.ogg"
+  },
+  {
+    "id": "fire_crackle",
+    "name": "Şömine / Ateş Çıtırtısı",
+    "category": "film",
+    "duration": 3.0,
+    "tags": "ates somine kamp doga ortam",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/redeclipse-ambience/fire_loop.ogg"
+  },
+
+  {
+    "id": "social_pop",
+    "name": "Reels / YouTube Pop Efekti",
+    "category": "social",
+    "duration": 0.4,
+    "tags": "pop bildirim baloncuk reels tiktok abone",
+    "badge": "POPÜLER",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/barty-motion-graphics/pop/fs-824189-pop-in-sfx.ogg"
+  },
+  {
+    "id": "mouth_pop",
+    "name": "Ağız Pop (Komik Baloncuk)",
+    "category": "social",
+    "duration": 0.3,
+    "tags": "agiz pop komedi baloncuk yazi",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/barty-motion-graphics/pop/fs-258269-mouth-pop.ogg"
+  },
+  {
+    "id": "notification_ding",
+    "name": "Yumuşak Bildirim Çanı (Ding)",
+    "category": "social",
+    "duration": 0.7,
+    "tags": "bildirim ding zil mesaj youtube",
+    "badge": "POPÜLER",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/barty-motion-graphics/ding/fs-571513-soft-notifications-bell-ding-d.ogg"
+  },
+  {
+    "id": "crowd_applause",
+    "name": "Stadyum & Seyirci Alkışı",
+    "category": "social",
+    "duration": 5.8,
+    "tags": "alkis kalabalik seyirci zafer tebrik",
+    "badge": "POPÜLER",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/soundkit/sfx/stadium-crowd-applause.wav"
+  },
+  {
+    "id": "comedy_ba_dum_tss",
+    "name": "Komedi Ba-Dum-Tss (Şaka Davulu)",
+    "category": "social",
+    "duration": 2.8,
+    "tags": "komedi saka davul badumtss eglence",
+    "badge": "POPÜLER",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/soundkit/sfx/bah-dum-tss-sting.wav"
+  },
+  {
+    "id": "comedy_fail_horn",
+    "name": "Komik Fail Trombon (Wah-Wah)",
+    "category": "social",
+    "duration": 3.0,
+    "tags": "fail hata komedi trombon wahwah",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/soundkit/sfx/fail-party-horn-wah-wah.wav"
+  },
+  {
+    "id": "wrong_buzzer",
+    "name": "Yanlış Cevap Zili (Buzzer)",
+    "category": "social",
+    "duration": 0.4,
+    "tags": "yanlis buzzer hata yarisma uyari",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/soundkit/sfx/wrong-answer-buzzer.wav"
+  },
+  {
+    "id": "victory_fanfare",
+    "name": "Zafer & Başarı Fanfarı",
+    "category": "social",
+    "duration": 4.9,
+    "tags": "zafer basari odul kutlama fanfar",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/soundkit/sfx/victory-fanfare-sting.wav"
+  },
+  {
+    "id": "cash_register",
+    "name": "Kasa Çıngırağı (Ka-Ching!)",
+    "category": "social",
+    "duration": 1.9,
+    "tags": "kasa para kaching satis finans",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/soundkit/sfx/cash-register-closing.wav"
+  },
+  {
+    "id": "keyboard_typing",
+    "name": "Hızlı Klavye Yazma Sesi",
+    "category": "social",
+    "duration": 1.7,
+    "tags": "klavye yazma daktilo bilgisayar ofis",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/sfx-kit/keyboard/keyboard-typing-quick-medium.wav"
+  }
+]

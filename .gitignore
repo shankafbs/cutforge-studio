@@ -3,5 +3,6 @@ dist/
 dist-electron/
 release/
 resources/bin/
+resources/sfx/
 *.log
 .DS_Store

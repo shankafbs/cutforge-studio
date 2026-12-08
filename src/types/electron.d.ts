@@ -47,8 +47,16 @@ export interface AutoSessionMeta {
   projectFilePath?: string | null;
 }
 
+export interface HardwareEncoderInfo {
+  h264: string | null; // e.g. 'h264_nvenc' | 'h264_qsv' | 'h264_amf'
+  hevc: string | null; // e.g. 'hevc_nvenc' | 'hevc_qsv' | 'hevc_amf'
+  vendor: 'nvidia' | 'intel' | 'amd' | 'cpu';
+  label: string;
+}
+
 export interface CutForgeAPI {
   openMediaDialog: () => Promise<string[]>;
+  openSubtitleDialog?: () => Promise<{ filePath: string; content: string; name: string } | null>;
   saveProjectDialog: (defaultName: string) => Promise<string | null>;
   openProjectDialog: () => Promise<string | null>;
   saveExportDialog: (defaultName: string, format: string) => Promise<string | null>;
@@ -57,6 +65,7 @@ export interface CutForgeAPI {
   extractFilmstrip: (filePath: string, duration: number, count?: number) => Promise<string[]>;
   createPreviewProxy: (filePath: string, hasAudio?: boolean) => Promise<string>;
   materializeSfx: (sfxId: string) => Promise<ProbedMedia>;
+  previewSfx?: (sfxId: string) => Promise<{ url: string; realAudio: boolean }>;
   detectSilence: (filePath: string, noiseDb: number, minDuration: number) => Promise<SilenceInterval[]>;
   generateTTS: (text: string, voice: string, rate: number) => Promise<ProbedMedia>;
   listVoices: () => Promise<string[]>;
@@ -64,6 +73,7 @@ export interface CutForgeAPI {
     whisperAvailable: boolean;
     baseModelDownloaded: boolean;
     smallModelDownloaded: boolean;
+    turboModelDownloaded?: boolean;
     modelsDir: string;
   }>;
   transcribeClip: (req: {
@@ -73,10 +83,12 @@ export interface CutForgeAPI {
     clipStartTime: number;
     speed: number;
     language?: string;
-    model?: 'base' | 'small';
-    provider?: 'whisper' | 'gemini';
+    model?: 'base' | 'small' | 'turbo';
+    provider?: 'whisper' | 'gemini' | 'groq' | 'openai';
     geminiApiKey?: string;
     geminiModel?: string;
+    groqApiKey?: string;
+    openaiApiKey?: string;
   }) => Promise<{ segments: TranscribedSegment[]; engine: string; audioPeakDb?: number; diagnostic?: string }>;
   onSpeechProgress: (cb: (event: SpeechProgressEvent) => void) => () => void;
   saveProjectFile: (filePath: string, content: string) => Promise<boolean>;
@@ -91,10 +103,11 @@ export interface CutForgeAPI {
   setPreferences: (partial: { startupBehavior?: StartupBehavior }) => Promise<{ startupBehavior: StartupBehavior }>;
   onRequestClose: (cb: () => void) => () => void;
   confirmClose: () => Promise<void>;
+  getHardwareEncoders?: () => Promise<HardwareEncoderInfo>;
   exportVideo: (payload: {
     project: unknown;
     settings: ExportSettings;
-  }) => Promise<{ success: boolean; outputPath?: string; error?: string }>;
+  }) => Promise<{ success: boolean; outputPath?: string; encoderUsed?: string; elapsedSec?: number; error?: string }>;
   cancelExport: () => Promise<void>;
   onExportProgress: (cb: (event: ExportProgressEvent) => void) => () => void;
   getAppInfo: () => Promise<{ version: string; ffmpegPath: string; ffmpegAvailable: boolean; isPortable: boolean }>;

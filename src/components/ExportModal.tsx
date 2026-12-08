@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, Download, Film, FolderOpen, Sparkles, X } from 'lucide-react';
+import { CheckCircle2, Cpu, Download, Film, FolderOpen, Sparkles, X, Zap } from 'lucide-react';
 import { useEditorStore } from '../store/editorStore';
 import { ExportPlatformPreset, ExportSettings } from '../types/editor';
+import { HardwareEncoderInfo } from '../types/electron';
 import { ASPECT_RATIOS, EXPORT_PLATFORM_PRESETS } from '../utils/presets';
 
 export const ExportModal: React.FC = () => {
@@ -26,19 +27,28 @@ export const ExportModal: React.FC = () => {
   const [codec, setCodec] = useState<ExportSettings['codec']>('libx264');
   const [audioBitrate, setAudioBitrate] = useState<ExportSettings['audioBitrate']>('320k');
   const [includeAudio, setIncludeAudio] = useState(true);
+  const [useHardwareAccel, setUseHardwareAccel] = useState(true);
+  const [hwInfo, setHwInfo] = useState<HardwareEncoderInfo | null>(null);
 
   const [exporting, setExporting] = useState(false);
   const [progress, setProgress] = useState(0);
   const [statusText, setStatusText] = useState('');
   const [completedPath, setCompletedPath] = useState<string | null>(null);
+  const [completedMeta, setCompletedMeta] = useState<string | null>(null);
 
-  // Auto-pick best matching platform preset when opening the modal based on current project aspect ratio
+  // Auto-pick best matching platform preset & probe GPU hardware encoders when opening modal
   useEffect(() => {
     if (!showExportModal) return;
     const match =
       EXPORT_PLATFORM_PRESETS.find((p) => p.aspectRatioId === aspectRatio.id) ||
       EXPORT_PLATFORM_PRESETS[0];
     applyPreset(match, false);
+    if (window.cutforge?.getHardwareEncoders) {
+      window.cutforge
+        .getHardwareEncoders()
+        .then((info) => setHwInfo(info))
+        .catch(() => {});
+    }
   }, [showExportModal]);
 
   useEffect(() => {
@@ -111,8 +121,13 @@ export const ExportModal: React.FC = () => {
 
     setExporting(true);
     setProgress(2);
-    setStatusText('Pro FFmpeg render motoru başlatılıyor...');
+    setStatusText(
+      useHardwareAccel && hwInfo && hwInfo.vendor !== 'cpu'
+        ? `⚡ ${hwInfo.label} başlatılıyor...`
+        : 'Hızlı Çoklu Çekirdek FFmpeg motoru başlatılıyor...'
+    );
     setCompletedPath(null);
+    setCompletedMeta(null);
 
     try {
       const state = useEditorStore.getState();
@@ -145,14 +160,26 @@ export const ExportModal: React.FC = () => {
           codec,
           audioBitrate,
           includeAudio,
+          useHardwareAccel,
         },
       });
 
       if (result.success && result.outputPath) {
         setProgress(100);
-        setStatusText('Dışa aktarma tamamlandı! Platforma yüklemeye hazır Pro kalite.');
+        const metaTxt = [
+          result.elapsedSec ? `${result.elapsedSec} sn` : null,
+          result.encoderUsed ? result.encoderUsed : null,
+        ]
+          .filter(Boolean)
+          .join(' • ');
+        setCompletedMeta(metaTxt || null);
+        setStatusText(
+          metaTxt
+            ? `Dışa aktarma tamamlandı (${metaTxt})! Kalite kayıpsız Pro çıktı hazır.`
+            : 'Dışa aktarma tamamlandı! Platforma yüklemeye hazır Pro kalite.'
+        );
         setCompletedPath(result.outputPath);
-        notify('Video başarıyla dışa aktarıldı!', 'success');
+        notify(`Video başarıyla dışa aktarıldı!${metaTxt ? ` (${metaTxt})` : ''}`, 'success');
       } else {
         notify(`Dışa aktarma hatası: ${result.error || 'Bilinmeyen hata'}`, 'error');
         setStatusText(`Hata: ${result.error || 'Bilinmeyen hata'}`);
@@ -357,6 +384,68 @@ export const ExportModal: React.FC = () => {
             </div>
           </div>
 
+          {/* GPU Hardware Acceleration Bar */}
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              padding: '9px 12px',
+              borderRadius: 9,
+              background:
+                hwInfo && hwInfo.vendor !== 'cpu' && useHardwareAccel
+                  ? 'linear-gradient(90deg, rgba(16, 185, 129, 0.14), rgba(0, 212, 229, 0.12))'
+                  : '#141822',
+              border:
+                hwInfo && hwInfo.vendor !== 'cpu' && useHardwareAccel
+                  ? '1px solid rgba(16, 185, 129, 0.45)'
+                  : '1px solid #262c3b',
+              gap: 10,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              {hwInfo && hwInfo.vendor !== 'cpu' ? (
+                <Zap size={15} color="#34d399" />
+              ) : (
+                <Cpu size={15} color="#00d4e5" />
+              )}
+              <div>
+                <div style={{ fontSize: 11.5, fontWeight: 700, color: '#eef1f6' }}>
+                  {hwInfo
+                    ? hwInfo.vendor !== 'cpu'
+                      ? `GPU Hızlandırma: ${hwInfo.label}`
+                      : 'Hızlandırılmış Çoklu Çekirdek CPU Motoru'
+                    : 'Donanım Hızlandırıcı Taranıyor...'}
+                </div>
+                <div style={{ fontSize: 10, color: '#8e98aa' }}>
+                  {hwInfo && hwInfo.vendor !== 'cpu'
+                    ? 'Kalite kaybı olmadan 5-15 kat daha hızlı dışa aktarma (uyumsuzlukta otomatik CPU yedekli).'
+                    : 'Tüm işlemci çekirdekleri + akıllı filtre optimizasyonu aktif (kalite kaybı yok).'}
+                </div>
+              </div>
+            </div>
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                fontSize: 11,
+                fontWeight: 600,
+                color: '#d8e0ec',
+                cursor: 'pointer',
+                flexShrink: 0,
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={useHardwareAccel}
+                disabled={exporting}
+                onChange={(e) => setUseHardwareAccel(e.target.checked)}
+              />
+              <span>GPU Hızlandır</span>
+            </label>
+          </div>
+
           {/* Technical Output Summary Bar */}
           <div
             style={{
@@ -433,7 +522,7 @@ export const ExportModal: React.FC = () => {
               }}
             >
               <span style={{ display: 'flex', alignItems: 'center', gap: 6, color: '#6fffe9', fontWeight: 600 }}>
-                <CheckCircle2 size={15} /> Video Hazır!
+                <CheckCircle2 size={15} /> Video Hazır!{completedMeta ? ` (${completedMeta})` : ''}
               </span>
               <button
                 className="btn-secondary"

@@ -1,8 +1,50 @@
 import React, { useEffect, useState } from 'react';
-import { Captions, Check, Loader2, Sparkles, X } from 'lucide-react';
+import { Captions, Check, FileUp, Loader2, Sparkles, X } from 'lucide-react';
 import { useEditorStore } from '../store/editorStore';
 import { SUBTITLE_STYLE_PRESETS } from '../utils/presets';
 import { SpeechProgressEvent } from '../types/electron';
+
+type CaptionEngineMode = 'whisper_base' | 'whisper_small' | 'whisper_turbo' | 'groq' | 'openai' | 'gemini';
+
+function parseClientSubtitleFile(raw: string): { start: number; end: number; text: string }[] {
+  const clean = raw
+    .replace(/^\uFEFF/, '')
+    .replace(/\r/g, '')
+    .replace(/^WEBVTT[^\n]*\n+/i, '')
+    .trim();
+  if (!clean) return [];
+  const parseTs = (ts: string) => {
+    const trimmed = ts.trim().split(/\s+/)[0] || '';
+    const full = trimmed.match(/(\d{1,2}):(\d{2}):(\d{2})[,.](\d{1,3})/);
+    if (full) {
+      return Number(full[1]) * 3600 + Number(full[2]) * 60 + Number(full[3]) + Number(full[4].padEnd(3, '0')) / 1000;
+    }
+    const short = trimmed.match(/(\d{1,2}):(\d{2})[,.](\d{1,3})/);
+    if (short) {
+      return Number(short[1]) * 60 + Number(short[2]) + Number(short[3].padEnd(3, '0')) / 1000;
+    }
+    return 0;
+  };
+  const blocks = clean.split(/\n\s*\n/);
+  const out: { start: number; end: number; text: string }[] = [];
+  for (const b of blocks) {
+    const lines = b.split('\n').map((l) => l.trim()).filter(Boolean);
+    const tsIdx = lines.findIndex((l) => l.includes('-->'));
+    if (tsIdx === -1) continue;
+    const [sStr, eStr] = lines[tsIdx].split('-->');
+    const text = lines
+      .slice(tsIdx + 1)
+      .join(' ')
+      .replace(/<[^>]+>/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!text) continue;
+    const start = parseTs(sStr);
+    const end = Math.max(start + 0.35, parseTs(eStr));
+    out.push({ start, end, text });
+  }
+  return out;
+}
 
 export const AutoCaptionModal: React.FC = () => {
   const captionModalClipId = useEditorStore((s) => s.captionModalClipId);
@@ -10,6 +52,7 @@ export const AutoCaptionModal: React.FC = () => {
   const clips = useEditorStore((s) => s.clips);
   const mediaAssets = useEditorStore((s) => s.mediaAssets);
   const aiSettings = useEditorStore((s) => s.aiSettings);
+  const updateAISettings = useEditorStore((s) => s.updateAISettings);
   const addCaptionsBatch = useEditorStore((s) => s.addCaptionsBatch);
   const notify = useEditorStore((s) => s.notify);
 
@@ -18,11 +61,12 @@ export const AutoCaptionModal: React.FC = () => {
   const [customFontSize, setCustomFontSize] = useState<number>(48);
   const [customOpacity, setCustomOpacity] = useState<number>(100);
   const [language, setLanguage] = useState<string>('tr');
-  const [engineMode, setEngineMode] = useState<'whisper_base' | 'whisper_small' | 'gemini'>('whisper_base');
+  const [engineMode, setEngineMode] = useState<CaptionEngineMode>('whisper_turbo');
   const [status, setStatus] = useState<{
     whisperAvailable: boolean;
     baseModelDownloaded: boolean;
     smallModelDownloaded: boolean;
+    turboModelDownloaded?: boolean;
   } | null>(null);
   const [selectedSourceClipId, setSelectedSourceClipId] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
@@ -63,13 +107,22 @@ export const AutoCaptionModal: React.FC = () => {
         .getSpeechStatus()
         .then((st) => {
           setStatus(st);
-          if (!st.whisperAvailable && aiSettings.geminiApiKey?.trim()) {
-            setEngineMode('gemini');
+          if (!st.whisperAvailable) {
+            if (aiSettings.groqApiKey?.trim()) setEngineMode('groq');
+            else if (aiSettings.geminiApiKey?.trim()) setEngineMode('gemini');
+          } else if (st.turboModelDownloaded) {
+            setEngineMode('whisper_turbo');
+          } else if (st.smallModelDownloaded) {
+            setEngineMode('whisper_small');
+          } else if (st.baseModelDownloaded) {
+            setEngineMode('whisper_base');
+          } else {
+            setEngineMode('whisper_turbo');
           }
         })
         .catch(() => {});
     }
-  }, [captionModalClipId, aiSettings.geminiApiKey]);
+  }, [captionModalClipId, aiSettings.geminiApiKey, aiSettings.groqApiKey]);
 
   useEffect(() => {
     if (!captionModalClipId || !window.cutforge?.onSpeechProgress) return;
@@ -88,7 +141,61 @@ export const AutoCaptionModal: React.FC = () => {
     }
   };
 
-  const handleGenerate = async (overrideEngine?: 'whisper_base' | 'whisper_small' | 'gemini') => {
+  const applySegmentsToTimeline = (segments: { start: number; end: number; text: string }[], label: string) => {
+    addCaptionsBatch(
+      segments,
+      {
+        ...preset.settings,
+        color: customColor,
+        fontSize: customFontSize,
+      },
+      {
+        opacity: customOpacity / 100,
+        yPercent: preset.yPercent,
+      }
+    );
+    notify(`${segments.length} Türkçe altyazı (${label}) başarıyla eklendi!`, 'success');
+    setCaptionModalClipId(null);
+  };
+
+  const handleImportSubtitleFile = async () => {
+    try {
+      let raw = '';
+      let fileName = 'altyazi.srt';
+      if (window.cutforge?.openSubtitleDialog) {
+        const picked = await window.cutforge.openSubtitleDialog();
+        if (!picked) return;
+        raw = picked.content;
+        fileName = picked.name;
+      } else {
+        const file = await new Promise<File | null>((resolve) => {
+          const inp = document.createElement('input');
+          inp.type = 'file';
+          inp.accept = '.srt,.vtt';
+          inp.onchange = () => resolve(inp.files?.[0] || null);
+          inp.click();
+        });
+        if (!file) return;
+        fileName = file.name;
+        raw = await file.text();
+      }
+      const parsed = parseClientSubtitleFile(raw);
+      if (parsed.length === 0) {
+        setErrorText('Seçilen .SRT / .VTT dosyasında geçerli zaman damgalı altyazı bulunamadı.');
+        return;
+      }
+      const shifted = parsed.map((s) => ({
+        start: clip.startTime + s.start,
+        end: clip.startTime + s.end,
+        text: s.text,
+      }));
+      applySegmentsToTimeline(shifted, fileName);
+    } catch (err) {
+      setErrorText(`Altyazı dosyası okunamadı: ${String(err)}`);
+    }
+  };
+
+  const handleGenerate = async (overrideEngine?: CaptionEngineMode) => {
     const activeEngine = overrideEngine || engineMode;
     if (overrideEngine) setEngineMode(overrideEngine);
 
@@ -101,7 +208,15 @@ export const AutoCaptionModal: React.FC = () => {
       return;
     }
     if (activeEngine === 'gemini' && !aiSettings.geminiApiKey?.trim()) {
-      setErrorText('Gemini bulut modu için Sol Panel → Yapay Zeka sekmesinden Gemini API anahtarı girin veya ücretsiz Whisper modunu seçin.');
+      setErrorText('Gemini bulut modu için aşağıya veya AI sekmesine Gemini API anahtarı girin.');
+      return;
+    }
+    if (activeEngine === 'groq' && !aiSettings.groqApiKey?.trim()) {
+      setErrorText('Groq Whisper (ücretsiz ultra hızlı) için aşağıya Groq API anahtarı girin (console.groq.com).');
+      return;
+    }
+    if (activeEngine === 'openai' && !aiSettings.openaiApiKey?.trim()) {
+      setErrorText('OpenAI Whisper için aşağıya OpenAI API anahtarı girin.');
       return;
     }
 
@@ -110,6 +225,17 @@ export const AutoCaptionModal: React.FC = () => {
     setProgress({ stage: 'extracting', percent: 5, message: 'Başlatılıyor...' });
 
     try {
+      const provider =
+        activeEngine === 'gemini'
+          ? 'gemini'
+          : activeEngine === 'groq'
+          ? 'groq'
+          : activeEngine === 'openai'
+          ? 'openai'
+          : 'whisper';
+      const model =
+        activeEngine === 'whisper_turbo' ? 'turbo' : activeEngine === 'whisper_small' ? 'small' : 'base';
+
       const res = await window.cutforge.transcribeClip({
         filePath: asset.filePath,
         sourceStart: clip.sourceStart,
@@ -117,10 +243,12 @@ export const AutoCaptionModal: React.FC = () => {
         clipStartTime: clip.startTime,
         speed: clip.speed,
         language,
-        model: activeEngine === 'whisper_small' ? 'small' : 'base',
-        provider: activeEngine === 'gemini' ? 'gemini' : 'whisper',
+        model,
+        provider,
         geminiApiKey: aiSettings.geminiApiKey,
         geminiModel: aiSettings.geminiModel,
+        groqApiKey: aiSettings.groqApiKey,
+        openaiApiKey: aiSettings.openaiApiKey,
       });
 
       if (!res.segments || res.segments.length === 0) {
@@ -132,21 +260,7 @@ export const AutoCaptionModal: React.FC = () => {
         return;
       }
 
-      addCaptionsBatch(
-        res.segments,
-        {
-          ...preset.settings,
-          color: customColor,
-          fontSize: customFontSize,
-        },
-        {
-          opacity: customOpacity / 100,
-          yPercent: preset.yPercent,
-        }
-      );
-
-      notify(`${res.segments.length} Türkçe altyazı (${res.engine}) başarıyla oluşturuldu!`, 'success');
-      setCaptionModalClipId(null);
+      applySegmentsToTimeline(res.segments, res.engine);
     } catch (err) {
       setErrorText(err instanceof Error ? err.message : String(err));
     } finally {
@@ -390,20 +504,75 @@ export const AutoCaptionModal: React.FC = () => {
                 className="input-dark"
                 value={engineMode}
                 disabled={running}
-                onChange={(e) => setEngineMode(e.target.value as 'whisper_base' | 'whisper_small' | 'gemini')}
+                onChange={(e) => {
+                  setEngineMode(e.target.value as CaptionEngineMode);
+                  setErrorText(null);
+                }}
               >
-                <option value="whisper_base">
-                  Whisper Base — Ücretsiz Çevrimdışı Hızlı Türkçe {status?.baseModelDownloaded ? '(✓ Hazır)' : '(141 MB)'}
+                <option value="whisper_turbo">
+                  ★ Whisper Large-v3-Turbo — En Doğru Türkçe (Çevrimdışı) {status?.turboModelDownloaded ? '(✓ Hazır)' : '(547 MB)'}
                 </option>
                 <option value="whisper_small">
-                  Whisper Small — Stüdyo Kalite Türkçe {status?.smallModelDownloaded ? '(✓ Hazır)' : '(466 MB)'}
+                  Whisper Small — Stüdyo Türkçe (Çevrimdışı) {status?.smallModelDownloaded ? '(✓ Hazır)' : '(466 MB)'}
+                </option>
+                <option value="whisper_base">
+                  Whisper Base — Hafif & Hızlı (Çevrimdışı) {status?.baseModelDownloaded ? '(✓ Hazır)' : '(141 MB)'}
+                </option>
+                <option value="groq">
+                  ⚡ Groq Whisper Large-v3-Turbo — Ücretsiz Bulut (~2 sn) {aiSettings.groqApiKey ? '(✓ API Bağlı)' : '(Ücretsiz Anahtar)'}
+                </option>
+                <option value="openai">
+                  OpenAI Whisper-1 — Bulut API {aiSettings.openaiApiKey ? '(✓ API Bağlı)' : '(API Gerekir)'}
                 </option>
                 <option value="gemini">
-                  Gemini AI Bulut — Ultra Hızlı {aiSettings.geminiApiKey ? '(✓ API Bağlı)' : '(API Gerekir)'}
+                  Gemini AI Bulut — Çok Dilli {aiSettings.geminiApiKey ? '(✓ API Bağlı)' : '(API Gerekir)'}
                 </option>
               </select>
             </div>
           </div>
+
+          {/* Inline Cloud API Key Input when Groq / OpenAI / Gemini selected */}
+          {engineMode === 'groq' && (
+            <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+              <label style={{ fontSize: 10.5, color: '#bfeff4', fontWeight: 600 }}>
+                Groq API Anahtarı (console.groq.com adresinden ücretsiz alınır — saniyeler içinde Türkçe çözer)
+              </label>
+              <input
+                type="password"
+                className="input-dark"
+                placeholder="gsk_..."
+                value={aiSettings.groqApiKey || ''}
+                disabled={running}
+                onChange={(e) => updateAISettings({ groqApiKey: e.target.value })}
+              />
+            </div>
+          )}
+          {engineMode === 'openai' && (
+            <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+              <label style={{ fontSize: 10.5, color: '#bfeff4', fontWeight: 600 }}>OpenAI API Anahtarı</label>
+              <input
+                type="password"
+                className="input-dark"
+                placeholder="sk-..."
+                value={aiSettings.openaiApiKey || ''}
+                disabled={running}
+                onChange={(e) => updateAISettings({ openaiApiKey: e.target.value })}
+              />
+            </div>
+          )}
+          {engineMode === 'gemini' && (
+            <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+              <label style={{ fontSize: 10.5, color: '#bfeff4', fontWeight: 600 }}>Google Gemini API Anahtarı</label>
+              <input
+                type="password"
+                className="input-dark"
+                placeholder="AIza..."
+                value={aiSettings.geminiApiKey || ''}
+                disabled={running}
+                onChange={(e) => updateAISettings({ geminiApiKey: e.target.value })}
+              />
+            </div>
+          )}
 
           {/* Progress Bar */}
           {progress && (
@@ -450,8 +619,8 @@ export const AutoCaptionModal: React.FC = () => {
               }}
             >
               <div>{errorText}</div>
-              {engineMode === 'whisper_base' && !running && (
-                <div>
+              {(engineMode === 'whisper_base' || engineMode === 'whisper_small') && !running && (
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                   <button
                     type="button"
                     className="btn-secondary"
@@ -462,10 +631,20 @@ export const AutoCaptionModal: React.FC = () => {
                       color: '#ffd60a',
                       background: 'rgba(255, 214, 10, 0.12)',
                     }}
-                    onClick={() => handleGenerate('whisper_small')}
+                    onClick={() => handleGenerate('whisper_turbo')}
                   >
-                    <Sparkles size={12} /> Whisper Small (Daha Güçlü Türkçe) ile Tekrar Dene
+                    <Sparkles size={12} /> Whisper Large-v3-Turbo ile Dene
                   </button>
+                  {engineMode === 'whisper_base' && (
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      style={{ fontSize: 11, padding: '5px 10px' }}
+                      onClick={() => handleGenerate('whisper_small')}
+                    >
+                      Whisper Small ile Dene
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -484,9 +663,16 @@ export const AutoCaptionModal: React.FC = () => {
             gap: 10,
           }}
         >
-          <span style={{ fontSize: 10.5, color: '#838d9f' }}>
-            Oluşturulduktan sonra tüm altyazıların rengini, boyutunu ve opaklığını tek tıkla değiştirebilirsiniz.
-          </span>
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={running}
+            onClick={handleImportSubtitleFile}
+            title="Hazır .SRT veya .VTT altyazı dosyasını seçili stille zaman çizelgesine ekle"
+            style={{ fontSize: 11, padding: '6px 10px' }}
+          >
+            <FileUp size={13} /> .SRT / .VTT İçe Aktar
+          </button>
           <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
             <button
               type="button"
