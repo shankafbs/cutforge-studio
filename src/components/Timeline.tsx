@@ -3,6 +3,7 @@ import {
   ArrowLeftToLine,
   ArrowRightToLine,
   Bookmark,
+  Captions,
   ChevronLeft,
   ChevronRight,
   Copy,
@@ -1149,6 +1150,28 @@ export const Timeline: React.FC = () => {
           </button>
           <button className="btn-secondary" style={{ padding: '3px 7px', fontSize: 10 }} onClick={() => addTrack('text')}>
             <Plus size={11} /> Metin
+          </button>
+          <button
+            className="btn-secondary"
+            title="Zaman çizelgesindeki tüm videoları ve sesleri sırayla tarayıp tek tıkla Türkçe altyazı oluştur"
+            style={{
+              padding: '3px 8px',
+              fontSize: 10,
+              borderColor: 'rgba(255, 214, 10, 0.45)',
+              color: '#ffe066',
+              background: 'rgba(255, 214, 10, 0.1)',
+            }}
+            onClick={() => {
+              const st = useEditorStore.getState();
+              const hasMedia = st.clips.some((c) => c.type === 'video' || c.type === 'audio');
+              if (!hasMedia) {
+                st.notify('Önce zaman çizelgesine video veya ses klibi ekleyin.', 'info');
+                return;
+              }
+              st.setCaptionModalClipId('__ALL_TIMELINE__');
+            }}
+          >
+            <Captions size={11} color="#ffd60a" /> Altyazı (AI)
           </button>
         </div>
 

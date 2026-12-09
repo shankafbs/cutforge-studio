@@ -358,18 +358,15 @@ export const AIPanel: React.FC = () => {
               style={{ width: '100%', padding: '8px 10px', fontSize: 11.5 }}
               onClick={() => {
                 const st = useEditorStore.getState();
-                const target =
-                  (selectedClip && (selectedClip.type === 'video' || selectedClip.type === 'audio') ? selectedClip : null) ||
-                  st.clips.find((c) => c.type === 'video' || c.type === 'audio');
-                if (!target) {
+                const hasMedia = st.clips.some((c) => c.type === 'video' || c.type === 'audio');
+                if (!hasMedia) {
                   notify('Önce zaman çizelgesine konuşma içeren bir video veya ses ekleyin.', 'info');
                   return;
                 }
-                st.setSelectedClipId(target.id);
-                st.setCaptionModalClipId(target.id);
+                st.setCaptionModalClipId('__ALL_TIMELINE__');
               }}
             >
-              <Sparkles size={14} /> Konuşmayı Algıla & Altyazı Oluştur
+              <Sparkles size={14} /> Tüm Zaman Çizelgesi İçin Altyazı Oluştur
             </button>
           </div>
 

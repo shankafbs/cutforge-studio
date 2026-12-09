@@ -1,12 +1,13 @@
-import React, { useEffect, useState } from 'react';
-import { Captions, Check, FileUp, FolderOpen, Loader2, Sparkles, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Captions, Check, FileUp, FolderOpen, Layers, Loader2, Sparkles, X } from 'lucide-react';
 import { useEditorStore } from '../store/editorStore';
-import { MediaAsset, TimelineClip } from '../types/editor';
+import { MediaAsset, TimelineClip, TimelineTrack } from '../types/editor';
 import { SUBTITLE_STYLE_PRESETS } from '../utils/presets';
 import { SpeechProgressEvent } from '../types/electron';
 import { createId } from '../utils/format';
 
 type CaptionEngineMode = 'whisper_base' | 'whisper_small' | 'whisper_turbo' | 'groq' | 'openai' | 'gemini';
+type CaptionScopeMode = 'all' | 'videos_only' | 'single';
 
 export function resolveClipFilePath(
   targetClip: TimelineClip | null,
@@ -39,6 +40,38 @@ export function resolveClipFilePath(
   }
 
   return { filePath: null, asset: byId };
+}
+
+/**
+ * Collects all audible, unmuted, enabled timeline clips in chronological order for 1-click full-timeline captioning.
+ */
+export function collectBatchCaptionTargets(
+  clips: TimelineClip[],
+  tracks: TimelineTrack[],
+  mediaAssets: MediaAsset[],
+  scope: 'all' | 'videos_only'
+): Array<{ clip: TimelineClip; filePath: string }> {
+  const trackMap = new Map(tracks.map((t) => [t.id, t]));
+  const eligible = clips
+    .filter((c) => {
+      if (c.disabled || c.frozen) return false;
+      if (scope === 'videos_only' && c.type !== 'video') return false;
+      if (scope === 'all' && c.type !== 'video' && c.type !== 'audio') return false;
+      if (c.audio?.muted) return false;
+      const tr = trackMap.get(c.trackId);
+      if (tr?.muted) return false;
+      return Boolean(c.assetId || c.sourceFilePath);
+    })
+    .sort((a, b) => a.startTime - b.startTime);
+
+  const out: Array<{ clip: TimelineClip; filePath: string }> = [];
+  for (const c of eligible) {
+    const resolved = resolveClipFilePath(c, mediaAssets);
+    if (resolved.filePath) {
+      out.push({ clip: c, filePath: resolved.filePath });
+    }
+  }
+  return out;
 }
 
 function parseClientSubtitleFile(raw: string): { start: number; end: number; text: string }[] {
@@ -85,6 +118,7 @@ export const AutoCaptionModal: React.FC = () => {
   const captionModalClipId = useEditorStore((s) => s.captionModalClipId);
   const setCaptionModalClipId = useEditorStore((s) => s.setCaptionModalClipId);
   const clips = useEditorStore((s) => s.clips);
+  const tracks = useEditorStore((s) => s.tracks);
   const mediaAssets = useEditorStore((s) => s.mediaAssets);
   const aiSettings = useEditorStore((s) => s.aiSettings);
   const updateAISettings = useEditorStore((s) => s.updateAISettings);
@@ -99,6 +133,7 @@ export const AutoCaptionModal: React.FC = () => {
   const [customOpacity, setCustomOpacity] = useState<number>(100);
   const [language, setLanguage] = useState<string>('tr');
   const [engineMode, setEngineMode] = useState<CaptionEngineMode>('whisper_turbo');
+  const [scopeMode, setScopeMode] = useState<CaptionScopeMode>('all');
   const [status, setStatus] = useState<{
     whisperAvailable: boolean;
     baseModelDownloaded: boolean;
@@ -111,36 +146,62 @@ export const AutoCaptionModal: React.FC = () => {
   const [progress, setProgress] = useState<SpeechProgressEvent | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
 
-  const audioCapableClips = clips.filter(
-    (c) => (c.type === 'video' || c.type === 'audio') && Boolean(c.assetId || c.sourceFilePath)
-  );
-  const effectiveClipId = selectedSourceClipId || captionModalClipId;
-  const clip = effectiveClipId ? clips.find((c) => c.id === effectiveClipId) || null : null;
+  const cancelBatchRef = useRef(false);
+  const batchCtxRef = useRef<{ idx: number; total: number; clipName: string } | null>(null);
+
+  const audioCapableClips = clips
+    .filter((c) => (c.type === 'video' || c.type === 'audio') && Boolean(c.assetId || c.sourceFilePath))
+    .sort((a, b) => a.startTime - b.startTime);
+
+  const allBatchTargets = collectBatchCaptionTargets(clips, tracks, mediaAssets, 'all');
+  const videoBatchTargets = collectBatchCaptionTargets(clips, tracks, mediaAssets, 'videos_only');
+
+  const isGlobalOpen = captionModalClipId === '__ALL_TIMELINE__';
+  const fallbackClip = audioCapableClips[0] || null;
+  const effectiveClipId =
+    selectedSourceClipId || (!isGlobalOpen ? captionModalClipId : null) || fallbackClip?.id || null;
+  const clip = effectiveClipId ? clips.find((c) => c.id === effectiveClipId) || fallbackClip : fallbackClip;
   const resolved = resolveClipFilePath(clip, mediaAssets);
   const resolvedFilePath = manualFilePath || resolved.filePath;
   const preset = SUBTITLE_STYLE_PRESETS.find((p) => p.id === selectedPresetId) || SUBTITLE_STYLE_PRESETS[0];
 
-  // Initialize modal state ONLY when opening a clip (never re-run on API key typing!)
+  // Initialize modal state ONLY when opening (never re-run on API key typing!)
   useEffect(() => {
     if (!captionModalClipId) return;
     setErrorText(null);
     setProgress(null);
     setManualFilePath(null);
+    cancelBatchRef.current = false;
+    batchCtxRef.current = null;
 
     const stNow = useEditorStore.getState();
-    const clicked = stNow.clips.find((c) => c.id === captionModalClipId);
-    if (clicked && clicked.type === 'video' && clicked.audio.muted) {
-      const overlappingAudio = stNow.clips.find(
-        (c) =>
-          c.type === 'audio' &&
-          !c.audio.muted &&
-          Boolean(resolveClipFilePath(c, stNow.mediaAssets).filePath) &&
-          c.startTime < clicked.startTime + clicked.duration &&
-          c.startTime + c.duration > clicked.startTime
-      );
-      setSelectedSourceClipId(overlappingAudio ? overlappingAudio.id : captionModalClipId);
+    const allTargetsNow = collectBatchCaptionTargets(stNow.clips, stNow.tracks, stNow.mediaAssets, 'all');
+
+    if (captionModalClipId === '__ALL_TIMELINE__') {
+      setScopeMode('all');
+      const firstMedia = stNow.clips
+        .filter((c) => c.type === 'video' || c.type === 'audio')
+        .sort((a, b) => a.startTime - b.startTime)[0];
+      setSelectedSourceClipId(allTargetsNow[0]?.clip.id || firstMedia?.id || null);
     } else {
-      setSelectedSourceClipId(captionModalClipId);
+      const clicked = stNow.clips.find((c) => c.id === captionModalClipId);
+      // If multiple audible clips exist on timeline, still default to 'all' when clicking a muted clip or let user pick;
+      // when right-clicking a specific clip, pre-select it while showing the 1-click "Tüm Zaman Çizelgesi" chip!
+      if (clicked && clicked.type === 'video' && clicked.audio.muted) {
+        const overlappingAudio = stNow.clips.find(
+          (c) =>
+            c.type === 'audio' &&
+            !c.audio.muted &&
+            Boolean(resolveClipFilePath(c, stNow.mediaAssets).filePath) &&
+            c.startTime < clicked.startTime + clicked.duration &&
+            c.startTime + c.duration > clicked.startTime
+        );
+        setSelectedSourceClipId(overlappingAudio ? overlappingAudio.id : captionModalClipId);
+        setScopeMode(allTargetsNow.length > 1 ? 'all' : 'single');
+      } else {
+        setSelectedSourceClipId(captionModalClipId);
+        setScopeMode(allTargetsNow.length > 1 ? 'all' : 'single');
+      }
     }
 
     if (window.cutforge?.getSpeechStatus) {
@@ -170,10 +231,22 @@ export const AutoCaptionModal: React.FC = () => {
 
   useEffect(() => {
     if (!captionModalClipId || !window.cutforge?.onSpeechProgress) return;
-    return window.cutforge.onSpeechProgress((ev) => setProgress(ev));
+    return window.cutforge.onSpeechProgress((ev) => {
+      const ctx = batchCtxRef.current;
+      if (ctx && ctx.total > 1) {
+        const overallPct = Math.min(99, Math.round(((ctx.idx + ev.percent / 100) / ctx.total) * 100));
+        setProgress({
+          stage: ev.stage,
+          percent: overallPct,
+          message: `[${ctx.idx + 1}/${ctx.total}] ${ctx.clipName} — ${ev.message}`,
+        });
+      } else {
+        setProgress(ev);
+      }
+    });
   }, [captionModalClipId]);
 
-  if (!captionModalClipId || !clip) return null;
+  if (!captionModalClipId) return null;
 
   const handleSelectPreset = (id: string) => {
     setSelectedPresetId(id);
@@ -228,9 +301,10 @@ export const AutoCaptionModal: React.FC = () => {
         setErrorText('Seçilen .SRT / .VTT dosyasında geçerli zaman damgalı altyazı bulunamadı.');
         return;
       }
+      const baseOffset = scopeMode === 'single' && clip ? clip.startTime : 0;
       const shifted = parsed.map((s) => ({
-        start: clip.startTime + s.start,
-        end: clip.startTime + s.end,
+        start: baseOffset + s.start,
+        end: baseOffset + s.end,
         text: s.text,
       }));
       applySegmentsToTimeline(shifted, fileName);
@@ -240,7 +314,7 @@ export const AutoCaptionModal: React.FC = () => {
   };
 
   const handleRelinkAndGenerate = async () => {
-    if (!window.cutforge?.openMediaDialog) return;
+    if (!window.cutforge?.openMediaDialog || !clip) return;
     const paths = await window.cutforge.openMediaDialog();
     if (!paths || paths.length === 0) return;
     const pickedPath = paths[0];
@@ -254,20 +328,19 @@ export const AutoCaptionModal: React.FC = () => {
     } catch {
       updateClip(clip.id, (c) => ({ ...c, sourceFilePath: pickedPath }), false);
     }
-    await handleGenerate(undefined, pickedPath);
+    setScopeMode('single');
+    await handleGenerate(undefined, pickedPath, 'single');
   };
 
-  const handleGenerate = async (overrideEngine?: CaptionEngineMode, overrideFilePath?: string) => {
+  const handleGenerate = async (
+    overrideEngine?: CaptionEngineMode,
+    overrideFilePath?: string,
+    overrideScope?: CaptionScopeMode
+  ) => {
     const activeEngine = overrideEngine || engineMode;
+    const activeScope = overrideScope || scopeMode;
     if (overrideEngine) setEngineMode(overrideEngine);
 
-    const targetFilePath = overrideFilePath || resolvedFilePath;
-    if (!targetFilePath) {
-      setErrorText(
-        `"${clip.name}" dosyasının disk yolu bulunamadı (sol medya kitaplığından silinmiş veya taşınmış olabilir). Aşağıdaki "Dosyayı Seç ve Devam Et" butonuyla dosyayı gösterin.`
-      );
-      return;
-    }
     if (!window.cutforge?.transcribeClip) {
       setErrorText('Otomatik konuşma algılama yalnızca masaüstü (Electron) uygulamasında çalışır.');
       return;
@@ -285,50 +358,128 @@ export const AutoCaptionModal: React.FC = () => {
       return;
     }
 
+    // Build chronological queue of clips to transcribe
+    let queue: Array<{ clip: TimelineClip; filePath: string }> = [];
+    if (activeScope === 'all' || activeScope === 'videos_only') {
+      queue = collectBatchCaptionTargets(clips, tracks, mediaAssets, activeScope);
+      if (queue.length === 0) {
+        if (clip && (overrideFilePath || resolvedFilePath)) {
+          queue = [{ clip, filePath: (overrideFilePath || resolvedFilePath)! }];
+        } else {
+          setErrorText(
+            audioCapableClips.length > 0
+              ? 'Zaman çizelgesindeki kliplerin sesi kapalı veya dosya bağlantısı eksik. Sesi açık bir klip seçin veya aşağıdan dosyayı yeniden bağlayın.'
+              : 'Zaman çizelgesinde altyazı çıkarılacak video veya ses klibi bulunmuyor.'
+          );
+          return;
+        }
+      }
+    } else {
+      const targetFilePath = overrideFilePath || resolvedFilePath;
+      if (!clip || !targetFilePath) {
+        setErrorText(
+          clip
+            ? `"${clip.name}" dosyasının disk yolu bulunamadı (sol medya kitaplığından silinmiş veya taşınmış olabilir). Aşağıdaki "Dosyayı Seç ve Devam Et" butonuyla dosyayı gösterin.`
+            : 'Altyazı oluşturulacak klip bulunamadı.'
+        );
+        return;
+      }
+      queue = [{ clip, filePath: targetFilePath }];
+    }
+
     setRunning(true);
     setErrorText(null);
-    setProgress({ stage: 'extracting', percent: 5, message: 'Başlatılıyor...' });
+    cancelBatchRef.current = false;
+    setProgress({
+      stage: 'extracting',
+      percent: 3,
+      message:
+        queue.length > 1
+          ? `Tüm zaman çizelgesi taranıyor (${queue.length} klip sırayla işlenecek)...`
+          : 'Başlatılıyor...',
+    });
+
+    const provider =
+      activeEngine === 'gemini'
+        ? 'gemini'
+        : activeEngine === 'groq'
+        ? 'groq'
+        : activeEngine === 'openai'
+        ? 'openai'
+        : 'whisper';
+    const model =
+      activeEngine === 'whisper_turbo' ? 'turbo' : activeEngine === 'whisper_small' ? 'small' : 'base';
+
+    const combinedSegments: { start: number; end: number; text: string }[] = [];
+    let lastEngineName = provider;
+    let lastDiagnostic = '';
+    let clipsWithSpeech = 0;
 
     try {
-      const provider =
-        activeEngine === 'gemini'
-          ? 'gemini'
-          : activeEngine === 'groq'
-          ? 'groq'
-          : activeEngine === 'openai'
-          ? 'openai'
-          : 'whisper';
-      const model =
-        activeEngine === 'whisper_turbo' ? 'turbo' : activeEngine === 'whisper_small' ? 'small' : 'base';
+      for (let i = 0; i < queue.length; i++) {
+        if (cancelBatchRef.current) break;
+        const item = queue[i];
+        batchCtxRef.current = { idx: i, total: queue.length, clipName: item.clip.name };
+        setProgress({
+          stage: 'extracting',
+          percent: Math.max(4, Math.round((i / queue.length) * 100)),
+          message:
+            queue.length > 1
+              ? `[${i + 1}/${queue.length}] ${item.clip.name} inceleniyor... (${combinedSegments.length} altyazı bulundu)`
+              : `${item.clip.name} inceleniyor...`,
+        });
 
-      const res = await window.cutforge.transcribeClip({
-        filePath: targetFilePath,
-        sourceStart: clip.sourceStart,
-        clipDuration: clip.duration,
-        clipStartTime: clip.startTime,
-        speed: clip.speed,
-        language,
-        model,
-        provider,
-        geminiApiKey: aiSettings.geminiApiKey,
-        geminiModel: aiSettings.geminiModel,
-        groqApiKey: aiSettings.groqApiKey,
-        openaiApiKey: aiSettings.openaiApiKey,
-      });
+        try {
+          const res = await window.cutforge.transcribeClip({
+            filePath: item.filePath,
+            sourceStart: item.clip.sourceStart,
+            clipDuration: item.clip.duration,
+            clipStartTime: item.clip.startTime,
+            speed: item.clip.speed,
+            language,
+            model,
+            provider,
+            geminiApiKey: aiSettings.geminiApiKey,
+            geminiModel: aiSettings.geminiModel,
+            groqApiKey: aiSettings.groqApiKey,
+            openaiApiKey: aiSettings.openaiApiKey,
+          });
+          lastEngineName = res.engine || lastEngineName;
+          if (res.diagnostic) lastDiagnostic = res.diagnostic;
+          if (res.segments && res.segments.length > 0) {
+            combinedSegments.push(...res.segments);
+            clipsWithSpeech += 1;
+          }
+        } catch (clipErr) {
+          // If single clip mode or fatal auth/engine error, stop immediately; otherwise skip broken clip and continue batch
+          const msg = clipErr instanceof Error ? clipErr.message : String(clipErr);
+          if (queue.length === 1 || /API|401|403|anahtar|motoru bulunamadı/i.test(msg)) {
+            throw clipErr;
+          }
+          lastDiagnostic = `${item.clip.name}: ${msg}`;
+        }
+      }
 
-      if (!res.segments || res.segments.length === 0) {
+      batchCtxRef.current = null;
+      combinedSegments.sort((a, b) => a.start - b.start);
+
+      if (combinedSegments.length === 0) {
         setErrorText(
-          res.diagnostic ||
-            'Videoda algılanabilir konuşma bulunamadı. Sesin kapalı olmadığından ve konuşma içerdiğinden emin olun.'
+          lastDiagnostic ||
+            `${queue.length} klip tarandı ancak algılanabilir konuşma bulunamadı. Sesin kapalı olmadığından ve konuşma içerdiğinden emin olun.`
         );
-        setRunning(false);
         return;
       }
 
-      applySegmentsToTimeline(res.segments, res.engine);
+      const summaryLabel =
+        queue.length > 1
+          ? `${clipsWithSpeech}/${queue.length} klip • ${lastEngineName}`
+          : lastEngineName;
+      applySegmentsToTimeline(combinedSegments, summaryLabel);
     } catch (err) {
       setErrorText(err instanceof Error ? err.message : String(err));
     } finally {
+      batchCtxRef.current = null;
       setRunning(false);
     }
   };
@@ -391,7 +542,13 @@ export const AutoCaptionModal: React.FC = () => {
                 Otomatik Altyazı Oluştur (Türkçe AI)
               </div>
               <div style={{ fontSize: 11, color: '#8d96a8' }}>
-                Klip: {clip.name} • {clip.duration.toFixed(1)} sn
+                {scopeMode === 'all'
+                  ? `Tüm Zaman Çizelgesi • ${allBatchTargets.length} sesli klip sırayla taranacak`
+                  : scopeMode === 'videos_only'
+                  ? `Tüm Videolar • ${videoBatchTargets.length} video klibi sırayla taranacak`
+                  : clip
+                  ? `Tek Klip: ${clip.name} • ${clip.duration.toFixed(1)} sn`
+                  : 'Zaman çizelgesi taranacak'}
               </div>
             </div>
           </div>
@@ -519,8 +676,61 @@ export const AutoCaptionModal: React.FC = () => {
             </div>
           </div>
 
-          {/* Audio Source Clip Selector (helpful when speech is on a separate audio track!) */}
-          {audioCapableClips.length > 1 && (
+          {/* Scope Switcher: Whole Timeline (All Audible Clips) vs Videos Only vs Single Clip */}
+          <div>
+            <div style={{ fontSize: 11, fontWeight: 700, color: '#d4dae6', marginBottom: 6, display: 'flex', alignItems: 'center', gap: 5 }}>
+              <Layers size={12} color="#00d4e5" /> Taranacak Kapsam (Klip Seçmeniz Gerekmez)
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1.25fr 1fr 0.85fr', gap: 6 }}>
+              {(
+                [
+                  {
+                    id: 'all' as const,
+                    label: `⚡ Tüm Çizelge (${allBatchTargets.length})`,
+                    hint: 'Tüm sesli video & sesler',
+                  },
+                  {
+                    id: 'videos_only' as const,
+                    label: `🎬 Sadece Videolar (${videoBatchTargets.length})`,
+                    hint: 'Arka plan müziğini atlar',
+                  },
+                  {
+                    id: 'single' as const,
+                    label: '🎯 Tek Klip',
+                    hint: 'Seçili klibi tara',
+                  },
+                ]
+              ).map((sc) => {
+                const active = scopeMode === sc.id;
+                return (
+                  <button
+                    key={sc.id}
+                    type="button"
+                    disabled={running}
+                    onClick={() => {
+                      setScopeMode(sc.id);
+                      setErrorText(null);
+                    }}
+                    style={{
+                      padding: '7px 8px',
+                      borderRadius: 8,
+                      border: active ? '1.5px solid #00d4e5' : '1px solid #2b3140',
+                      background: active ? 'rgba(0, 212, 229, 0.14)' : '#181c24',
+                      color: active ? '#e9feff' : '#9aa2b1',
+                      textAlign: 'left',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <div style={{ fontSize: 11, fontWeight: 700 }}>{sc.label}</div>
+                    <div style={{ fontSize: 9.5, color: active ? '#8ae9f2' : '#6f7889', marginTop: 1 }}>{sc.hint}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Single Clip Selector (shown when Tek Klip mode is active) */}
+          {scopeMode === 'single' && audioCapableClips.length > 0 && clip && (
             <div>
               <label style={{ fontSize: 11, color: '#9aa2b1', display: 'block', marginBottom: 4 }}>
                 Konuşmanın Alınacağı Ses / Video Klibi
@@ -551,42 +761,44 @@ export const AutoCaptionModal: React.FC = () => {
           )}
 
           {/* Immediate 1-Click Relink Notice if Clip's Source File Path is Missing */}
-          {!resolvedFilePath && (
-            <div
-              style={{
-                background: 'rgba(245, 158, 11, 0.12)',
-                border: '1px solid rgba(245, 158, 11, 0.5)',
-                borderRadius: 9,
-                padding: '9px 11px',
-                fontSize: 11,
-                color: '#fde68a',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 10,
-              }}
-            >
-              <span>
-                <strong>{clip.name}</strong> dosyasının konumu medya kitaplığından silindiği için bulunamıyor. Dosyayı tekrar gösterin:
-              </span>
-              <button
-                type="button"
-                className="btn-secondary"
-                disabled={running}
-                onClick={handleRelinkAndGenerate}
+          {clip &&
+            ((scopeMode === 'single' && !resolvedFilePath) ||
+              (scopeMode !== 'single' && allBatchTargets.length === 0 && !resolvedFilePath)) && (
+              <div
                 style={{
-                  flexShrink: 0,
+                  background: 'rgba(245, 158, 11, 0.12)',
+                  border: '1px solid rgba(245, 158, 11, 0.5)',
+                  borderRadius: 9,
+                  padding: '9px 11px',
                   fontSize: 11,
-                  padding: '5px 10px',
-                  borderColor: '#f59e0b',
                   color: '#fde68a',
-                  background: 'rgba(245, 158, 11, 0.2)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
                 }}
               >
-                <FolderOpen size={13} /> Dosyayı Seç ve Devam Et
-              </button>
-            </div>
-          )}
+                <span>
+                  <strong>{clip.name}</strong> dosyasının konumu medya kitaplığından silindiği için bulunamıyor. Dosyayı tekrar gösterin:
+                </span>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  disabled={running}
+                  onClick={handleRelinkAndGenerate}
+                  style={{
+                    flexShrink: 0,
+                    fontSize: 11,
+                    padding: '5px 10px',
+                    borderColor: '#f59e0b',
+                    color: '#fde68a',
+                    background: 'rgba(245, 158, 11, 0.2)',
+                  }}
+                >
+                  <FolderOpen size={13} /> Dosyayı Seç ve Devam Et
+                </button>
+              </div>
+            )}
 
           {/* Language & AI Engine */}
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.6fr', gap: 10 }}>
@@ -807,23 +1019,41 @@ export const AutoCaptionModal: React.FC = () => {
             <FileUp size={13} /> .SRT / .VTT İçe Aktar
           </button>
           <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
-            <button
-              type="button"
-              className="btn-secondary"
-              disabled={running}
-              onClick={() => setCaptionModalClipId(null)}
-            >
-              İptal
-            </button>
+            {running ? (
+              <button
+                type="button"
+                className="btn-secondary"
+                style={{ color: '#ff6b7a' }}
+                onClick={() => {
+                  cancelBatchRef.current = true;
+                }}
+              >
+                Durdur
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setCaptionModalClipId(null)}
+              >
+                İptal
+              </button>
+            )}
             <button
               type="button"
               className="btn-primary"
               disabled={running}
               onClick={() => handleGenerate()}
-              style={{ minWidth: 165 }}
+              style={{ minWidth: 180 }}
             >
               {running ? <Loader2 size={14} className="spin" /> : <Sparkles size={14} />}
-              {running ? 'Algılanıyor...' : 'Altyazı Oluştur'}
+              {running
+                ? 'Algılanıyor...'
+                : scopeMode === 'all' && allBatchTargets.length > 1
+                ? `Tümünü Tara (${allBatchTargets.length} Klip)`
+                : scopeMode === 'videos_only' && videoBatchTargets.length > 1
+                ? `Videoları Tara (${videoBatchTargets.length} Klip)`
+                : 'Altyazı Oluştur'}
             </button>
           </div>
         </div>
