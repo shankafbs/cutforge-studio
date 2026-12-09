@@ -852,16 +852,19 @@ export function exportProjectWithFfmpeg(
       .sort((a: any, b: any) => a.startTime - b.startTime);
 
     for (const c of tClips) {
-      if ((c.type === 'video' || c.type === 'image') && !track.hidden && c.assetId) {
-        const asset = assetsById.get(c.assetId);
-        if (asset && fs.existsSync(asset.filePath)) {
-          visualClips.push({ clip: c, asset, track });
+      if ((c.type === 'video' || c.type === 'image') && !track.hidden && (c.assetId || c.sourceFilePath)) {
+        const asset = c.assetId ? assetsById.get(c.assetId) : null;
+        const fp = asset?.filePath || c.sourceFilePath;
+        if (fp && fs.existsSync(fp)) {
+          visualClips.push({ clip: c, asset: asset || { filePath: fp, width: outW, height: outH, hasAudio: c.type === 'video' }, track });
         }
       }
-      if ((c.type === 'audio' || c.type === 'video') && settings.includeAudio && !track.muted && !c.audio?.muted && c.assetId) {
-        const asset = assetsById.get(c.assetId);
-        if (asset && asset.hasAudio && fs.existsSync(asset.filePath)) {
-          audioClips.push({ clip: c, asset, track });
+      if ((c.type === 'audio' || c.type === 'video') && settings.includeAudio && !track.muted && !c.audio?.muted && (c.assetId || c.sourceFilePath)) {
+        const asset = c.assetId ? assetsById.get(c.assetId) : null;
+        const fp = asset?.filePath || c.sourceFilePath;
+        const hasAudio = asset ? asset.hasAudio !== false : true;
+        if (fp && hasAudio && fs.existsSync(fp)) {
+          audioClips.push({ clip: c, asset: asset || { filePath: fp, hasAudio: true }, track });
         }
       }
       if ((c.type === 'text' || c.type === 'caption' || c.type === 'sticker') && !track.hidden && c.text?.content) {

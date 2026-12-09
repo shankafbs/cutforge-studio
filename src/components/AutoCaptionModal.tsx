@@ -1,10 +1,45 @@
 import React, { useEffect, useState } from 'react';
-import { Captions, Check, FileUp, Loader2, Sparkles, X } from 'lucide-react';
+import { Captions, Check, FileUp, FolderOpen, Loader2, Sparkles, X } from 'lucide-react';
 import { useEditorStore } from '../store/editorStore';
+import { MediaAsset, TimelineClip } from '../types/editor';
 import { SUBTITLE_STYLE_PRESETS } from '../utils/presets';
 import { SpeechProgressEvent } from '../types/electron';
+import { createId } from '../utils/format';
 
 type CaptionEngineMode = 'whisper_base' | 'whisper_small' | 'whisper_turbo' | 'groq' | 'openai' | 'gemini';
+
+export function resolveClipFilePath(
+  targetClip: TimelineClip | null,
+  assets: MediaAsset[]
+): { filePath: string | null; asset: MediaAsset | null } {
+  if (!targetClip) return { filePath: null, asset: null };
+  // Tier 1: exact assetId match
+  const byId = targetClip.assetId ? assets.find((a) => a.id === targetClip.assetId) || null : null;
+  if (byId?.filePath) return { filePath: byId.filePath, asset: byId };
+
+  // Tier 2: persisted sourceFilePath directly on the timeline clip (survives removing item from left media bin!)
+  if (targetClip.sourceFilePath) return { filePath: targetClip.sourceFilePath, asset: byId };
+
+  // Tier 3: match by filename in mediaAssets (survives deleting & re-importing same file!)
+  const cleanName = targetClip.name.replace(/ \(Ses\)$/, '').trim();
+  const byName =
+    assets.find((a) => a.filePath && (a.name === targetClip.name || a.name === cleanName)) || null;
+  if (byName?.filePath) return { filePath: byName.filePath, asset: byName };
+
+  // Tier 4: extract ?path= from local media server URL
+  const candidateUrl = byId?.url || byName?.url || '';
+  if (candidateUrl) {
+    try {
+      const u = new URL(candidateUrl);
+      const qp = u.searchParams.get('path');
+      if (qp) return { filePath: qp, asset: byId || byName };
+    } catch {
+      // ignore invalid URL
+    }
+  }
+
+  return { filePath: null, asset: byId };
+}
 
 function parseClientSubtitleFile(raw: string): { start: number; end: number; text: string }[] {
   const clean = raw
@@ -53,6 +88,8 @@ export const AutoCaptionModal: React.FC = () => {
   const mediaAssets = useEditorStore((s) => s.mediaAssets);
   const aiSettings = useEditorStore((s) => s.aiSettings);
   const updateAISettings = useEditorStore((s) => s.updateAISettings);
+  const addMediaAssets = useEditorStore((s) => s.addMediaAssets);
+  const updateClip = useEditorStore((s) => s.updateClip);
   const addCaptionsBatch = useEditorStore((s) => s.addCaptionsBatch);
   const notify = useEditorStore((s) => s.notify);
 
@@ -69,31 +106,35 @@ export const AutoCaptionModal: React.FC = () => {
     turboModelDownloaded?: boolean;
   } | null>(null);
   const [selectedSourceClipId, setSelectedSourceClipId] = useState<string | null>(null);
+  const [manualFilePath, setManualFilePath] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState<SpeechProgressEvent | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
 
   const audioCapableClips = clips.filter(
-    (c) => (c.type === 'video' || c.type === 'audio') && Boolean(c.assetId)
+    (c) => (c.type === 'video' || c.type === 'audio') && Boolean(c.assetId || c.sourceFilePath)
   );
   const effectiveClipId = selectedSourceClipId || captionModalClipId;
   const clip = effectiveClipId ? clips.find((c) => c.id === effectiveClipId) || null : null;
-  const asset = clip?.assetId ? mediaAssets.find((a) => a.id === clip.assetId) || null : null;
+  const resolved = resolveClipFilePath(clip, mediaAssets);
+  const resolvedFilePath = manualFilePath || resolved.filePath;
   const preset = SUBTITLE_STYLE_PRESETS.find((p) => p.id === selectedPresetId) || SUBTITLE_STYLE_PRESETS[0];
 
+  // Initialize modal state ONLY when opening a clip (never re-run on API key typing!)
   useEffect(() => {
     if (!captionModalClipId) return;
     setErrorText(null);
     setProgress(null);
+    setManualFilePath(null);
 
-    // If user clicked a muted video clip, check if there is an overlapping unmuted audio clip on the timeline!
-    const clicked = clips.find((c) => c.id === captionModalClipId);
+    const stNow = useEditorStore.getState();
+    const clicked = stNow.clips.find((c) => c.id === captionModalClipId);
     if (clicked && clicked.type === 'video' && clicked.audio.muted) {
-      const overlappingAudio = clips.find(
+      const overlappingAudio = stNow.clips.find(
         (c) =>
           c.type === 'audio' &&
           !c.audio.muted &&
-          c.assetId &&
+          Boolean(resolveClipFilePath(c, stNow.mediaAssets).filePath) &&
           c.startTime < clicked.startTime + clicked.duration &&
           c.startTime + c.duration > clicked.startTime
       );
@@ -107,9 +148,12 @@ export const AutoCaptionModal: React.FC = () => {
         .getSpeechStatus()
         .then((st) => {
           setStatus(st);
-          if (!st.whisperAvailable) {
-            if (aiSettings.groqApiKey?.trim()) setEngineMode('groq');
-            else if (aiSettings.geminiApiKey?.trim()) setEngineMode('gemini');
+          const keys = useEditorStore.getState().aiSettings;
+          if (keys.groqApiKey?.trim()) {
+            setEngineMode('groq');
+          } else if (!st.whisperAvailable) {
+            if (keys.geminiApiKey?.trim()) setEngineMode('gemini');
+            else if (keys.openaiApiKey?.trim()) setEngineMode('openai');
           } else if (st.turboModelDownloaded) {
             setEngineMode('whisper_turbo');
           } else if (st.smallModelDownloaded) {
@@ -122,7 +166,7 @@ export const AutoCaptionModal: React.FC = () => {
         })
         .catch(() => {});
     }
-  }, [captionModalClipId, aiSettings.geminiApiKey, aiSettings.groqApiKey]);
+  }, [captionModalClipId]);
 
   useEffect(() => {
     if (!captionModalClipId || !window.cutforge?.onSpeechProgress) return;
@@ -195,12 +239,33 @@ export const AutoCaptionModal: React.FC = () => {
     }
   };
 
-  const handleGenerate = async (overrideEngine?: CaptionEngineMode) => {
+  const handleRelinkAndGenerate = async () => {
+    if (!window.cutforge?.openMediaDialog) return;
+    const paths = await window.cutforge.openMediaDialog();
+    if (!paths || paths.length === 0) return;
+    const pickedPath = paths[0];
+    setManualFilePath(pickedPath);
+    setErrorText(null);
+    try {
+      const info = await window.cutforge.probeMedia(pickedPath);
+      const newAsset: MediaAsset = { id: createId('media'), ...info };
+      addMediaAssets([newAsset]);
+      updateClip(clip.id, (c) => ({ ...c, assetId: newAsset.id, sourceFilePath: pickedPath }), false);
+    } catch {
+      updateClip(clip.id, (c) => ({ ...c, sourceFilePath: pickedPath }), false);
+    }
+    await handleGenerate(undefined, pickedPath);
+  };
+
+  const handleGenerate = async (overrideEngine?: CaptionEngineMode, overrideFilePath?: string) => {
     const activeEngine = overrideEngine || engineMode;
     if (overrideEngine) setEngineMode(overrideEngine);
 
-    if (!asset?.filePath) {
-      setErrorText('Bu klipte çözümlenecek ses/video dosyası bulunamadı.');
+    const targetFilePath = overrideFilePath || resolvedFilePath;
+    if (!targetFilePath) {
+      setErrorText(
+        `"${clip.name}" dosyasının disk yolu bulunamadı (sol medya kitaplığından silinmiş veya taşınmış olabilir). Aşağıdaki "Dosyayı Seç ve Devam Et" butonuyla dosyayı gösterin.`
+      );
       return;
     }
     if (!window.cutforge?.transcribeClip) {
@@ -237,7 +302,7 @@ export const AutoCaptionModal: React.FC = () => {
         activeEngine === 'whisper_turbo' ? 'turbo' : activeEngine === 'whisper_small' ? 'small' : 'base';
 
       const res = await window.cutforge.transcribeClip({
-        filePath: asset.filePath,
+        filePath: targetFilePath,
         sourceStart: clip.sourceStart,
         clipDuration: clip.duration,
         clipStartTime: clip.startTime,
@@ -466,17 +531,60 @@ export const AutoCaptionModal: React.FC = () => {
                 disabled={running}
                 onChange={(e) => {
                   setSelectedSourceClipId(e.target.value);
+                  setManualFilePath(null);
                   setErrorText(null);
                 }}
               >
-                {audioCapableClips.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.type === 'audio' ? '🎵 Ses: ' : '🎬 Video: '}
-                    {c.name} ({c.startTime.toFixed(1)}s – {(c.startTime + c.duration).toFixed(1)}s)
-                    {c.audio.muted ? ' [Sessiz]' : ''}
-                  </option>
-                ))}
+                {audioCapableClips.map((c) => {
+                  const hasPath = Boolean(resolveClipFilePath(c, mediaAssets).filePath);
+                  return (
+                    <option key={c.id} value={c.id}>
+                      {c.type === 'audio' ? '🎵 Ses: ' : '🎬 Video: '}
+                      {c.name} ({c.startTime.toFixed(1)}s – {(c.startTime + c.duration).toFixed(1)}s)
+                      {c.audio.muted ? ' [Sessiz]' : ''}
+                      {!hasPath ? ' [Dosya Bağlantısı Eksik]' : ''}
+                    </option>
+                  );
+                })}
               </select>
+            </div>
+          )}
+
+          {/* Immediate 1-Click Relink Notice if Clip's Source File Path is Missing */}
+          {!resolvedFilePath && (
+            <div
+              style={{
+                background: 'rgba(245, 158, 11, 0.12)',
+                border: '1px solid rgba(245, 158, 11, 0.5)',
+                borderRadius: 9,
+                padding: '9px 11px',
+                fontSize: 11,
+                color: '#fde68a',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+              }}
+            >
+              <span>
+                <strong>{clip.name}</strong> dosyasının konumu medya kitaplığından silindiği için bulunamıyor. Dosyayı tekrar gösterin:
+              </span>
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={running}
+                onClick={handleRelinkAndGenerate}
+                style={{
+                  flexShrink: 0,
+                  fontSize: 11,
+                  padding: '5px 10px',
+                  borderColor: '#f59e0b',
+                  color: '#fde68a',
+                  background: 'rgba(245, 158, 11, 0.2)',
+                }}
+              >
+                <FolderOpen size={13} /> Dosyayı Seç ve Devam Et
+              </button>
             </div>
           )}
 
@@ -509,6 +617,9 @@ export const AutoCaptionModal: React.FC = () => {
                   setErrorText(null);
                 }}
               >
+                <option value="groq">
+                  ⚡ Groq Whisper Large-v3-Turbo — Ücretsiz Bulut (~2 sn) {aiSettings.groqApiKey?.trim() ? '(✓ API Kayıtlı)' : '(Ücretsiz Anahtar)'}
+                </option>
                 <option value="whisper_turbo">
                   ★ Whisper Large-v3-Turbo — En Doğru Türkçe (Çevrimdışı) {status?.turboModelDownloaded ? '(✓ Hazır)' : '(547 MB)'}
                 </option>
@@ -518,14 +629,11 @@ export const AutoCaptionModal: React.FC = () => {
                 <option value="whisper_base">
                   Whisper Base — Hafif & Hızlı (Çevrimdışı) {status?.baseModelDownloaded ? '(✓ Hazır)' : '(141 MB)'}
                 </option>
-                <option value="groq">
-                  ⚡ Groq Whisper Large-v3-Turbo — Ücretsiz Bulut (~2 sn) {aiSettings.groqApiKey ? '(✓ API Bağlı)' : '(Ücretsiz Anahtar)'}
-                </option>
                 <option value="openai">
-                  OpenAI Whisper-1 — Bulut API {aiSettings.openaiApiKey ? '(✓ API Bağlı)' : '(API Gerekir)'}
+                  OpenAI Whisper-1 — Bulut API {aiSettings.openaiApiKey?.trim() ? '(✓ API Kayıtlı)' : '(API Gerekir)'}
                 </option>
                 <option value="gemini">
-                  Gemini AI Bulut — Çok Dilli {aiSettings.geminiApiKey ? '(✓ API Bağlı)' : '(API Gerekir)'}
+                  Gemini AI Bulut — Çok Dilli {aiSettings.geminiApiKey?.trim() ? '(✓ API Kayıtlı)' : '(API Gerekir)'}
                 </option>
               </select>
             </div>
@@ -534,16 +642,21 @@ export const AutoCaptionModal: React.FC = () => {
           {/* Inline Cloud API Key Input when Groq / OpenAI / Gemini selected */}
           {engineMode === 'groq' && (
             <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-              <label style={{ fontSize: 10.5, color: '#bfeff4', fontWeight: 600 }}>
-                Groq API Anahtarı (console.groq.com adresinden ücretsiz alınır — saniyeler içinde Türkçe çözer)
-              </label>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                <label style={{ fontSize: 10.5, color: '#bfeff4', fontWeight: 600 }}>
+                  Groq API Anahtarı (console.groq.com — 2 saniyede Türkçe çözer)
+                </label>
+                {aiSettings.groqApiKey?.trim() && (
+                  <span style={{ fontSize: 10, color: '#34d399', fontWeight: 700 }}>✓ Yerel Kayıtlı</span>
+                )}
+              </div>
               <input
                 type="password"
                 className="input-dark"
                 placeholder="gsk_..."
                 value={aiSettings.groqApiKey || ''}
                 disabled={running}
-                onChange={(e) => updateAISettings({ groqApiKey: e.target.value })}
+                onChange={(e) => updateAISettings({ groqApiKey: e.target.value.trim() })}
               />
             </div>
           )}
@@ -556,7 +669,7 @@ export const AutoCaptionModal: React.FC = () => {
                 placeholder="sk-..."
                 value={aiSettings.openaiApiKey || ''}
                 disabled={running}
-                onChange={(e) => updateAISettings({ openaiApiKey: e.target.value })}
+                onChange={(e) => updateAISettings({ openaiApiKey: e.target.value.trim() })}
               />
             </div>
           )}
@@ -569,7 +682,7 @@ export const AutoCaptionModal: React.FC = () => {
                 placeholder="AIza..."
                 value={aiSettings.geminiApiKey || ''}
                 disabled={running}
-                onChange={(e) => updateAISettings({ geminiApiKey: e.target.value })}
+                onChange={(e) => updateAISettings({ geminiApiKey: e.target.value.trim() })}
               />
             </div>
           )}
@@ -619,31 +732,51 @@ export const AutoCaptionModal: React.FC = () => {
               }}
             >
               <div>{errorText}</div>
-              {(engineMode === 'whisper_base' || engineMode === 'whisper_small') && !running && (
+              {!running && (
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    style={{
-                      fontSize: 11,
-                      padding: '5px 10px',
-                      borderColor: '#ffd60a',
-                      color: '#ffd60a',
-                      background: 'rgba(255, 214, 10, 0.12)',
-                    }}
-                    onClick={() => handleGenerate('whisper_turbo')}
-                  >
-                    <Sparkles size={12} /> Whisper Large-v3-Turbo ile Dene
-                  </button>
-                  {engineMode === 'whisper_base' && (
+                  {(!resolvedFilePath || errorText.includes('diskte bulunamadı')) && (
                     <button
                       type="button"
                       className="btn-secondary"
-                      style={{ fontSize: 11, padding: '5px 10px' }}
-                      onClick={() => handleGenerate('whisper_small')}
+                      style={{
+                        fontSize: 11,
+                        padding: '5px 10px',
+                        borderColor: '#00d4e5',
+                        color: '#67e8f9',
+                        background: 'rgba(0, 212, 229, 0.14)',
+                      }}
+                      onClick={handleRelinkAndGenerate}
                     >
-                      Whisper Small ile Dene
+                      <FolderOpen size={12} /> Dosyayı Seç ve Devam Et
                     </button>
+                  )}
+                  {(engineMode === 'whisper_base' || engineMode === 'whisper_small') && resolvedFilePath && (
+                    <>
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        style={{
+                          fontSize: 11,
+                          padding: '5px 10px',
+                          borderColor: '#ffd60a',
+                          color: '#ffd60a',
+                          background: 'rgba(255, 214, 10, 0.12)',
+                        }}
+                        onClick={() => handleGenerate('whisper_turbo')}
+                      >
+                        <Sparkles size={12} /> Whisper Large-v3-Turbo ile Dene
+                      </button>
+                      {engineMode === 'whisper_base' && (
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          style={{ fontSize: 11, padding: '5px 10px' }}
+                          onClick={() => handleGenerate('whisper_small')}
+                        >
+                          Whisper Small ile Dene
+                        </button>
+                      )}
+                    </>
                   )}
                 </div>
               )}

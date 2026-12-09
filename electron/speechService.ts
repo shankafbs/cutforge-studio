@@ -101,23 +101,71 @@ export function resolveWhisperBinary(): string | null {
   return null;
 }
 
-function getModelsDir(): string {
+function hasNonAscii(p: string): boolean {
+  return /[^\x20-\x7E]/.test(p);
+}
+
+function getLegacyModelsDir(): string {
   const dir = path.join(app.getPath('userData'), 'models');
   fs.mkdirSync(dir, { recursive: true });
   return dir;
 }
 
+function getModelsDir(): string {
+  const userDir = getLegacyModelsDir();
+  // On Windows, MSVC whisper-cli.exe uses narrow ANSI fopen() which fails on Turkish paths (e.g. Masaüstü / Şahin)
+  // when 8.3 short paths are disabled. Prefer C:\Users\Public\CutForgeModels (always pure ASCII & user-writable).
+  if (process.platform === 'win32' && hasNonAscii(userDir)) {
+    const publicDir = path.join(process.env.PUBLIC || 'C:\\Users\\Public', 'CutForgeModels');
+    try {
+      fs.mkdirSync(publicDir, { recursive: true });
+      return publicDir;
+    } catch {
+      return userDir;
+    }
+  }
+  return userDir;
+}
+
+function createAsciiSafeTempDir(): string {
+  let baseTmp = os.tmpdir();
+  if (process.platform === 'win32' && hasNonAscii(baseTmp)) {
+    const pubTmp = path.join(process.env.PUBLIC || 'C:\\Users\\Public', 'CutForgeTemp');
+    try {
+      fs.mkdirSync(pubTmp, { recursive: true });
+      baseTmp = pubTmp;
+    } catch {
+      // fall back to os.tmpdir()
+    }
+  }
+  return fs.mkdtempSync(path.join(baseTmp, 'cutforge-stt-'));
+}
+
+function findModelFile(fileName: string, minBytes: number): string | null {
+  const primary = path.join(getModelsDir(), fileName);
+  if (fs.existsSync(primary) && fs.statSync(primary).size >= minBytes) return primary;
+  const legacy = path.join(getLegacyModelsDir(), fileName);
+  if (legacy !== primary && fs.existsSync(legacy) && fs.statSync(legacy).size >= minBytes) {
+    // Copy already-downloaded model to pure-ASCII dir so user does not re-download
+    try {
+      fs.copyFileSync(legacy, primary);
+      if (fs.existsSync(primary) && fs.statSync(primary).size >= minBytes) return primary;
+    } catch {
+      // fall back to legacy path
+    }
+    return legacy;
+  }
+  return null;
+}
+
 export function getSpeechEngineStatus() {
   const whisperBin = resolveWhisperBinary();
   const dir = getModelsDir();
-  const basePath = path.join(dir, WHISPER_MODELS.base.file);
-  const smallPath = path.join(dir, WHISPER_MODELS.small.file);
-  const turboPath = path.join(dir, WHISPER_MODELS.turbo.file);
   return {
     whisperAvailable: Boolean(whisperBin),
-    baseModelDownloaded: fs.existsSync(basePath) && fs.statSync(basePath).size >= WHISPER_MODELS.base.minBytes,
-    smallModelDownloaded: fs.existsSync(smallPath) && fs.statSync(smallPath).size >= WHISPER_MODELS.small.minBytes,
-    turboModelDownloaded: fs.existsSync(turboPath) && fs.statSync(turboPath).size >= WHISPER_MODELS.turbo.minBytes,
+    baseModelDownloaded: Boolean(findModelFile(WHISPER_MODELS.base.file, WHISPER_MODELS.base.minBytes)),
+    smallModelDownloaded: Boolean(findModelFile(WHISPER_MODELS.small.file, WHISPER_MODELS.small.minBytes)),
+    turboModelDownloaded: Boolean(findModelFile(WHISPER_MODELS.turbo.file, WHISPER_MODELS.turbo.minBytes)),
     modelsDir: dir,
   };
 }
@@ -297,7 +345,9 @@ function extractTrimmedAudio(
     if (format === 'wav16k') {
       args.push('-ar', '16000', '-ac', '1', '-c:a', 'pcm_s16le', outPath);
     } else {
-      args.push('-ar', '16000', '-ac', '1', '-b:a', '48k', outPath);
+      // Adaptive mono 16kHz MP3 bitrate so even long videos stay well under Groq/OpenAI 25MB upload limit
+      const mp3Rate = sourceDuration > 1500 ? '24k' : '32k';
+      args.push('-ar', '16000', '-ac', '1', '-b:a', mp3Rate, outPath);
     }
 
     const proc = spawn(ffmpeg, args, { windowsHide: true });
@@ -679,13 +729,15 @@ export async function transcribeMediaClip(
   onProgress: (ev: TranscribeProgress) => void
 ): Promise<TranscribeResult> {
   if (!req.filePath || !fs.existsSync(req.filePath)) {
-    throw new Error('Ses çözümlenecek medya dosyası bulunamadı.');
+    throw new Error(
+      `Ses çözümlenecek dosya diskte bulunamadı (${req.filePath || 'yol boş'}). Dosya taşınmış veya silinmiş olabilir; aşağıdan dosyayı yeniden seçin.`
+    );
   }
 
   const speed = Math.max(0.25, Math.min(4, Number(req.speed || 1)));
   const sourceDur = Math.max(0.4, req.clipDuration * speed);
   const lang = req.language || 'tr';
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cutforge-stt-'));
+  const tmpDir = createAsciiSafeTempDir();
 
   const cleanup = () => {
     try {
@@ -791,9 +843,10 @@ export async function transcribeMediaClip(
     const modelKey: 'base' | 'small' | 'turbo' =
       req.model === 'turbo' ? 'turbo' : req.model === 'small' ? 'small' : 'base';
     const modelMeta = WHISPER_MODELS[modelKey];
-    const modelPath = path.join(getModelsDir(), modelMeta.file);
+    let modelPath = findModelFile(modelMeta.file, modelMeta.minBytes);
 
-    if (!fs.existsSync(modelPath) || fs.statSync(modelPath).size < modelMeta.minBytes) {
+    if (!modelPath) {
+      modelPath = path.join(getModelsDir(), modelMeta.file);
       if (fs.existsSync(modelPath)) {
         try {
           fs.unlinkSync(modelPath);

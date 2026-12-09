@@ -550,9 +550,18 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     })),
 
   removeMediaAsset: (assetId) =>
-    set((state) => ({
-      mediaAssets: state.mediaAssets.filter((a) => a.id !== assetId),
-    })),
+    set((state) => {
+      const removed = state.mediaAssets.find((a) => a.id === assetId);
+      const nextClips = removed?.filePath
+        ? state.clips.map((c) =>
+            c.assetId === assetId && !c.sourceFilePath ? { ...c, sourceFilePath: removed.filePath } : c
+          )
+        : state.clips;
+      return {
+        mediaAssets: state.mediaAssets.filter((a) => a.id !== assetId),
+        clips: nextClips,
+      };
+    }),
 
   addTrack: (type) => {
     get().pushHistory();
@@ -704,6 +713,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       id: createId('clip'),
       trackId: targetTrack.id,
       assetId: asset.id,
+      sourceFilePath: asset.filePath,
       type: asset.type,
       name: asset.name,
       startTime: defaultStart,
@@ -1503,6 +1513,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       id: createId('aud'),
       trackId: audioTrack.id,
       assetId: clip.assetId,
+      sourceFilePath: clip.sourceFilePath || state.mediaAssets.find((a) => a.id === clip.assetId)?.filePath,
       type: 'audio',
       name: `${clip.name} (Ses)`,
       startTime: clip.startTime,
@@ -1570,6 +1581,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         id: createId('aud'),
         trackId: audioTrack.id,
         assetId: clip.assetId,
+        sourceFilePath: clip.sourceFilePath || state.mediaAssets.find((a) => a.id === clip.assetId)?.filePath,
         type: 'audio',
         name: `${clip.name} (Ses)`,
         startTime: clip.startTime,
@@ -1890,6 +1902,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           ? {
               ...c,
               assetId: asset.id,
+              sourceFilePath: asset.filePath,
               name: asset.name,
               type: asset.type,
               sourceStart: 0,
@@ -2280,6 +2293,13 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   loadSerializedProject: (json) => {
     const data = JSON.parse(json);
+    const loadedAssets: MediaAsset[] = data.mediaAssets || [];
+    const assetById = new Map(loadedAssets.map((a) => [a.id, a]));
+    const loadedClips: TimelineClip[] = (data.clips || []).map((c: TimelineClip) => {
+      if (c.sourceFilePath || !c.assetId) return c;
+      const a = assetById.get(c.assetId);
+      return a?.filePath ? { ...c, sourceFilePath: a.filePath } : c;
+    });
     set({
       projectName: data.projectName || 'Yüklenen Proje',
       aspectRatio: data.aspectRatio || ASPECT_RATIOS[0],
@@ -2287,9 +2307,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       backgroundMode: data.backgroundMode || 'black',
       backgroundColor: data.backgroundColor || '#000000',
       backgroundGradient: data.backgroundGradient || CANVAS_GRADIENTS[0].id,
-      mediaAssets: data.mediaAssets || [],
+      mediaAssets: loadedAssets,
       tracks: data.tracks || DEFAULT_TRACKS,
-      clips: data.clips || [],
+      clips: loadedClips,
       markers: data.markers || [],
       currentTime: 0,
       isPlaying: false,

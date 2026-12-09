@@ -241,6 +241,7 @@ export interface TimelineClip {
   id: string;
   trackId: string;
   assetId?: string;
+  sourceFilePath?: string; // persisted disk path fallback if media bin entry is deleted or re-imported
   type: ClipType;
   name: string;
   startTime: number; // position on timeline in seconds
