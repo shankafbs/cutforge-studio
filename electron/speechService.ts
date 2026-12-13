@@ -1,10 +1,63 @@
 import { app } from 'electron';
-import { execFile, spawn } from 'node:child_process';
+import { ChildProcess, execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import os from 'node:os';
 import path from 'node:path';
+
+const activeSpeechChildren = new Set<ChildProcess>();
+let activeSpeechAbort: AbortController | null = null;
+let speechCancelRequested = false;
+
+function registerSpeechChild(proc: ChildProcess) {
+  activeSpeechChildren.add(proc);
+  const cleanup = () => activeSpeechChildren.delete(proc);
+  proc.once('close', cleanup);
+  proc.once('error', cleanup);
+}
+
+function beginSpeechJob() {
+  speechCancelRequested = false;
+  if (activeSpeechAbort) {
+    try {
+      activeSpeechAbort.abort();
+    } catch {
+      // ignore
+    }
+  }
+  activeSpeechAbort = new AbortController();
+}
+
+function checkSpeechCanceled() {
+  if (speechCancelRequested) {
+    throw new Error('Altyazı oluşturma iptal edildi.');
+  }
+}
+
+export function cancelSpeechTranscription(): boolean {
+  speechCancelRequested = true;
+  let canceled = false;
+  if (activeSpeechAbort) {
+    try {
+      activeSpeechAbort.abort();
+      canceled = true;
+    } catch {
+      // ignore
+    }
+    activeSpeechAbort = null;
+  }
+  for (const proc of Array.from(activeSpeechChildren)) {
+    try {
+      proc.kill('SIGKILL');
+      canceled = true;
+    } catch {
+      // ignore
+    }
+    activeSpeechChildren.delete(proc);
+  }
+  return canceled;
+}
 
 export interface TranscribeRequest {
   filePath: string;
@@ -12,6 +65,28 @@ export interface TranscribeRequest {
   clipDuration: number;
   clipStartTime: number;
   speed: number;
+  language?: string; // default 'tr'
+  model?: 'base' | 'small' | 'turbo';
+  provider?: 'whisper' | 'gemini' | 'groq' | 'openai';
+  geminiApiKey?: string;
+  geminiModel?: string;
+  groqApiKey?: string;
+  openaiApiKey?: string;
+}
+
+export interface TimelineSttClip {
+  filePath: string;
+  name?: string;
+  sourceStart: number;
+  clipDuration: number;
+  clipStartTime: number;
+  speed: number;
+  volume?: number;
+  reversed?: boolean;
+}
+
+export interface TranscribeTimelineRequest {
+  clips: TimelineSttClip[];
   language?: string; // default 'tr'
   model?: 'base' | 'small' | 'turbo';
   provider?: 'whisper' | 'gemini' | 'groq' | 'openai';
@@ -323,9 +398,10 @@ function extractTrimmedAudio(
     ];
 
     if (!opts?.plainFallback) {
+      // Pass 1 keeps natural dynamics (no dynaudnorm pumping silent clips into loud hiss that triggers hallucinations!)
       const speechFilter = opts?.boost
-        ? 'highpass=f=90,lowpass=f=7200,dynaudnorm=f=100:g=11:p=0.96:m=25,volume=1.8'
-        : 'highpass=f=70,lowpass=f=7800,dynaudnorm=f=150:g=15:p=0.92:m=12';
+        ? 'highpass=f=90,lowpass=f=7200,dynaudnorm=f=100:g=11:p=0.96:m=20,volume=1.6'
+        : 'highpass=f=85,lowpass=f=7600';
 
       if (audioCount > 1) {
         // Mix all embedded audio tracks (e.g., OBS Track 1 desktop + Track 2 mic!) so speech is never lost
@@ -351,16 +427,21 @@ function extractTrimmedAudio(
     }
 
     const proc = spawn(ffmpeg, args, { windowsHide: true });
+    registerSpeechChild(proc);
     let errTail = '';
     proc.stderr.on('data', (d: Buffer) => {
       errTail = (errTail + d.toString()).slice(-600);
     });
     proc.on('error', reject);
     proc.on('close', (code) => {
+      if (speechCancelRequested) {
+        reject(new Error('Altyazı oluşturma iptal edildi.'));
+        return;
+      }
       if (code === 0 && fs.existsSync(outPath) && fs.statSync(outPath).size > 256) {
         resolve();
       } else if (!opts?.plainFallback) {
-        // Retry once with plain unfiltered decode in case source codec/layout dislikes dynaudnorm/amix
+        // Retry once with plain unfiltered decode in case source codec/layout dislikes filter/amix
         extractTrimmedAudio(filePath, sourceStart, sourceDuration, outPath, format, {
           ...opts,
           plainFallback: true,
@@ -425,14 +506,134 @@ export function measureWavLevels(wavPath: string): { peakDb: number; rmsDb: numb
   }
 }
 
+/**
+ * Verifies every transcribed segment against the actual 16kHz mono PCM audio waveform.
+ * Any hallucinated caption placed over a physically silent interval (peak < -40 dBFS or RMS < -50 dBFS)
+ * is dropped immediately — even if Whisper invents a novel phrase!
+ */
+export function filterSilentWavSegments(
+  wavPath: string,
+  segments: TranscribedSegment[],
+  opts?: { minPeakDb?: number; minRmsDb?: number }
+): TranscribedSegment[] {
+  if (!segments.length || !wavPath || !fs.existsSync(wavPath)) return segments;
+  const minPeakDb = opts?.minPeakDb ?? -40;
+  const minRmsDb = opts?.minRmsDb ?? -50;
+  try {
+    const buf = fs.readFileSync(wavPath);
+    if (buf.length < 48) return segments;
+    let offset = 12;
+    let dataStart = 44;
+    let dataLen = Math.max(0, buf.length - 44);
+    while (offset + 8 <= buf.length) {
+      const id = buf.toString('ascii', offset, offset + 4);
+      const size = buf.readUInt32LE(offset + 4);
+      if (id === 'data') {
+        dataStart = offset + 8;
+        dataLen = Math.min(size, buf.length - dataStart);
+        break;
+      }
+      offset += 8 + size + (size % 2);
+    }
+    const totalSamples = Math.floor(dataLen / 2);
+    if (totalSamples <= 0) return segments;
+
+    return segments.filter((seg) => {
+      const startSample = Math.max(0, Math.floor((seg.start - 0.08) * 16000));
+      const endSample = Math.min(totalSamples, Math.ceil((seg.end + 0.08) * 16000));
+      if (endSample <= startSample) return false;
+
+      let peak = 0;
+      let sumSq = 0;
+      const span = endSample - startSample;
+      const step = span > 16000 ? 4 : 1;
+      let count = 0;
+      for (let i = startSample; i < endSample; i += step) {
+        const v = Math.abs(buf.readInt16LE(dataStart + i * 2)) / 32768;
+        if (v > peak) peak = v;
+        sumSq += v * v;
+        count++;
+      }
+      if (count === 0) return false;
+      const rms = Math.sqrt(sumSq / count);
+      const peakDb = peak > 1e-6 ? 20 * Math.log10(peak) : -96;
+      const rmsDb = rms > 1e-6 ? 20 * Math.log10(rms) : -96;
+      return peakDb >= minPeakDb && rmsDb >= minRmsDb;
+    });
+  } catch {
+    return segments;
+  }
+}
+
 const KNOWN_NON_SPEECH_RE =
   /^(\[\s*(blank_audio|silence|no_speech|music|müzik|applause|alkış|laughter|gülüşme|inaudible|ses yok|sessiz)\s*\]|\(\s*(music|müzik|applause|alkış|laughter|gülüşme|silence|sessizlik|blank_audio|ses efekt[iı]?|efekt)\s*\)|♪+|🎵+|…+|\.+|-+)$/i;
 
-function isNonSpeechHallucination(text: string): boolean {
+const KNOWN_WHISPER_HALLUCINATION_PHRASE_RE =
+  /^(izlediğiniz için teşekkür(ler| ederim| ederiz)|dinlediğiniz için teşekkür(ler| ederim| ederiz)|teşekkür(ler| ederim| ederiz)\s+izlediğiniz için|abone olmayı unutmayın|kanal(ıma|ımıza|a) abone ol(mayı unutmayın|un)?|beğenmeyi( ve abone olmayı)? unutmayın|bildirimleri açmayı unutmayın|altyazı\s*[:\-]?\s*(m\.?\s*k\.?|yapan.*|çeviri.*|hazırlayan.*)|altyazı\s*[:\-]\s*.+|m\.?\s*k\.?|çeviri\s*:.*|çeviren\s*:.*|senkron\s*:.*|müzik|alkış|gülüşme|sessizlik|ses efekti|efekt|thank you for watching|thanks for watching|please subscribe|like and subscribe|subtitles by.*|transcribed by.*|amara\.org.*)$/iu;
+
+const KNOWN_HALLUCINATION_SUBSTRING_RE =
+  /(izlediğiniz için teşekkür(ler| ederim| ederiz)?|dinlediğiniz için teşekkür(ler| ederim| ederiz)?|abone olmayı unutmayın|kanal(ıma|ımıza|a)\s+abone\s+ol|bildirimleri açmayı unutmayın|altyazı\s*[:\-]?\s*m\.?\s*k\.?|altyazı\s*[:\-]\s*\S+|amara\.org|subtitles\s+by|transcribed\s+by|thank\s+you\s+for\s+watching|thanks\s+for\s+watching|like\s+and\s+subscribe)/iu;
+
+function normalizeForCompare(text: string): string {
+  return text
+    .toLocaleLowerCase('tr-TR')
+    .replace(/[.!?,;:"'“”‘’…\-–—()[\]♪🎵]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function isRepetitionLoop(text: string): boolean {
+  const norm = normalizeForCompare(text);
+  if (!norm) return true;
+  const tokens = norm.split(' ').filter(Boolean);
+  if (tokens.length >= 4) {
+    const counts = new Map<string, number>();
+    let maxCount = 0;
+    for (const t of tokens) {
+      const next = (counts.get(t) || 0) + 1;
+      counts.set(t, next);
+      if (next > maxCount) maxCount = next;
+    }
+    if (maxCount >= 4 && maxCount / tokens.length >= 0.72) return true;
+  }
+  // Repeated 1-2 word phrase 3+ consecutive times (e.g. "bir iki bir iki bir iki")
+  if (tokens.length >= 6) {
+    for (const n of [1, 2]) {
+      let streak = 1;
+      for (let i = n; i + n <= tokens.length; i += n) {
+        const prev = tokens.slice(i - n, i).join(' ');
+        const cur = tokens.slice(i, i + n).join(' ');
+        if (prev === cur) {
+          streak += 1;
+          if (streak >= 3 && streak * n >= tokens.length * 0.65) return true;
+        } else {
+          streak = 1;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+export function isNonSpeechHallucination(text: string): boolean {
   const clean = text.trim();
   if (!clean) return true;
+  if (!/[\p{L}\p{N}]/u.test(clean)) return true;
   if (KNOWN_NON_SPEECH_RE.test(clean)) return true;
   if (/^\[[A-Z0-9_\s-]+\]$/.test(clean)) return true;
+  const stripped = clean
+    .toLocaleLowerCase('tr-TR')
+    .replace(/^[.?!,;:"'“”‘’…\-–—\s]+/g, '')
+    .replace(/[.?!,;:"'“”‘’…\-–—\s]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!stripped) return true;
+  // Drop standalone single-letter noise artifacts ("B.", "M", "Ş.", "Ö.", "A.") produced on ambient clips
+  const alphaOnly = stripped.replace(/[^\p{L}\p{N}]/gu, '');
+  if (alphaOnly.length <= 1 && !/^\d$/.test(alphaOnly)) return true;
+  if (KNOWN_WHISPER_HALLUCINATION_PHRASE_RE.test(stripped)) return true;
+  if (KNOWN_HALLUCINATION_SUBSTRING_RE.test(stripped)) return true;
+  if (isRepetitionLoop(clean)) return true;
   return false;
 }
 
@@ -471,12 +672,12 @@ export function splitLongSegments(segments: TranscribedSegment[], maxChars = 42)
     }
 
     const totalLen = chunks.reduce((acc, c) => acc + Math.max(1, c.length), 0);
-    const totalDur = Math.max(0.35 * chunks.length, seg.end - seg.start);
+    const totalDur = Math.max(0.25 * chunks.length, seg.end - seg.start);
     let cursor = seg.start;
     for (let i = 0; i < chunks.length; i++) {
       const weight = Math.max(1, chunks[i].length) / totalLen;
-      const chunkDur = i === chunks.length - 1 ? Math.max(0.25, seg.end - cursor) : Math.max(0.25, totalDur * weight);
-      const nextEnd = i === chunks.length - 1 ? Math.max(cursor + 0.25, seg.end) : Math.min(seg.end, cursor + chunkDur);
+      const chunkDur = i === chunks.length - 1 ? Math.max(0.2, seg.end - cursor) : Math.max(0.2, totalDur * weight);
+      const nextEnd = i === chunks.length - 1 ? Math.max(cursor + 0.2, seg.end) : Math.min(seg.end, cursor + chunkDur);
       result.push({
         start: Number(cursor.toFixed(3)),
         end: Number(nextEnd.toFixed(3)),
@@ -486,6 +687,187 @@ export function splitLongSegments(segments: TranscribedSegment[], maxChars = 42)
     }
   }
   return result;
+}
+
+/**
+ * Cleans hallucinations, splits long lines, deduplicates immediate repeats, sorts chronologically,
+ * and enforces a strict non-overlapping gap (30ms) so two captions NEVER stack on top of each other.
+ */
+export function sanitizeAndDeoverlapSegments(segments: TranscribedSegment[], maxChars = 42): TranscribedSegment[] {
+  const GAP = 0.03;
+  const MIN_DUR = 0.14;
+
+  const cleaned: TranscribedSegment[] = [];
+  for (const s of segments) {
+    if (!s || typeof s.text !== 'string') continue;
+    const text = s.text.replace(/\s+/g, ' ').trim();
+    if (!text || isNonSpeechHallucination(text)) continue;
+    const start = Math.max(0, Number(s.start) || 0);
+    const end = Math.max(start + MIN_DUR, Number(s.end) || start + 0.4);
+    cleaned.push({ start, end, text });
+  }
+
+  const split = splitLongSegments(cleaned, maxChars).sort((a, b) => a.start - b.start || a.end - b.end);
+
+  const out: TranscribedSegment[] = [];
+  for (const seg of split) {
+    let start = Math.max(0, Number(seg.start.toFixed(3)));
+    let end = Math.max(start + MIN_DUR, Number(seg.end.toFixed(3)));
+    const text = seg.text.trim();
+    if (!text || isNonSpeechHallucination(text)) continue;
+
+    if (out.length > 0) {
+      const prev = out[out.length - 1];
+      const prevNorm = normalizeForCompare(prev.text);
+      const curNorm = normalizeForCompare(text);
+      // Drop immediate duplicate/echo captions within 1.0s
+      if (prevNorm && prevNorm === curNorm && start - prev.end < 1.0) {
+        continue;
+      }
+
+      if (start < prev.end + GAP) {
+        // Prefer clamping prev.end right before this caption starts if prev keeps a healthy duration
+        if (start - prev.start >= 0.24) {
+          prev.end = Number(Math.max(prev.start + MIN_DUR, start - GAP).toFixed(3));
+        }
+        // If still overlapping (e.g. near-identical start times), shift current start cleanly after prev.end
+        if (start < prev.end + GAP) {
+          start = Number((prev.end + GAP).toFixed(3));
+          if (end - start < MIN_DUR) {
+            // If completely swallowed by an earlier segment, skip degenerate sliver unless text is distinct & short gap
+            if (end + 0.12 <= start) continue;
+            end = Number((start + 0.28).toFixed(3));
+          }
+        }
+      }
+    }
+
+    out.push({ start, end, text });
+  }
+
+  // Final mathematical invariant pass: guarantee out[i].end <= out[i + 1].start - GAP
+  for (let i = 0; i < out.length - 1; i++) {
+    const maxEnd = Number((out[i + 1].start - GAP).toFixed(3));
+    if (out[i].end > maxEnd) {
+      out[i].end = Math.max(Number((out[i].start + 0.12).toFixed(3)), maxEnd);
+    }
+  }
+
+  return out;
+}
+
+/**
+ * Parses Groq / OpenAI Whisper `verbose_json` responses with strict confidence filtering
+ * (`no_speech_prob`, `avg_logprob`, `compression_ratio`) and optional word-level grouping
+ * for razor-sharp Turkish phrase alignment without music/silence hallucinations.
+ */
+export function parseOpenAICompatibleTranscription(data: any, maxChars = 42): TranscribedSegment[] {
+  const rawSegs: any[] = Array.isArray(data?.segments) ? data.segments : [];
+  const rawWords: any[] = Array.isArray(data?.words) ? data.words : [];
+
+  if (rawSegs.length === 0) {
+    if (typeof data?.text === 'string' && data.text.trim() && !isNonSpeechHallucination(data.text)) {
+      return sanitizeAndDeoverlapSegments(
+        [{ start: 0, end: Math.max(2, Number(data.duration || 4)), text: data.text.trim() }],
+        maxChars
+      );
+    }
+    return [];
+  }
+
+  const keptSegs: TranscribedSegment[] = [];
+  for (const s of rawSegs) {
+    if (!s || typeof s.text !== 'string') continue;
+    const text = s.text.replace(/\s+/g, ' ').trim();
+    if (!text) continue;
+
+    // Groq / OpenAI Whisper confidence metrics — decisively drop music/silence hallucinations
+    if (typeof s.no_speech_prob === 'number' && s.no_speech_prob > 0.55) continue;
+    if (typeof s.avg_logprob === 'number' && s.avg_logprob < -0.95) continue;
+    if (typeof s.compression_ratio === 'number' && s.compression_ratio > 2.3) continue;
+    const alphaLen = text.replace(/[^\p{L}\p{N}]/gu, '').length;
+    if (alphaLen <= 3) {
+      if (typeof s.no_speech_prob === 'number' && s.no_speech_prob > 0.35) continue;
+      if (typeof s.avg_logprob === 'number' && s.avg_logprob < -0.65) continue;
+    }
+    if (isNonSpeechHallucination(text)) continue;
+
+    const start = Math.max(0, Number(s.start) || 0);
+    const end = Math.max(start + 0.2, Number(s.end) || start + 0.4);
+    keptSegs.push({ start, end, text });
+  }
+
+  if (keptSegs.length === 0) {
+    return [];
+  }
+
+  // If word-level timestamps are available, group ONLY words inside kept speech segments
+  if (rawWords.length > 0) {
+    const validWords: Array<{ start: number; end: number; word: string }> = [];
+    for (const w of rawWords) {
+      if (!w || typeof w.word !== 'string') continue;
+      const token = w.word.replace(/\s+/g, ' ').trim();
+      if (!token) continue;
+      const ws = Math.max(0, Number(w.start) || 0);
+      const we = Math.max(ws + 0.06, Number(w.end) || ws + 0.12);
+      const mid = (ws + we) / 2;
+      const insideKept = keptSegs.some((seg) => mid >= seg.start - 0.15 && mid <= seg.end + 0.15);
+      if (insideKept) {
+        validWords.push({ start: ws, end: we, word: token });
+      }
+    }
+
+    if (validWords.length > 0) {
+      const grouped: TranscribedSegment[] = [];
+      let curWords: Array<{ start: number; end: number; word: string }> = [];
+      let curText = '';
+
+      const flush = () => {
+        if (curWords.length === 0) return;
+        const text = curText.replace(/\s+/g, ' ').trim();
+        if (text && !isNonSpeechHallucination(text)) {
+          grouped.push({
+            start: curWords[0].start,
+            end: Math.max(curWords[0].start + 0.2, curWords[curWords.length - 1].end),
+            text,
+          });
+        }
+        curWords = [];
+        curText = '';
+      };
+
+      for (const w of validWords) {
+        const prev = curWords[curWords.length - 1];
+        const candidate = curText ? `${curText} ${w.word}` : w.word;
+        const pauseBreak = prev ? w.start - prev.end > 0.55 : false;
+        const durationBreak = curWords.length > 0 ? w.end - curWords[0].start > 4.2 : false;
+        const lengthBreak = curWords.length > 0 && (candidate.length > maxChars || curWords.length >= 6);
+
+        if (pauseBreak || durationBreak || lengthBreak) {
+          flush();
+        }
+
+        curWords.push(w);
+        curText = curText ? `${curText} ${w.word}` : w.word;
+
+        // Clean punctuation break (CapCut-style short crisp subtitles)
+        if (
+          (curWords.length >= 2 && /[.?!…]$/.test(w.word)) ||
+          (curWords.length >= 4 && /[,;:]$/.test(w.word))
+        ) {
+          flush();
+        }
+      }
+      flush();
+
+      const sanitized = sanitizeAndDeoverlapSegments(grouped, maxChars);
+      if (sanitized.length > 0) {
+        return sanitized;
+      }
+    }
+  }
+
+  return sanitizeAndDeoverlapSegments(keptSegs, maxChars);
 }
 
 export function parseSrtContent(raw: string): TranscribedSegment[] {
@@ -532,7 +914,7 @@ export function parseSrtContent(raw: string): TranscribedSegment[] {
     const end = Math.max(start + 0.35, parseTs(eStr));
     out.push({ start, end, text });
   }
-  return splitLongSegments(out, 42);
+  return sanitizeAndDeoverlapSegments(out, 42);
 }
 
 /**
@@ -551,7 +933,7 @@ export function parseWhisperStdout(raw: string): TranscribedSegment[] {
     if (!text || isNonSpeechHallucination(text)) continue;
     out.push({ start, end: Math.max(start + 0.35, end), text });
   }
-  return splitLongSegments(out, 42);
+  return sanitizeAndDeoverlapSegments(out, 42);
 }
 
 function runWhisperCli(opts: {
@@ -583,6 +965,10 @@ function runWhisperCli(opts: {
       '-t',
       String(Math.max(2, Math.min(8, os.cpus().length))),
     ];
+    if (opts.noSpeechThold < 0.85) {
+      // Prevent Whisper hallucination loops ("Altyazı M.K." / "İzlediğiniz için teşekkürler") across silent gaps
+      args.push('-mc', '0', '-sns');
+    }
     if (opts.logprobThold !== undefined) {
       args.push('-lpt', opts.logprobThold.toFixed(2));
     }
@@ -598,6 +984,7 @@ function runWhisperCli(opts: {
       windowsHide: true,
       env: { ...process.env, PATH: envPath },
     });
+    registerSpeechChild(proc);
 
     let stdoutBuf = '';
     let stderrBuf = '';
@@ -615,6 +1002,10 @@ function runWhisperCli(opts: {
 
     proc.on('error', reject);
     proc.on('close', (code) => {
+      if (speechCancelRequested) {
+        reject(new Error('Altyazı oluşturma iptal edildi.'));
+        return;
+      }
       const srtPath = path.join(opts.tmpDir, `${opts.outBaseName}.srt`);
       if (code === 0) {
         resolve({ stdout: stdoutBuf, stderr: stderrBuf, srtPath });
@@ -634,22 +1025,36 @@ async function transcribeWithOpenAICompatible(opts: {
   providerLabel: string;
 }): Promise<TranscribedSegment[]> {
   const fileBytes = fs.readFileSync(opts.mp3Path);
-  const form = new FormData();
-  form.append('file', new Blob([fileBytes], { type: 'audio/mpeg' }), 'audio.mp3');
-  form.append('model', opts.model);
-  form.append('response_format', 'verbose_json');
-  form.append('temperature', '0');
-  if (opts.language && opts.language !== 'auto') {
-    form.append('language', opts.language);
-  }
 
-  const res = await fetch(opts.endpoint, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${opts.apiKey.trim()}`,
-    },
-    body: form,
-  });
+  const sendReq = async (includeWordGranularity: boolean) => {
+    const form = new FormData();
+    form.append('file', new Blob([fileBytes], { type: 'audio/mpeg' }), 'audio.mp3');
+    form.append('model', opts.model);
+    form.append('response_format', 'verbose_json');
+    form.append('temperature', '0');
+    if (includeWordGranularity) {
+      form.append('timestamp_granularities[]', 'segment');
+      form.append('timestamp_granularities[]', 'word');
+    }
+    if (opts.language && opts.language !== 'auto') {
+      form.append('language', opts.language);
+    }
+
+    return fetch(opts.endpoint, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${opts.apiKey.trim()}`,
+      },
+      body: form,
+      signal: activeSpeechAbort?.signal,
+    });
+  };
+
+  let res = await sendReq(true);
+  if (!res.ok && (res.status === 400 || res.status === 422)) {
+    // Some OpenAI-compatible endpoints don't support timestamp_granularities[]; retry cleanly without it
+    res = await sendReq(false);
+  }
 
   if (!res.ok) {
     const errText = await res.text();
@@ -657,18 +1062,7 @@ async function transcribeWithOpenAICompatible(opts: {
   }
 
   const data = (await res.json()) as any;
-  const rawSegs: any[] = Array.isArray(data?.segments) ? data.segments : [];
-  if (rawSegs.length === 0 && typeof data?.text === 'string' && data.text.trim()) {
-    return splitLongSegments([{ start: 0, end: Math.max(2, Number(data.duration || 4)), text: data.text.trim() }], 42);
-  }
-  const mapped: TranscribedSegment[] = rawSegs
-    .filter((s) => s && typeof s.text === 'string' && s.text.trim())
-    .map((s) => ({
-      start: Math.max(0, Number(s.start || 0)),
-      end: Math.max(Number(s.start || 0) + 0.35, Number(s.end || 0)),
-      text: String(s.text).trim(),
-    }));
-  return splitLongSegments(mapped, 42);
+  return parseOpenAICompatibleTranscription(data, 42);
 }
 
 async function transcribeWithGemini(
@@ -679,8 +1073,9 @@ async function transcribeWithGemini(
 ): Promise<TranscribedSegment[]> {
   const audioB64 = fs.readFileSync(mp3Path).toString('base64');
   const langLabel = language === 'tr' ? 'Türkçe' : language === 'auto' ? 'konuşulan dilde' : language;
-  const prompt = `Bu ses kaydındaki konuşmaları eksiksiz ve doğru ${langLabel} imla/noktalama ile (ğ, ü, ş, ı, İ, ö, ç karakterlerini koruyarak) zaman damgalı altyazıya dönüştür.
-Her satır en fazla 4-7 kelime olsun. SADECE geçerli bir JSON dizisi döndür, başka hiçbir açıklama veya markdown yazma:
+  const prompt = `Bu ses kaydındaki yalnızca GERÇEK insan konuşmalarını eksiksiz ve doğru ${langLabel} imla/noktalama ile (ğ, ü, ş, ı, İ, ö, ç karakterlerini koruyarak) zaman damgalı altyazıya dönüştür.
+Müzik veya sessizlik olan kısımlar için uydurma yazı ekleme, konuşma yoksa boş dizi [] döndür.
+Her satır en fazla 4-6 kelime olsun ve zaman aralıkları birbiriyle çakışmasın. SADECE geçerli bir JSON dizisi döndür, başka hiçbir açıklama veya markdown yazma:
 [{"start": 0.0, "end": 2.4, "text": "Merhaba arkadaşlar"}, ...]`;
 
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
@@ -690,6 +1085,7 @@ Her satır en fazla 4-7 kelime olsun. SADECE geçerli bir JSON dizisi döndür, 
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
+    signal: activeSpeechAbort?.signal,
     body: JSON.stringify({
       contents: [
         {
@@ -715,19 +1111,473 @@ Her satır en fazla 4-7 kelime olsun. SADECE geçerli bir JSON dizisi döndür, 
   }
   const parsed = JSON.parse(match[0]);
   if (!Array.isArray(parsed)) return [];
-  return parsed
+  const raw = parsed
     .filter((x: any) => x && typeof x.text === 'string' && x.text.trim())
     .map((x: any) => ({
       start: Math.max(0, Number(x.start || 0)),
       end: Math.max(Number(x.start || 0) + 0.35, Number(x.end || 0)),
       text: String(x.text).trim(),
     }));
+  return sanitizeAndDeoverlapSegments(raw, 42);
+}
+
+function buildAtempoChain(speed: number): string[] {
+  const s = Math.max(0.25, Math.min(4, Number(speed) || 1));
+  if (Math.abs(s - 1) < 0.01) return [];
+  const filters: string[] = [];
+  let rem = s;
+  while (rem > 2.0) {
+    filters.push('atempo=2.0');
+    rem /= 2.0;
+  }
+  while (rem < 0.5) {
+    filters.push('atempo=0.5');
+    rem /= 0.5;
+  }
+  if (Math.abs(rem - 1) > 0.005) {
+    filters.push(`atempo=${rem.toFixed(4)}`);
+  }
+  return filters;
+}
+
+function encodeWavToMp3(wavPath: string, mp3Path: string, durationSec: number): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const ffmpeg = resolveFfmpegBin();
+    // 24k mono MP3 fits > 130 minutes under Groq's 25MB limit; 32k mono MP3 is crisp for shorter timelines
+    const mp3Rate = durationSec > 1500 ? '24k' : '32k';
+    const proc = spawn(
+      ffmpeg,
+      ['-y', '-i', wavPath, '-ar', '16000', '-ac', '1', '-b:a', mp3Rate, mp3Path],
+      { windowsHide: true }
+    );
+    registerSpeechChild(proc);
+    let errTail = '';
+    proc.stderr.on('data', (d: Buffer) => {
+      errTail = (errTail + d.toString()).slice(-400);
+    });
+    proc.on('error', reject);
+    proc.on('close', (code) => {
+      if (speechCancelRequested) {
+        reject(new Error('Altyazı oluşturma iptal edildi.'));
+        return;
+      }
+      if (code === 0 && fs.existsSync(mp3Path) && fs.statSync(mp3Path).size > 128) {
+        resolve();
+      } else {
+        reject(new Error(`Ses MP3 dönüşümü başarısız (kod ${code}): ${errTail.slice(-180)}`));
+      }
+    });
+  });
+}
+
+/**
+ * Mixes multiple timeline clips into ONE single 16kHz mono vocal-cleaned WAV stream aligned to `baseOffset`.
+ * Eliminates duplicate/overlapping STT calls and makes full-timeline Groq transcription finish in ~2-3 seconds!
+ */
+function extractMixedTimelineAudio(
+  clips: Array<TimelineSttClip & { audioStreamCount: number }>,
+  baseOffset: number,
+  outWavPath: string,
+  opts?: { boost?: boolean; plainFallback?: boolean }
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const ffmpeg = resolveFfmpegBin();
+    const args: string[] = ['-y'];
+    const filterParts: string[] = [];
+    const mixLabels: string[] = [];
+
+    clips.forEach((c, idx) => {
+      const speed = Math.max(0.25, Math.min(4, Number(c.speed) || 1));
+      const clipDur = Math.max(0.25, Number(c.clipDuration) || 0.25);
+      const sourceDur = Math.max(0.25, clipDur * speed);
+      const sourceStart = Math.max(0, Number(c.sourceStart) || 0);
+      const delayMs = Math.max(0, Math.round((Math.max(0, c.clipStartTime) - baseOffset) * 1000));
+
+      args.push('-ss', sourceStart.toFixed(3), '-t', sourceDur.toFixed(3), '-i', c.filePath);
+
+      const chain: string[] = [];
+      let inputTag = `[${idx}:a:0]`;
+      if (!opts?.plainFallback && c.audioStreamCount > 1) {
+        const capped = Math.min(4, c.audioStreamCount);
+        const multiTags = Array.from({ length: capped }, (_, si) => `[${idx}:a:${si}]`).join('');
+        filterParts.push(`${multiTags}amix=inputs=${capped}:duration=longest:normalize=0[m${idx}]`);
+        inputTag = `[m${idx}]`;
+      }
+
+      chain.push('aformat=sample_rates=16000:channel_layouts=mono');
+      chain.push(...buildAtempoChain(speed));
+      if (c.reversed) chain.push('areverse');
+      chain.push(`atrim=0:${clipDur.toFixed(3)}`, 'asetpts=PTS-STARTPTS');
+      if (typeof c.volume === 'number' && Math.abs(c.volume - 1) > 0.02) {
+        chain.push(`volume=${Math.max(0.05, Math.min(3, c.volume)).toFixed(2)}`);
+      }
+      if (delayMs > 0) {
+        chain.push(`adelay=${delayMs}`);
+      }
+
+      filterParts.push(`${inputTag}${chain.join(',')}[a${idx}]`);
+      mixLabels.push(`[a${idx}]`);
+    });
+
+    // Pass 1 keeps natural dynamics (no dynaudnorm pumping silent clips into hiss that causes hallucinations!)
+    const speechFilter = opts?.plainFallback
+      ? 'aformat=sample_rates=16000:channel_layouts=mono'
+      : opts?.boost
+      ? 'highpass=f=100,lowpass=f=7200,dynaudnorm=f=100:g=11:p=0.96:m=20,volume=1.6'
+      : 'highpass=f=85,lowpass=f=7600';
+
+    if (mixLabels.length === 1) {
+      filterParts.push(`${mixLabels[0]}${speechFilter}[aout]`);
+    } else {
+      filterParts.push(
+        `${mixLabels.join('')}amix=inputs=${mixLabels.length}:duration=longest:dropout_transition=0:normalize=0,${speechFilter}[aout]`
+      );
+    }
+
+    args.push(
+      '-filter_complex',
+      filterParts.join(';'),
+      '-map',
+      '[aout]',
+      '-vn',
+      '-ar',
+      '16000',
+      '-ac',
+      '1',
+      '-c:a',
+      'pcm_s16le',
+      outWavPath
+    );
+
+    const proc = spawn(ffmpeg, args, { windowsHide: true });
+    registerSpeechChild(proc);
+    let errTail = '';
+    proc.stderr.on('data', (d: Buffer) => {
+      errTail = (errTail + d.toString()).slice(-700);
+    });
+    proc.on('error', reject);
+    proc.on('close', (code) => {
+      if (speechCancelRequested) {
+        reject(new Error('Altyazı oluşturma iptal edildi.'));
+        return;
+      }
+      if (code === 0 && fs.existsSync(outWavPath) && fs.statSync(outWavPath).size > 256) {
+        resolve();
+      } else if (!opts?.plainFallback) {
+        extractMixedTimelineAudio(clips, baseOffset, outWavPath, { ...opts, plainFallback: true })
+          .then(resolve)
+          .catch(() => reject(new Error(`Zaman çizelgesi sesi birleştirilemedi (kod ${code}): ${errTail.slice(-240)}`)));
+      } else {
+        reject(new Error(`Zaman çizelgesi sesi birleştirilemedi (kod ${code}): ${errTail.slice(-240)}`));
+      }
+    });
+  });
+}
+
+async function ensureLocalWhisperModel(
+  modelKey: 'base' | 'small' | 'turbo',
+  onProgress: (ev: TranscribeProgress) => void
+): Promise<string> {
+  const modelMeta = WHISPER_MODELS[modelKey];
+  let modelPath = findModelFile(modelMeta.file, modelMeta.minBytes);
+
+  if (!modelPath) {
+    modelPath = path.join(getModelsDir(), modelMeta.file);
+    if (fs.existsSync(modelPath)) {
+      try {
+        fs.unlinkSync(modelPath);
+      } catch {
+        // ignore
+      }
+    }
+    const modelDisplayName = modelKey === 'turbo' ? 'Large-v3-Turbo' : modelKey === 'small' ? 'Small' : 'Base';
+    onProgress({
+      stage: 'downloading',
+      percent: 5,
+      message: `Türkçe Whisper ${modelDisplayName} modeli indiriliyor (${modelMeta.sizeMb} MB)...`,
+    });
+    await downloadFileWithRedirects(modelMeta.url, modelPath, modelMeta.minBytes, (pct, gotMb, totMb) => {
+      const mbTxt = totMb > 0 ? `${gotMb.toFixed(0)}/${totMb.toFixed(0)} MB` : `${gotMb.toFixed(0)} MB`;
+      onProgress({
+        stage: 'downloading',
+        percent: Math.max(5, Math.min(48, Math.round(5 + pct * 0.43))),
+        message: `Whisper ${modelDisplayName} indiriliyor (%${pct} • ${mbTxt}) — yalnızca 1 kez indirilir`,
+      });
+    });
+  }
+  return toWindowsAsciiSafePath(modelPath);
+}
+
+/**
+ * Unified 1-pass full-timeline transcription:
+ * Mixes all selected clips into ONE vocal-cleaned audio stream and runs STT ONCE.
+ * Guarantees zero overlapping captions, fast Groq turnaround (~2-3s), and exact timeline sync.
+ */
+export async function transcribeTimelineClips(
+  req: TranscribeTimelineRequest,
+  onProgress: (ev: TranscribeProgress) => void
+): Promise<TranscribeResult> {
+  beginSpeechJob();
+  const lang = req.language || 'tr';
+  const engineLabel =
+    req.provider === 'groq'
+      ? 'Groq Whisper Large-v3-Turbo'
+      : req.provider === 'openai'
+      ? 'OpenAI Whisper'
+      : req.provider === 'gemini'
+      ? 'Gemini AI'
+      : `Whisper (${req.model || 'base'})`;
+
+  if (!Array.isArray(req.clips) || req.clips.length === 0) {
+    throw new Error('Altyazı çıkarılacak sesli klip bulunamadı.');
+  }
+
+  if (req.provider === 'groq' && !req.groqApiKey?.trim()) {
+    throw new Error('Groq Whisper için ücretsiz Groq API anahtarı gerekir (console.groq.com).');
+  }
+  if (req.provider === 'openai' && !req.openaiApiKey?.trim()) {
+    throw new Error('OpenAI Whisper için OpenAI API anahtarı gerekir.');
+  }
+  if (req.provider === 'gemini' && !req.geminiApiKey?.trim()) {
+    throw new Error('Gemini AI için Gemini API anahtarı gerekir.');
+  }
+
+  onProgress({
+    stage: 'extracting',
+    percent: 6,
+    message: `${req.clips.length} klip kontrol ediliyor ve tek ses akışında birleştiriliyor...`,
+  });
+
+  const validClips: Array<TimelineSttClip & { audioStreamCount: number }> = [];
+  for (const c of req.clips) {
+    if (!c.filePath || !fs.existsSync(c.filePath) || c.clipDuration < 0.2) continue;
+    const count = await countAudioStreams(c.filePath);
+    if (count > 0) {
+      validClips.push({ ...c, audioStreamCount: count });
+    }
+  }
+
+  if (validClips.length === 0) {
+    return {
+      segments: [],
+      engine: engineLabel,
+      audioPeakDb: -96,
+      diagnostic:
+        'Seçilen kliplerde hiç ses kanalı bulunamadı. Konuşma ayrı bir ses katmanındaysa yukarıdan "Sadece Sesler" seçeneğini seçin.',
+    };
+  }
+
+  const baseOffset = Math.min(...validClips.map((c) => Math.max(0, c.clipStartTime)));
+  const totalSpan = Math.max(
+    0.5,
+    Math.max(...validClips.map((c) => Math.max(0, c.clipStartTime) + c.clipDuration)) - baseOffset
+  );
+
+  const tmpDir = createAsciiSafeTempDir();
+  const cleanup = () => {
+    try {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    } catch {
+      // ignore
+    }
+  };
+
+  try {
+    const wavPath = path.join(tmpDir, 'timeline.wav');
+    onProgress({
+      stage: 'extracting',
+      percent: 18,
+      message: `${validClips.length} klibin konuşma sesi birleştiriliyor (${totalSpan.toFixed(0)} sn)...`,
+    });
+    await extractMixedTimelineAudio(validClips, baseOffset, wavPath, { boost: false });
+
+    const levels = measureWavLevels(wavPath);
+    if (levels.peakDb < -55) {
+      onProgress({ stage: 'done', percent: 100, message: 'Ses kanalı sessiz görünüyor.' });
+      return {
+        segments: [],
+        engine: engineLabel,
+        audioPeakDb: levels.peakDb,
+        diagnostic: `Seçilen kliplerin sesi neredeyse tamamen sessiz (${levels.peakDb} dB). Konuşma ayrı bir ses katmanındaysa yukarıdan "Sadece Sesler" kapsamını seçin.`,
+      };
+    }
+
+    // Cloud Providers (Groq / OpenAI / Gemini) — ONE single ultra-fast request!
+    if (req.provider === 'groq' || req.provider === 'openai' || req.provider === 'gemini') {
+      const mp3Path = path.join(tmpDir, 'timeline.mp3');
+      onProgress({ stage: 'extracting', percent: 34, message: 'Ses bulut çözümleme için sıkıştırılıyor...' });
+      await encodeWavToMp3(wavPath, mp3Path, totalSpan);
+
+      onProgress({
+        stage: 'transcribing',
+        percent: 58,
+        message:
+          req.provider === 'groq'
+            ? 'Groq Whisper Large-v3-Turbo konuşmayı çözümlüyor (~2–3 sn)...'
+            : req.provider === 'openai'
+            ? 'OpenAI Whisper konuşmayı çözümlüyor...'
+            : 'Gemini AI konuşmayı Türkçe çözümlüyor...',
+      });
+
+      let rawSegs: TranscribedSegment[] = [];
+      if (req.provider === 'groq') {
+        rawSegs = await transcribeWithOpenAICompatible({
+          endpoint: 'https://api.groq.com/openai/v1/audio/transcriptions',
+          apiKey: req.groqApiKey!,
+          model: 'whisper-large-v3-turbo',
+          mp3Path,
+          language: lang,
+          providerLabel: 'Groq Whisper',
+        });
+      } else if (req.provider === 'openai') {
+        rawSegs = await transcribeWithOpenAICompatible({
+          endpoint: 'https://api.openai.com/v1/audio/transcriptions',
+          apiKey: req.openaiApiKey!,
+          model: 'whisper-1',
+          mp3Path,
+          language: lang,
+          providerLabel: 'OpenAI Whisper',
+        });
+      } else {
+        rawSegs = await transcribeWithGemini(mp3Path, lang, req.geminiApiKey!, req.geminiModel || 'gemini-2.5-flash');
+      }
+
+      checkSpeechCanceled();
+      const verifiedRaw = filterSilentWavSegments(wavPath, rawSegs);
+      const shifted = sanitizeAndDeoverlapSegments(
+        verifiedRaw.map((s) => ({
+          start: baseOffset + s.start,
+          end: baseOffset + s.end,
+          text: s.text,
+        })),
+        42
+      );
+
+      if (shifted.length === 0) {
+        onProgress({ stage: 'done', percent: 100, message: 'Konuşma algılanamadı.' });
+        return {
+          segments: [],
+          engine: engineLabel,
+          audioPeakDb: levels.peakDb,
+          diagnostic:
+            'Ses algılandı ancak yalnızca müzik veya arka plan sesi içeriyor gibi görünüyor (uydurma altyazılar engellendi). Konuşma ayrı bir ses katmanındaysa "Sadece Sesler" seçeneğini deneyin.',
+        };
+      }
+
+      onProgress({ stage: 'done', percent: 100, message: `${shifted.length} temiz Türkçe altyazı oluşturuldu!` });
+      return { segments: shifted, engine: engineLabel, audioPeakDb: levels.peakDb };
+    }
+
+    // Local Offline Whisper.cpp — loads model ONCE for the entire timeline!
+    const whisperBin = resolveWhisperBinary();
+    if (!whisperBin) {
+      throw new Error(
+        'Yerleşik Whisper motoru bulunamadı. Groq Whisper (2-3 sn), OpenAI Whisper veya Gemini bulut modunu seçebilir ya da .SRT dosyası içe aktarabilirsiniz.'
+      );
+    }
+
+    const modelKey: 'base' | 'small' | 'turbo' =
+      req.model === 'turbo' ? 'turbo' : req.model === 'small' ? 'small' : 'base';
+    const safeModelPath = await ensureLocalWhisperModel(modelKey, onProgress);
+
+    onProgress({ stage: 'transcribing', percent: 55, message: `Whisper (${modelKey}) tüm zaman çizelgesini çözümlüyor...` });
+    const pass1 = await runWhisperCli({
+      whisperBin,
+      modelPath: safeModelPath,
+      tmpDir,
+      wavFileName: 'timeline.wav',
+      outBaseName: 'out',
+      language: lang,
+      noSpeechThold: 0.72,
+      onPercent: (wp) => {
+        onProgress({
+          stage: 'transcribing',
+          percent: Math.min(88, Math.round(55 + wp * 0.33)),
+          message: `Whisper (${modelKey}) konuşmayı çözümlüyor (%${wp})...`,
+        });
+      },
+    });
+
+    const srtRaw1 = fs.existsSync(pass1.srtPath) ? fs.readFileSync(pass1.srtPath, 'utf-8') : '';
+    let parsed = parseSrtContent(srtRaw1);
+    if (parsed.length === 0) {
+      parsed = parseWhisperStdout(pass1.stdout);
+    }
+
+    // Automatic Pass 2 Recovery if Pass 1 yielded 0 segments on non-silent audio
+    if (parsed.length === 0) {
+      onProgress({
+        stage: 'transcribing',
+        percent: 89,
+        message: 'Ses güçlendirilip hassas modda tekrar taranıyor...',
+      });
+      const boostWavPath = path.join(tmpDir, 'timeline_boost.wav');
+      await extractMixedTimelineAudio(validClips, baseOffset, boostWavPath, { boost: true });
+
+      const pass2 = await runWhisperCli({
+        whisperBin,
+        modelPath: safeModelPath,
+        tmpDir,
+        wavFileName: 'timeline_boost.wav',
+        outBaseName: 'out_boost',
+        language: lang,
+        noSpeechThold: 0.9,
+        logprobThold: -2.0,
+        entropyThold: 3.0,
+        onPercent: (wp) => {
+          onProgress({
+            stage: 'transcribing',
+            percent: Math.min(98, Math.round(89 + wp * 0.09)),
+            message: `Hassas konuşma taraması (%${wp})...`,
+          });
+        },
+      });
+
+      const srtRaw2 = fs.existsSync(pass2.srtPath) ? fs.readFileSync(pass2.srtPath, 'utf-8') : '';
+      parsed = parseSrtContent(srtRaw2);
+      if (parsed.length === 0) {
+        parsed = parseWhisperStdout(pass2.stdout);
+      }
+    }
+
+    checkSpeechCanceled();
+    const verifiedLocal = filterSilentWavSegments(wavPath, parsed);
+    const shifted = sanitizeAndDeoverlapSegments(
+      verifiedLocal.map((s) => ({
+        start: baseOffset + s.start,
+        end: baseOffset + s.end,
+        text: s.text,
+      })),
+      42
+    );
+
+    if (shifted.length === 0) {
+      onProgress({ stage: 'done', percent: 100, message: 'Konuşma algılanamadı.' });
+      return {
+        segments: [],
+        engine: `Whisper (${modelKey})`,
+        audioPeakDb: levels.peakDb,
+        diagnostic: `Ses algılandı (${levels.peakDb} dB) ancak anlaşılır konuşma çözümlenemedi. Konuşma ayrı bir ses katmanındaysa "Sadece Sesler" seçeneğini veya çok daha hızlı/doğru Groq Whisper motorunu deneyin.`,
+      };
+    }
+
+    onProgress({ stage: 'done', percent: 100, message: `${shifted.length} temiz Türkçe altyazı oluşturuldu!` });
+    return { segments: shifted, engine: `Whisper (${modelKey})`, audioPeakDb: levels.peakDb };
+  } catch (err: any) {
+    if (speechCancelRequested || err?.name === 'AbortError') {
+      throw new Error('Altyazı oluşturma iptal edildi.');
+    }
+    throw err;
+  } finally {
+    cleanup();
+  }
 }
 
 export async function transcribeMediaClip(
   req: TranscribeRequest,
   onProgress: (ev: TranscribeProgress) => void
 ): Promise<TranscribeResult> {
+  beginSpeechJob();
   if (!req.filePath || !fs.existsSync(req.filePath)) {
     throw new Error(
       `Ses çözümlenecek dosya diskte bulunamadı (${req.filePath || 'yol boş'}). Dosya taşınmış veya silinmiş olabilir; aşağıdan dosyayı yeniden seçin.`
@@ -759,77 +1609,96 @@ export async function transcribeMediaClip(
       };
     }
 
-    // Mode A1: Ultra-Fast Free-Tier Cloud Groq Whisper Large-v3-Turbo
-    if (req.provider === 'groq') {
-      if (!req.groqApiKey?.trim()) {
+    // Mode A1 / A2 / A3: Cloud Providers (Groq / OpenAI / Gemini)
+    if (req.provider === 'groq' || req.provider === 'openai' || (req.provider === 'gemini' && req.geminiApiKey?.trim())) {
+      if (req.provider === 'groq' && !req.groqApiKey?.trim()) {
         throw new Error('Groq Whisper için ücretsiz Groq API anahtarı gerekir (console.groq.com).');
       }
-      onProgress({ stage: 'extracting', percent: 18, message: 'Videodan ses çıkarılıyor...' });
-      const mp3Path = path.join(tmpDir, 'audio.mp3');
-      await extractTrimmedAudio(req.filePath, req.sourceStart, sourceDur, mp3Path, 'mp3', { audioStreamCount });
-
-      onProgress({ stage: 'transcribing', percent: 58, message: 'Groq Whisper Large-v3-Turbo konuşmayı çözümlüyor...' });
-      const rawSegs = await transcribeWithOpenAICompatible({
-        endpoint: 'https://api.groq.com/openai/v1/audio/transcriptions',
-        apiKey: req.groqApiKey,
-        model: 'whisper-large-v3-turbo',
-        mp3Path,
-        language: lang,
-        providerLabel: 'Groq Whisper',
-      });
-      const mapped = rawSegs.map((s) => ({
-        start: req.clipStartTime + Math.min(req.clipDuration - 0.1, s.start / speed),
-        end: req.clipStartTime + Math.min(req.clipDuration, Math.max(s.start / speed + 0.3, s.end / speed)),
-        text: s.text,
-      }));
-      onProgress({ stage: 'done', percent: 100, message: `${mapped.length} altyazı oluşturuldu!` });
-      return { segments: mapped, engine: 'Groq Whisper Large-v3-Turbo' };
-    }
-
-    // Mode A2: OpenAI Whisper Cloud API
-    if (req.provider === 'openai') {
-      if (!req.openaiApiKey?.trim()) {
+      if (req.provider === 'openai' && !req.openaiApiKey?.trim()) {
         throw new Error('OpenAI Whisper için OpenAI API anahtarı gerekir.');
       }
-      onProgress({ stage: 'extracting', percent: 18, message: 'Videodan ses çıkarılıyor...' });
+
+      onProgress({ stage: 'extracting', percent: 18, message: 'Videodan konuşma sesi çıkarılıyor...' });
+      const wavPath = path.join(tmpDir, 'clip.wav');
+      await extractTrimmedAudio(req.filePath, req.sourceStart, sourceDur, wavPath, 'wav16k', { audioStreamCount });
+
+      const levels = measureWavLevels(wavPath);
+      const engineName =
+        req.provider === 'groq'
+          ? 'Groq Whisper Large-v3-Turbo'
+          : req.provider === 'openai'
+          ? 'OpenAI Whisper'
+          : 'Gemini AI';
+
+      if (levels.peakDb < -55) {
+        onProgress({ stage: 'done', percent: 100, message: 'Ses kanalı sessiz görünüyor.' });
+        return {
+          segments: [],
+          engine: engineName,
+          audioPeakDb: levels.peakDb,
+          diagnostic: `Bu klibin ses kanalı neredeyse tamamen sessiz (${levels.peakDb} dB). Konuşma ayrı bir ses dosyasındaysa yukarıdan o ses klibini seçin.`,
+        };
+      }
+
       const mp3Path = path.join(tmpDir, 'audio.mp3');
-      await extractTrimmedAudio(req.filePath, req.sourceStart, sourceDur, mp3Path, 'mp3', { audioStreamCount });
+      await encodeWavToMp3(wavPath, mp3Path, sourceDur);
 
-      onProgress({ stage: 'transcribing', percent: 58, message: 'OpenAI Whisper konuşmayı çözümlüyor...' });
-      const rawSegs = await transcribeWithOpenAICompatible({
-        endpoint: 'https://api.openai.com/v1/audio/transcriptions',
-        apiKey: req.openaiApiKey,
-        model: 'whisper-1',
-        mp3Path,
-        language: lang,
-        providerLabel: 'OpenAI Whisper',
-      });
-      const mapped = rawSegs.map((s) => ({
-        start: req.clipStartTime + Math.min(req.clipDuration - 0.1, s.start / speed),
-        end: req.clipStartTime + Math.min(req.clipDuration, Math.max(s.start / speed + 0.3, s.end / speed)),
-        text: s.text,
-      }));
-      onProgress({ stage: 'done', percent: 100, message: `${mapped.length} altyazı oluşturuldu!` });
-      return { segments: mapped, engine: 'OpenAI Whisper' };
-    }
-
-    // Mode A3: Optional Gemini Cloud Transcription
-    if (req.provider === 'gemini' && req.geminiApiKey?.trim()) {
-      onProgress({ stage: 'extracting', percent: 15, message: 'Videodan ses çıkarılıyor...' });
-      const mp3Path = path.join(tmpDir, 'audio.mp3');
-      await extractTrimmedAudio(req.filePath, req.sourceStart, sourceDur, mp3Path, 'mp3', {
-        audioStreamCount,
+      onProgress({
+        stage: 'transcribing',
+        percent: 58,
+        message:
+          req.provider === 'groq'
+            ? 'Groq Whisper Large-v3-Turbo konuşmayı çözümlüyor (~2–3 sn)...'
+            : req.provider === 'openai'
+            ? 'OpenAI Whisper konuşmayı çözümlüyor...'
+            : 'Gemini AI konuşmayı Türkçe çözümlüyor...',
       });
 
-      onProgress({ stage: 'transcribing', percent: 55, message: 'Gemini AI konuşmayı Türkçe çözümlüyor...' });
-      const rawSegs = await transcribeWithGemini(mp3Path, lang, req.geminiApiKey, req.geminiModel || 'gemini-2.5-flash');
-      const mapped = rawSegs.map((s) => ({
-        start: req.clipStartTime + Math.min(req.clipDuration - 0.1, s.start / speed),
-        end: req.clipStartTime + Math.min(req.clipDuration, Math.max(s.start / speed + 0.3, s.end / speed)),
-        text: s.text,
-      }));
-      onProgress({ stage: 'done', percent: 100, message: `${mapped.length} altyazı oluşturuldu!` });
-      return { segments: mapped, engine: 'Gemini AI' };
+      const rawSegs =
+        req.provider === 'groq'
+          ? await transcribeWithOpenAICompatible({
+              endpoint: 'https://api.groq.com/openai/v1/audio/transcriptions',
+              apiKey: req.groqApiKey!,
+              model: 'whisper-large-v3-turbo',
+              mp3Path,
+              language: lang,
+              providerLabel: 'Groq Whisper',
+            })
+          : req.provider === 'openai'
+          ? await transcribeWithOpenAICompatible({
+              endpoint: 'https://api.openai.com/v1/audio/transcriptions',
+              apiKey: req.openaiApiKey!,
+              model: 'whisper-1',
+              mp3Path,
+              language: lang,
+              providerLabel: 'OpenAI Whisper',
+            })
+          : await transcribeWithGemini(mp3Path, lang, req.geminiApiKey!, req.geminiModel || 'gemini-2.5-flash');
+
+      checkSpeechCanceled();
+      const verifiedCloud = filterSilentWavSegments(wavPath, rawSegs);
+      const mapped = sanitizeAndDeoverlapSegments(
+        verifiedCloud.map((s) => ({
+          start: req.clipStartTime + Math.min(req.clipDuration - 0.1, s.start / speed),
+          end: req.clipStartTime + Math.min(req.clipDuration, Math.max(s.start / speed + 0.25, s.end / speed)),
+          text: s.text,
+        })),
+        42
+      );
+
+      if (mapped.length === 0) {
+        onProgress({ stage: 'done', percent: 100, message: 'Konuşma algılanamadı.' });
+        return {
+          segments: [],
+          engine: engineName,
+          audioPeakDb: levels.peakDb,
+          diagnostic:
+            'Bu klipte anlaşılır konuşma bulunamadı (müzik veya arka plan sesi uydurma yazıya çevrilmedi). Konuşma ayrı bir ses dosyasındaysa o klibi seçin.',
+        };
+      }
+
+      onProgress({ stage: 'done', percent: 100, message: `${mapped.length} temiz Türkçe altyazı oluşturuldu!` });
+      return { segments: mapped, engine: engineName, audioPeakDb: levels.peakDb };
     }
 
     // Mode B: Built-In Free Offline Whisper.cpp (Base / Small / Large-v3-Turbo Q5)
@@ -842,34 +1711,7 @@ export async function transcribeMediaClip(
 
     const modelKey: 'base' | 'small' | 'turbo' =
       req.model === 'turbo' ? 'turbo' : req.model === 'small' ? 'small' : 'base';
-    const modelMeta = WHISPER_MODELS[modelKey];
-    let modelPath = findModelFile(modelMeta.file, modelMeta.minBytes);
-
-    if (!modelPath) {
-      modelPath = path.join(getModelsDir(), modelMeta.file);
-      if (fs.existsSync(modelPath)) {
-        try {
-          fs.unlinkSync(modelPath);
-        } catch {
-          // ignore
-        }
-      }
-      const modelDisplayName =
-        modelKey === 'turbo' ? 'Large-v3-Turbo' : modelKey === 'small' ? 'Small' : 'Base';
-      onProgress({
-        stage: 'downloading',
-        percent: 5,
-        message: `Türkçe Whisper ${modelDisplayName} modeli indiriliyor (${modelMeta.sizeMb} MB)...`,
-      });
-      await downloadFileWithRedirects(modelMeta.url, modelPath, modelMeta.minBytes, (pct, gotMb, totMb) => {
-        const mbTxt = totMb > 0 ? `${gotMb.toFixed(0)}/${totMb.toFixed(0)} MB` : `${gotMb.toFixed(0)} MB`;
-        onProgress({
-          stage: 'downloading',
-          percent: Math.max(5, Math.min(50, Math.round(5 + pct * 0.45))),
-          message: `Whisper ${modelDisplayName} indiriliyor (%${pct} • ${mbTxt}) — yalnızca 1 kez indirilir`,
-        });
-      });
-    }
+    const safeModelPath = await ensureLocalWhisperModel(modelKey, onProgress);
 
     onProgress({ stage: 'extracting', percent: 55, message: 'Videodan konuşma sesi temizlenip ayrıştırılıyor...' });
     const wavPath = path.join(tmpDir, 'clip.wav');
@@ -889,8 +1731,6 @@ export async function transcribeMediaClip(
       };
     }
 
-    const safeModelPath = await toWindowsAsciiSafePath(modelPath);
-
     onProgress({ stage: 'transcribing', percent: 64, message: 'Whisper AI konuşmayı algılıyor (Türkçe)...' });
     const pass1 = await runWhisperCli({
       whisperBin,
@@ -899,7 +1739,7 @@ export async function transcribeMediaClip(
       wavFileName: 'clip.wav',
       outBaseName: 'out',
       language: lang,
-      noSpeechThold: 0.78,
+      noSpeechThold: 0.72,
       onPercent: (wp) => {
         onProgress({
           stage: 'transcribing',
@@ -935,9 +1775,9 @@ export async function transcribeMediaClip(
         wavFileName: 'clip_boost.wav',
         outBaseName: 'out_boost',
         language: lang,
-        noSpeechThold: 0.96,
-        logprobThold: -2.5,
-        entropyThold: 3.5,
+        noSpeechThold: 0.9,
+        logprobThold: -2.0,
+        entropyThold: 3.0,
         onPercent: (wp) => {
           onProgress({
             stage: 'transcribing',
@@ -954,17 +1794,22 @@ export async function transcribeMediaClip(
       }
     }
 
-    const mapped: TranscribedSegment[] = parsed.map((s) => ({
-      start: req.clipStartTime + Math.min(req.clipDuration - 0.1, s.start / speed),
-      end: req.clipStartTime + Math.min(req.clipDuration, Math.max(s.start / speed + 0.35, s.end / speed)),
-      text: s.text,
-    }));
+    checkSpeechCanceled();
+    const verifiedLocal = filterSilentWavSegments(wavPath, parsed);
+    const mapped = sanitizeAndDeoverlapSegments(
+      verifiedLocal.map((s) => ({
+        start: req.clipStartTime + Math.min(req.clipDuration - 0.1, s.start / speed),
+        end: req.clipStartTime + Math.min(req.clipDuration, Math.max(s.start / speed + 0.25, s.end / speed)),
+        text: s.text,
+      })),
+      42
+    );
 
     if (mapped.length === 0) {
       const sampleRaw = (srtRaw1 || pass1.stdout || '').replace(/\s+/g, ' ').trim().slice(0, 110);
       const hint =
         modelKey === 'base'
-          ? 'Ses algılandı ancak Whisper Base konuşmayı metne dökemedi (arka plan müziği veya düşük ses olabilir). Aşağıdan "Whisper Small (Stüdyo Kalite)" ile tekrar deneyin.'
+          ? 'Ses algılandı ancak Whisper Base konuşmayı metne dökemedi (arka plan müziği veya düşük ses olabilir). Groq Whisper veya Whisper Small ile tekrar deneyin.'
           : 'Ses algılandı ancak anlaşılır konuşma çözümlenemedi. Konuşma ayrı bir ses katmanındaysa yukarıdan o ses klibini seçin.';
       onProgress({ stage: 'done', percent: 100, message: 'Konuşma algılanamadı.' });
       return {
@@ -975,8 +1820,13 @@ export async function transcribeMediaClip(
       };
     }
 
-    onProgress({ stage: 'done', percent: 100, message: `${mapped.length} Türkçe altyazı oluşturuldu!` });
+    onProgress({ stage: 'done', percent: 100, message: `${mapped.length} temiz Türkçe altyazı oluşturuldu!` });
     return { segments: mapped, engine: `Whisper (${modelKey})`, audioPeakDb: levels.peakDb };
+  } catch (err: any) {
+    if (speechCancelRequested || err?.name === 'AbortError') {
+      throw new Error('Altyazı oluşturma iptal edildi.');
+    }
+    throw err;
   } finally {
     cleanup();
   }

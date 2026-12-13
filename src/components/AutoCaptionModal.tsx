@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Captions, Check, FileUp, FolderOpen, Layers, Loader2, Sparkles, X } from 'lucide-react';
+import { Captions, Check, FileUp, FolderOpen, Layers, Loader2, Minimize2, Sparkles, X } from 'lucide-react';
 import { useEditorStore } from '../store/editorStore';
 import { MediaAsset, TimelineClip, TimelineTrack } from '../types/editor';
 import { SUBTITLE_STYLE_PRESETS } from '../utils/presets';
@@ -7,7 +7,7 @@ import { SpeechProgressEvent } from '../types/electron';
 import { createId } from '../utils/format';
 
 type CaptionEngineMode = 'whisper_base' | 'whisper_small' | 'whisper_turbo' | 'groq' | 'openai' | 'gemini';
-type CaptionScopeMode = 'all' | 'videos_only' | 'single';
+type CaptionScopeMode = 'videos_only' | 'audio_only' | 'all' | 'single';
 
 export function resolveClipFilePath(
   targetClip: TimelineClip | null,
@@ -49,14 +49,21 @@ export function collectBatchCaptionTargets(
   clips: TimelineClip[],
   tracks: TimelineTrack[],
   mediaAssets: MediaAsset[],
-  scope: 'all' | 'videos_only'
+  scope: 'all' | 'videos_only' | 'audio_only',
+  allowedTrackIds?: Set<string> | null
 ): Array<{ clip: TimelineClip; filePath: string }> {
   const trackMap = new Map(tracks.map((t) => [t.id, t]));
   const eligible = clips
     .filter((c) => {
       if (c.disabled || c.frozen) return false;
-      if (scope === 'videos_only' && c.type !== 'video') return false;
-      if (scope === 'all' && c.type !== 'video' && c.type !== 'audio') return false;
+      if (allowedTrackIds && allowedTrackIds.size > 0) {
+        if (!allowedTrackIds.has(c.trackId)) return false;
+        if (c.type !== 'video' && c.type !== 'audio') return false;
+      } else {
+        if (scope === 'videos_only' && c.type !== 'video') return false;
+        if (scope === 'audio_only' && c.type !== 'audio') return false;
+        if (scope === 'all' && c.type !== 'video' && c.type !== 'audio') return false;
+      }
       if (c.audio?.muted) return false;
       const tr = trackMap.get(c.trackId);
       if (tr?.muted) return false;
@@ -116,7 +123,10 @@ function parseClientSubtitleFile(raw: string): { start: number; end: number; tex
 
 export const AutoCaptionModal: React.FC = () => {
   const captionModalClipId = useEditorStore((s) => s.captionModalClipId);
+  const captionModalMinimized = useEditorStore((s) => s.captionModalMinimized);
   const setCaptionModalClipId = useEditorStore((s) => s.setCaptionModalClipId);
+  const minimizeCaptionToBackground = useEditorStore((s) => s.minimizeCaptionToBackground);
+  const setBgCaption = useEditorStore((s) => s.setBgCaption);
   const clips = useEditorStore((s) => s.clips);
   const tracks = useEditorStore((s) => s.tracks);
   const mediaAssets = useEditorStore((s) => s.mediaAssets);
@@ -132,8 +142,10 @@ export const AutoCaptionModal: React.FC = () => {
   const [customFontSize, setCustomFontSize] = useState<number>(48);
   const [customOpacity, setCustomOpacity] = useState<number>(100);
   const [language, setLanguage] = useState<string>('tr');
-  const [engineMode, setEngineMode] = useState<CaptionEngineMode>('whisper_turbo');
-  const [scopeMode, setScopeMode] = useState<CaptionScopeMode>('all');
+  const [engineMode, setEngineMode] = useState<CaptionEngineMode>('whisper_base');
+  const [scopeMode, setScopeMode] = useState<CaptionScopeMode>('videos_only');
+  const [selectedTrackIds, setSelectedTrackIds] = useState<string[] | null>(null);
+  const [replaceOldCaptions, setReplaceOldCaptions] = useState<boolean>(true);
   const [status, setStatus] = useState<{
     whisperAvailable: boolean;
     baseModelDownloaded: boolean;
@@ -147,14 +159,32 @@ export const AutoCaptionModal: React.FC = () => {
   const [errorText, setErrorText] = useState<string | null>(null);
 
   const cancelBatchRef = useRef(false);
+  const runningRef = useRef(false);
   const batchCtxRef = useRef<{ idx: number; total: number; clipName: string } | null>(null);
 
   const audioCapableClips = clips
     .filter((c) => (c.type === 'video' || c.type === 'audio') && Boolean(c.assetId || c.sourceFilePath))
     .sort((a, b) => a.startTime - b.startTime);
 
-  const allBatchTargets = collectBatchCaptionTargets(clips, tracks, mediaAssets, 'all');
+  const existingCaptionCount = clips.filter((c) => c.type === 'caption').length;
   const videoBatchTargets = collectBatchCaptionTargets(clips, tracks, mediaAssets, 'videos_only');
+  const audioBatchTargets = collectBatchCaptionTargets(clips, tracks, mediaAssets, 'audio_only');
+  const allBatchTargets = collectBatchCaptionTargets(clips, tracks, mediaAssets, 'all');
+
+  // Audible tracks available for fine-grained track inclusion (e.g. include Video + Dialogue Audio, exclude BGM Track 2!)
+  const audibleTracks = tracks
+    .filter((tr) => (tr.type === 'video' || tr.type === 'audio') && !tr.muted)
+    .map((tr) => {
+      const count = allBatchTargets.filter((t) => t.clip.trackId === tr.id).length;
+      return { track: tr, count };
+    })
+    .filter((x) => x.count > 0);
+
+  const customTrackSet = selectedTrackIds && selectedTrackIds.length > 0 ? new Set(selectedTrackIds) : null;
+  const activeBatchTargets =
+    scopeMode === 'single'
+      ? []
+      : collectBatchCaptionTargets(clips, tracks, mediaAssets, scopeMode, customTrackSet);
 
   const isGlobalOpen = captionModalClipId === '__ALL_TIMELINE__';
   const fallbackClip = audioCapableClips[0] || null;
@@ -165,29 +195,38 @@ export const AutoCaptionModal: React.FC = () => {
   const resolvedFilePath = manualFilePath || resolved.filePath;
   const preset = SUBTITLE_STYLE_PRESETS.find((p) => p.id === selectedPresetId) || SUBTITLE_STYLE_PRESETS[0];
 
-  // Initialize modal state ONLY when opening (never re-run on API key typing!)
+  // Initialize modal state ONLY when opening fresh (NEVER reset while a background caption job is running!)
   useEffect(() => {
-    if (!captionModalClipId) return;
+    if (!captionModalClipId || runningRef.current) return;
     setErrorText(null);
     setProgress(null);
     setManualFilePath(null);
+    setSelectedTrackIds(null);
     cancelBatchRef.current = false;
     batchCtxRef.current = null;
 
     const stNow = useEditorStore.getState();
-    const allTargetsNow = collectBatchCaptionTargets(stNow.clips, stNow.tracks, stNow.mediaAssets, 'all');
+    const videosNow = collectBatchCaptionTargets(stNow.clips, stNow.tracks, stNow.mediaAssets, 'videos_only');
+    const audiosNow = collectBatchCaptionTargets(stNow.clips, stNow.tracks, stNow.mediaAssets, 'audio_only');
+    const allNow = collectBatchCaptionTargets(stNow.clips, stNow.tracks, stNow.mediaAssets, 'all');
+
+    // Smart default: prefer 'videos_only' when unmuted videos exist so background music on audio tracks
+    // is NEVER accidentally transcribed into hallucinated lyrics/phrases!
+    const smartDefaultScope: CaptionScopeMode =
+      videosNow.length > 0 ? 'videos_only' : audiosNow.length > 0 ? 'audio_only' : allNow.length > 0 ? 'all' : 'single';
 
     if (captionModalClipId === '__ALL_TIMELINE__') {
-      setScopeMode('all');
+      setScopeMode(smartDefaultScope);
       const firstMedia = stNow.clips
         .filter((c) => c.type === 'video' || c.type === 'audio')
         .sort((a, b) => a.startTime - b.startTime)[0];
-      setSelectedSourceClipId(allTargetsNow[0]?.clip.id || firstMedia?.id || null);
+      setSelectedSourceClipId(videosNow[0]?.clip.id || audiosNow[0]?.clip.id || firstMedia?.id || null);
     } else {
       const clicked = stNow.clips.find((c) => c.id === captionModalClipId);
-      // If multiple audible clips exist on timeline, still default to 'all' when clicking a muted clip or let user pick;
-      // when right-clicking a specific clip, pre-select it while showing the 1-click "Tüm Zaman Çizelgesi" chip!
-      if (clicked && clicked.type === 'video' && clicked.audio.muted) {
+      if (clicked && clicked.type === 'audio') {
+        setSelectedSourceClipId(captionModalClipId);
+        setScopeMode(audiosNow.length > 1 ? 'audio_only' : 'single');
+      } else if (clicked && clicked.type === 'video' && clicked.audio.muted) {
         const overlappingAudio = stNow.clips.find(
           (c) =>
             c.type === 'audio' &&
@@ -197,10 +236,10 @@ export const AutoCaptionModal: React.FC = () => {
             c.startTime + c.duration > clicked.startTime
         );
         setSelectedSourceClipId(overlappingAudio ? overlappingAudio.id : captionModalClipId);
-        setScopeMode(allTargetsNow.length > 1 ? 'all' : 'single');
+        setScopeMode(audiosNow.length > 0 ? 'audio_only' : 'single');
       } else {
         setSelectedSourceClipId(captionModalClipId);
-        setScopeMode(allTargetsNow.length > 1 ? 'all' : 'single');
+        setScopeMode(videosNow.length > 1 ? 'videos_only' : smartDefaultScope);
       }
     }
 
@@ -215,38 +254,46 @@ export const AutoCaptionModal: React.FC = () => {
           } else if (!st.whisperAvailable) {
             if (keys.geminiApiKey?.trim()) setEngineMode('gemini');
             else if (keys.openaiApiKey?.trim()) setEngineMode('openai');
-          } else if (st.turboModelDownloaded) {
-            setEngineMode('whisper_turbo');
           } else if (st.smallModelDownloaded) {
             setEngineMode('whisper_small');
           } else if (st.baseModelDownloaded) {
             setEngineMode('whisper_base');
-          } else {
+          } else if (st.turboModelDownloaded) {
             setEngineMode('whisper_turbo');
+          } else {
+            // Default fresh offline users to fast Whisper Base (~15s) instead of slow CPU Large-v3-Turbo
+            setEngineMode('whisper_base');
           }
         })
         .catch(() => {});
     }
   }, [captionModalClipId]);
 
+  // Keep speech progress subscription alive even when minimized to background!
   useEffect(() => {
-    if (!captionModalClipId || !window.cutforge?.onSpeechProgress) return;
+    if (!window.cutforge?.onSpeechProgress) return;
     return window.cutforge.onSpeechProgress((ev) => {
       const ctx = batchCtxRef.current;
-      if (ctx && ctx.total > 1) {
-        const overallPct = Math.min(99, Math.round(((ctx.idx + ev.percent / 100) / ctx.total) * 100));
-        setProgress({
-          stage: ev.stage,
-          percent: overallPct,
-          message: `[${ctx.idx + 1}/${ctx.total}] ${ctx.clipName} — ${ev.message}`,
+      const nextEv: SpeechProgressEvent =
+        ctx && ctx.total > 1
+          ? {
+              stage: ev.stage,
+              percent: Math.min(99, Math.round(((ctx.idx + ev.percent / 100) / ctx.total) * 100)),
+              message: `[${ctx.idx + 1}/${ctx.total}] ${ctx.clipName} — ${ev.message}`,
+            }
+          : ev;
+      setProgress(nextEv);
+      if (runningRef.current) {
+        useEditorStore.getState().setBgCaption({
+          percent: nextEv.percent,
+          stage: nextEv.stage,
+          message: nextEv.message,
         });
-      } else {
-        setProgress(ev);
       }
     });
-  }, [captionModalClipId]);
+  }, []);
 
-  if (!captionModalClipId) return null;
+  if (!captionModalClipId || captionModalMinimized) return null;
 
   const handleSelectPreset = (id: string) => {
     setSelectedPresetId(id);
@@ -269,9 +316,22 @@ export const AutoCaptionModal: React.FC = () => {
       {
         opacity: customOpacity / 100,
         yPercent: preset.yPercent,
+        replaceExisting: replaceOldCaptions,
       }
     );
-    notify(`${segments.length} Türkçe altyazı (${label}) başarıyla eklendi!`, 'success');
+    const stNow = useEditorStore.getState();
+    const wasMinimized = stNow.captionModalMinimized || stNow.bgCaption.minimized;
+    stNow.setBgCaption({
+      status: 'done',
+      minimized: wasMinimized,
+      percent: 100,
+      stage: 'done',
+      addedCount: segments.length,
+      engineLabel: label,
+      error: null,
+      message: `${segments.length} temiz Türkçe altyazı eklendi (${label})`,
+    });
+    notify(`${segments.length} temiz Türkçe altyazı (${label}) eklendi! (Geri almak için Ctrl+Z)`, 'success');
     setCaptionModalClipId(null);
   };
 
@@ -332,6 +392,26 @@ export const AutoCaptionModal: React.FC = () => {
     await handleGenerate(undefined, pickedPath, 'single');
   };
 
+  const handleCancelJob = () => {
+    cancelBatchRef.current = true;
+    window.cutforge?.cancelTranscribe?.().catch(() => {});
+    setBgCaption({
+      status: 'canceled',
+      minimized: false,
+      message: 'Altyazı oluşturma durduruldu.',
+      error: null,
+    });
+  };
+
+  const handleCloseOrMinimize = () => {
+    if (running) {
+      minimizeCaptionToBackground();
+      notify('Altyazı oluşturma arka planda devam ediyor! Düzenlemeye devam edebilir veya pencereyi küçültebilirsiniz.', 'info');
+    } else {
+      setCaptionModalClipId(null);
+    }
+  };
+
   const handleGenerate = async (
     overrideEngine?: CaptionEngineMode,
     overrideFilePath?: string,
@@ -360,15 +440,16 @@ export const AutoCaptionModal: React.FC = () => {
 
     // Build chronological queue of clips to transcribe
     let queue: Array<{ clip: TimelineClip; filePath: string }> = [];
-    if (activeScope === 'all' || activeScope === 'videos_only') {
-      queue = collectBatchCaptionTargets(clips, tracks, mediaAssets, activeScope);
+    if (activeScope === 'all' || activeScope === 'videos_only' || activeScope === 'audio_only') {
+      const trackFilter = !overrideScope && selectedTrackIds && selectedTrackIds.length > 0 ? new Set(selectedTrackIds) : null;
+      queue = collectBatchCaptionTargets(clips, tracks, mediaAssets, activeScope, trackFilter);
       if (queue.length === 0) {
         if (clip && (overrideFilePath || resolvedFilePath)) {
           queue = [{ clip, filePath: (overrideFilePath || resolvedFilePath)! }];
         } else {
           setErrorText(
             audioCapableClips.length > 0
-              ? 'Zaman çizelgesindeki kliplerin sesi kapalı veya dosya bağlantısı eksik. Sesi açık bir klip seçin veya aşağıdan dosyayı yeniden bağlayın.'
+              ? 'Seçilen kapsamdaki kliplerin sesi kapalı veya dosya bağlantısı eksik. Farklı bir kapsam seçin veya aşağıdan dosyayı yeniden bağlayın.'
               : 'Zaman çizelgesinde altyazı çıkarılacak video veya ses klibi bulunmuyor.'
           );
           return;
@@ -387,16 +468,28 @@ export const AutoCaptionModal: React.FC = () => {
       queue = [{ clip, filePath: targetFilePath }];
     }
 
+    runningRef.current = true;
     setRunning(true);
     setErrorText(null);
     cancelBatchRef.current = false;
+    const initMsg =
+      queue.length > 1
+        ? `${queue.length} klip tek ses akışında birleştiriliyor...`
+        : 'Başlatılıyor...';
     setProgress({
       stage: 'extracting',
-      percent: 3,
-      message:
-        queue.length > 1
-          ? `Tüm zaman çizelgesi taranıyor (${queue.length} klip sırayla işlenecek)...`
-          : 'Başlatılıyor...',
+      percent: 4,
+      message: initMsg,
+    });
+    setBgCaption({
+      status: 'running',
+      minimized: false,
+      percent: 4,
+      stage: 'extracting',
+      message: initMsg,
+      addedCount: 0,
+      engineLabel: null,
+      error: null,
     });
 
     const provider =
@@ -410,23 +503,78 @@ export const AutoCaptionModal: React.FC = () => {
     const model =
       activeEngine === 'whisper_turbo' ? 'turbo' : activeEngine === 'whisper_small' ? 'small' : 'base';
 
-    const combinedSegments: { start: number; end: number; text: string }[] = [];
-    let lastEngineName = provider;
-    let lastDiagnostic = '';
-    let clipsWithSpeech = 0;
-
     try {
+      // Fast 1-Pass Unified Timeline Transcription (1 FFmpeg mix + 1 Groq/Whisper pass -> ~2-3s total, zero overlap!)
+      if (activeScope !== 'single' && window.cutforge?.transcribeTimeline) {
+        batchCtxRef.current = null;
+        const res = await window.cutforge.transcribeTimeline({
+          clips: queue.map((item) => ({
+            filePath: item.filePath,
+            name: item.clip.name,
+            sourceStart: item.clip.sourceStart,
+            clipDuration: item.clip.duration,
+            clipStartTime: item.clip.startTime,
+            speed: item.clip.speed,
+            volume: item.clip.audio?.volume ?? 1,
+            reversed: Boolean(item.clip.reversed),
+          })),
+          language,
+          model,
+          provider,
+          geminiApiKey: aiSettings.geminiApiKey,
+          geminiModel: aiSettings.geminiModel,
+          groqApiKey: aiSettings.groqApiKey,
+          openaiApiKey: aiSettings.openaiApiKey,
+        });
+
+        if (cancelBatchRef.current) return;
+
+        if (!res.segments || res.segments.length === 0) {
+          const diag =
+            res.diagnostic ||
+            `${queue.length} klip tarandı ancak anlaşılır konuşma bulunamadı. Konuşma ayrı bir ses katmanındaysa "Sadece Ses Katmanı" seçeneğini deneyin.`;
+          setErrorText(diag);
+          useEditorStore.getState().setBgCaption({
+            status: 'error',
+            error: diag,
+            message: 'Anlaşılır konuşma bulunamadı.',
+          });
+          if (useEditorStore.getState().captionModalMinimized) {
+            notify('Altyazı oluşturma: Anlaşılır konuşma bulunamadı (detay için tıklayın).', 'error');
+          }
+          return;
+        }
+
+        const summaryLabel =
+          queue.length > 1 ? `${queue.length} klip tek geçiş • ${res.engine}` : res.engine;
+        applySegmentsToTimeline(res.segments, summaryLabel);
+        return;
+      }
+
+      // Single-clip mode (or fallback if transcribeTimeline unavailable)
+      const combinedSegments: { start: number; end: number; text: string }[] = [];
+      let lastEngineName = provider;
+      let lastDiagnostic = '';
+      let clipsWithSpeech = 0;
+
       for (let i = 0; i < queue.length; i++) {
         if (cancelBatchRef.current) break;
         const item = queue[i];
         batchCtxRef.current = { idx: i, total: queue.length, clipName: item.clip.name };
+        const stepPct = Math.max(4, Math.round((i / queue.length) * 100));
+        const stepMsg =
+          queue.length > 1
+            ? `[${i + 1}/${queue.length}] ${item.clip.name} inceleniyor... (${combinedSegments.length} altyazı bulundu)`
+            : `${item.clip.name} inceleniyor...`;
         setProgress({
           stage: 'extracting',
-          percent: Math.max(4, Math.round((i / queue.length) * 100)),
-          message:
-            queue.length > 1
-              ? `[${i + 1}/${queue.length}] ${item.clip.name} inceleniyor... (${combinedSegments.length} altyazı bulundu)`
-              : `${item.clip.name} inceleniyor...`,
+          percent: stepPct,
+          message: stepMsg,
+        });
+        useEditorStore.getState().setBgCaption({
+          percent: stepPct,
+          stage: 'extracting',
+          message: stepMsg,
         });
 
         try {
@@ -451,23 +599,29 @@ export const AutoCaptionModal: React.FC = () => {
             clipsWithSpeech += 1;
           }
         } catch (clipErr) {
-          // If single clip mode or fatal auth/engine error, stop immediately; otherwise skip broken clip and continue batch
           const msg = clipErr instanceof Error ? clipErr.message : String(clipErr);
-          if (queue.length === 1 || /API|401|403|anahtar|motoru bulunamadı/i.test(msg)) {
+          if (queue.length === 1 || /API|401|403|anahtar|motoru bulunamadı|iptal/i.test(msg)) {
             throw clipErr;
           }
           lastDiagnostic = `${item.clip.name}: ${msg}`;
         }
       }
 
+      if (cancelBatchRef.current) return;
+
       batchCtxRef.current = null;
       combinedSegments.sort((a, b) => a.start - b.start);
 
       if (combinedSegments.length === 0) {
-        setErrorText(
+        const diag =
           lastDiagnostic ||
-            `${queue.length} klip tarandı ancak algılanabilir konuşma bulunamadı. Sesin kapalı olmadığından ve konuşma içerdiğinden emin olun.`
-        );
+          `${queue.length} klip tarandı ancak algılanabilir konuşma bulunamadı. Sesin kapalı olmadığından ve konuşma içerdiğinden emin olun.`;
+        setErrorText(diag);
+        useEditorStore.getState().setBgCaption({
+          status: 'error',
+          error: diag,
+          message: 'Konuşma algılanamadı.',
+        });
         return;
       }
 
@@ -477,20 +631,67 @@ export const AutoCaptionModal: React.FC = () => {
           : lastEngineName;
       applySegmentsToTimeline(combinedSegments, summaryLabel);
     } catch (err) {
-      setErrorText(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      const wasCanceled = cancelBatchRef.current || /iptal/i.test(msg);
+      if (wasCanceled) {
+        useEditorStore.getState().setBgCaption({
+          status: 'canceled',
+          minimized: false,
+          message: 'Altyazı oluşturma iptal edildi.',
+          error: null,
+        });
+        notify('Altyazı oluşturma iptal edildi.', 'info');
+      } else {
+        setErrorText(msg);
+        useEditorStore.getState().setBgCaption({
+          status: 'error',
+          error: msg,
+          message: msg,
+        });
+        if (useEditorStore.getState().captionModalMinimized) {
+          notify(`Altyazı oluşturma hatası: ${msg}`, 'error');
+        }
+      }
     } finally {
       batchCtxRef.current = null;
+      runningRef.current = false;
       setRunning(false);
     }
+  };
+
+  const toggleTrackChip = (trackId: string) => {
+    setErrorText(null);
+    const currentSet = new Set(
+      selectedTrackIds ??
+        audibleTracks
+          .filter((x) =>
+            scopeMode === 'videos_only'
+              ? x.track.type === 'video'
+              : scopeMode === 'audio_only'
+              ? x.track.type === 'audio'
+              : true
+          )
+          .map((x) => x.track.id)
+    );
+    if (currentSet.has(trackId)) {
+      if (currentSet.size <= 1) return; // keep at least 1 track selected
+      currentSet.delete(trackId);
+    } else {
+      currentSet.add(trackId);
+    }
+    setSelectedTrackIds(Array.from(currentSet));
   };
 
   return (
     <div
       style={{
         position: 'fixed',
-        inset: 0,
-        background: 'rgba(6, 8, 12, 0.78)',
-        backdropFilter: 'blur(6px)',
+        top: 44,
+        left: 0,
+        right: 0,
+        bottom: 0,
+        background: 'rgba(6, 8, 12, 0.74)',
+        backdropFilter: 'blur(5px)',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
@@ -499,9 +700,9 @@ export const AutoCaptionModal: React.FC = () => {
     >
       <div
         style={{
-          width: 540,
+          width: 575,
           maxWidth: '94vw',
-          maxHeight: '90vh',
+          maxHeight: 'calc(100vh - 68px)',
           background: '#14171f',
           border: '1px solid #2b3242',
           borderRadius: 14,
@@ -542,24 +743,47 @@ export const AutoCaptionModal: React.FC = () => {
                 Otomatik Altyazı Oluştur (Türkçe AI)
               </div>
               <div style={{ fontSize: 11, color: '#8d96a8' }}>
-                {scopeMode === 'all'
-                  ? `Tüm Zaman Çizelgesi • ${allBatchTargets.length} sesli klip sırayla taranacak`
+                {scopeMode === 'single'
+                  ? clip
+                    ? `Tek Klip: ${clip.name} • ${clip.duration.toFixed(1)} sn`
+                    : 'Tek klip taranacak'
+                  : customTrackSet
+                  ? `Özel Katman Seçimi • ${activeBatchTargets.length} klip tek geçişte taranacak`
                   : scopeMode === 'videos_only'
-                  ? `Tüm Videolar • ${videoBatchTargets.length} video klibi sırayla taranacak`
-                  : clip
-                  ? `Tek Klip: ${clip.name} • ${clip.duration.toFixed(1)} sn`
-                  : 'Zaman çizelgesi taranacak'}
+                  ? `Sadece Videolar • ${videoBatchTargets.length} video klibi tek geçişte taranacak (müzik hariç)`
+                  : scopeMode === 'audio_only'
+                  ? `Sadece Ses Katmanı • ${audioBatchTargets.length} ses klibi tek geçişte taranacak`
+                  : `Tüm Sesler • ${allBatchTargets.length} klip tek ses akışında taranacak`}
               </div>
             </div>
           </div>
-          <button
-            type="button"
-            className="btn-icon"
-            disabled={running}
-            onClick={() => setCaptionModalClipId(null)}
-          >
-            <X size={15} />
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            {running && (
+              <button
+                type="button"
+                className="btn-secondary"
+                title="Pencereyi kapatıp altyazı oluşturmayı arka planda sürdür"
+                style={{
+                  padding: '4px 10px',
+                  fontSize: 11,
+                  borderColor: 'rgba(255, 214, 10, 0.45)',
+                  color: '#ffe066',
+                  background: 'rgba(255, 214, 10, 0.1)',
+                }}
+                onClick={handleCloseOrMinimize}
+              >
+                <Minimize2 size={12} /> Arka Plana Al
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn-icon"
+              title={running ? 'Arka Plana Al (İşlem devam eder)' : 'Kapat'}
+              onClick={handleCloseOrMinimize}
+            >
+              <X size={15} />
+            </button>
+          </div>
         </div>
 
         {/* Body */}
@@ -676,28 +900,35 @@ export const AutoCaptionModal: React.FC = () => {
             </div>
           </div>
 
-          {/* Scope Switcher: Whole Timeline (All Audible Clips) vs Videos Only vs Single Clip */}
+          {/* Scope Switcher: Videos Only (default, skips BGM) vs Audio Track vs All vs Single Clip */}
           <div>
-            <div style={{ fontSize: 11, fontWeight: 700, color: '#d4dae6', marginBottom: 6, display: 'flex', alignItems: 'center', gap: 5 }}>
-              <Layers size={12} color="#00d4e5" /> Taranacak Kapsam (Klip Seçmeniz Gerekmez)
+            <div style={{ fontSize: 11, fontWeight: 700, color: '#d4dae6', marginBottom: 6, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+              <span style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                <Layers size={12} color="#00d4e5" /> Taranacak Kapsam (Tek Geçiş • Üst Üste Binmez)
+              </span>
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1.25fr 1fr 0.85fr', gap: 6 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 6 }}>
               {(
                 [
                   {
-                    id: 'all' as const,
-                    label: `⚡ Tüm Çizelge (${allBatchTargets.length})`,
-                    hint: 'Tüm sesli video & sesler',
-                  },
-                  {
                     id: 'videos_only' as const,
                     label: `🎬 Sadece Videolar (${videoBatchTargets.length})`,
-                    hint: 'Arka plan müziğini atlar',
+                    hint: 'Önerilen — arka plan müziğini atlar',
+                  },
+                  {
+                    id: 'audio_only' as const,
+                    label: `🎵 Sadece Ses Katmanı (${audioBatchTargets.length})`,
+                    hint: 'Konuşma ayrı ses dosyasındaysa',
+                  },
+                  {
+                    id: 'all' as const,
+                    label: `⚡ Tüm Sesler (${allBatchTargets.length})`,
+                    hint: 'Video + ses tek akışta birleştirilir',
                   },
                   {
                     id: 'single' as const,
                     label: '🎯 Tek Klip',
-                    hint: 'Seçili klibi tara',
+                    hint: 'Yalnızca seçili klibi tara',
                   },
                 ]
               ).map((sc) => {
@@ -709,10 +940,11 @@ export const AutoCaptionModal: React.FC = () => {
                     disabled={running}
                     onClick={() => {
                       setScopeMode(sc.id);
+                      setSelectedTrackIds(null);
                       setErrorText(null);
                     }}
                     style={{
-                      padding: '7px 8px',
+                      padding: '7px 9px',
                       borderRadius: 8,
                       border: active ? '1.5px solid #00d4e5' : '1px solid #2b3140',
                       background: active ? 'rgba(0, 212, 229, 0.14)' : '#181c24',
@@ -727,6 +959,88 @@ export const AutoCaptionModal: React.FC = () => {
                 );
               })}
             </div>
+
+            {/* Per-track include/exclude chips (e.g. include Ana Video + Dialogue track, exclude BGM track!) */}
+            {scopeMode !== 'single' && audibleTracks.length >= 2 && (
+              <div
+                style={{
+                  marginTop: 7,
+                  padding: '7px 9px',
+                  borderRadius: 8,
+                  background: '#11141c',
+                  border: '1px solid #242a38',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 5,
+                }}
+              >
+                <div style={{ fontSize: 10, color: '#8f98a8', fontWeight: 600 }}>
+                  Katman Filtresi (müzik katmanının tikini kaldırıp sadece konuşma katmanlarını seçebilirsiniz):
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                  {audibleTracks.map(({ track, count }) => {
+                    const checked = selectedTrackIds
+                      ? selectedTrackIds.includes(track.id)
+                      : scopeMode === 'videos_only'
+                      ? track.type === 'video'
+                      : scopeMode === 'audio_only'
+                      ? track.type === 'audio'
+                      : true;
+                    return (
+                      <button
+                        key={track.id}
+                        type="button"
+                        disabled={running}
+                        onClick={() => toggleTrackChip(track.id)}
+                        style={{
+                          padding: '3px 8px',
+                          borderRadius: 999,
+                          fontSize: 10.5,
+                          fontWeight: 600,
+                          border: checked ? '1px solid rgba(0, 212, 229, 0.6)' : '1px solid #2b3242',
+                          background: checked ? 'rgba(0, 212, 229, 0.16)' : '#181c25',
+                          color: checked ? '#dffcff' : '#7f899b',
+                          cursor: running ? 'not-allowed' : 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 5,
+                        }}
+                      >
+                        <span>{checked ? '✓' : '○'}</span>
+                        <span>{track.name}</span>
+                        <span style={{ opacity: 0.7 }}>({count})</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Clean replace-existing captions option (prevents stacking old + new captions!) */}
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 7,
+                marginTop: 7,
+                fontSize: 11,
+                color: '#c4ccd9',
+                cursor: 'pointer',
+                userSelect: 'none',
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={replaceOldCaptions}
+                disabled={running}
+                onChange={(e) => setReplaceOldCaptions(e.target.checked)}
+                style={{ accentColor: '#00d4e5' }}
+              />
+              <span>
+                Önceki otomatik altyazıları temizle (üst üste binmeyi önler)
+                {existingCaptionCount > 0 ? ` — mevcut ${existingCaptionCount} altyazı` : ''}
+              </span>
+            </label>
           </div>
 
           {/* Single Clip Selector (shown when Tek Klip mode is active) */}
@@ -801,7 +1115,7 @@ export const AutoCaptionModal: React.FC = () => {
             )}
 
           {/* Language & AI Engine */}
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.6fr', gap: 10 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.65fr', gap: 10 }}>
             <div>
               <label style={{ fontSize: 11, color: '#9aa2b1', display: 'block', marginBottom: 4 }}>Konuşma Dili</label>
               <select
@@ -830,22 +1144,22 @@ export const AutoCaptionModal: React.FC = () => {
                 }}
               >
                 <option value="groq">
-                  ⚡ Groq Whisper Large-v3-Turbo — Ücretsiz Bulut (~2 sn) {aiSettings.groqApiKey?.trim() ? '(✓ API Kayıtlı)' : '(Ücretsiz Anahtar)'}
-                </option>
-                <option value="whisper_turbo">
-                  ★ Whisper Large-v3-Turbo — En Doğru Türkçe (Çevrimdışı) {status?.turboModelDownloaded ? '(✓ Hazır)' : '(547 MB)'}
-                </option>
-                <option value="whisper_small">
-                  Whisper Small — Stüdyo Türkçe (Çevrimdışı) {status?.smallModelDownloaded ? '(✓ Hazır)' : '(466 MB)'}
+                  ⚡ Groq Whisper Large-v3-Turbo (~2–3 sn • Önerilen) {aiSettings.groqApiKey?.trim() ? '(✓ Hazır)' : '(Ücretsiz API)'}
                 </option>
                 <option value="whisper_base">
-                  Whisper Base — Hafif & Hızlı (Çevrimdışı) {status?.baseModelDownloaded ? '(✓ Hazır)' : '(141 MB)'}
+                  Whisper Base (~15 sn • Hızlı Çevrimdışı) {status?.baseModelDownloaded ? '(✓ Hazır)' : '(141 MB)'}
+                </option>
+                <option value="whisper_small">
+                  Whisper Small (~45 sn • Dengeli Çevrimdışı) {status?.smallModelDownloaded ? '(✓ Hazır)' : '(466 MB)'}
+                </option>
+                <option value="whisper_turbo">
+                  Whisper Large-v3-Turbo (Yavaş CPU • Yüksek Kalite) {status?.turboModelDownloaded ? '(✓ Hazır)' : '(547 MB)'}
                 </option>
                 <option value="openai">
-                  OpenAI Whisper-1 — Bulut API {aiSettings.openaiApiKey?.trim() ? '(✓ API Kayıtlı)' : '(API Gerekir)'}
+                  OpenAI Whisper-1 (~3–5 sn • Bulut API) {aiSettings.openaiApiKey?.trim() ? '(✓ Hazır)' : '(API Gerekir)'}
                 </option>
                 <option value="gemini">
-                  Gemini AI Bulut — Çok Dilli {aiSettings.geminiApiKey?.trim() ? '(✓ API Kayıtlı)' : '(API Gerekir)'}
+                  Gemini AI Bulut — Çok Dilli {aiSettings.geminiApiKey?.trim() ? '(✓ Hazır)' : '(API Gerekir)'}
                 </option>
               </select>
             </div>
@@ -856,7 +1170,7 @@ export const AutoCaptionModal: React.FC = () => {
             <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
                 <label style={{ fontSize: 10.5, color: '#bfeff4', fontWeight: 600 }}>
-                  Groq API Anahtarı (console.groq.com — 2 saniyede Türkçe çözer)
+                  Groq API Anahtarı (console.groq.com — tüm zaman çizelgesini 2–3 saniyede çözer)
                 </label>
                 {aiSettings.groqApiKey?.trim() && (
                   <span style={{ fontSize: 10, color: '#34d399', fontWeight: 700 }}>✓ Yerel Kayıtlı</span>
@@ -962,33 +1276,40 @@ export const AutoCaptionModal: React.FC = () => {
                       <FolderOpen size={12} /> Dosyayı Seç ve Devam Et
                     </button>
                   )}
-                  {(engineMode === 'whisper_base' || engineMode === 'whisper_small') && resolvedFilePath && (
-                    <>
-                      <button
-                        type="button"
-                        className="btn-secondary"
-                        style={{
-                          fontSize: 11,
-                          padding: '5px 10px',
-                          borderColor: '#ffd60a',
-                          color: '#ffd60a',
-                          background: 'rgba(255, 214, 10, 0.12)',
-                        }}
-                        onClick={() => handleGenerate('whisper_turbo')}
-                      >
-                        <Sparkles size={12} /> Whisper Large-v3-Turbo ile Dene
-                      </button>
-                      {engineMode === 'whisper_base' && (
-                        <button
-                          type="button"
-                          className="btn-secondary"
-                          style={{ fontSize: 11, padding: '5px 10px' }}
-                          onClick={() => handleGenerate('whisper_small')}
-                        >
-                          Whisper Small ile Dene
-                        </button>
-                      )}
-                    </>
+                  {scopeMode === 'videos_only' && audioBatchTargets.length > 0 && (
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      style={{
+                        fontSize: 11,
+                        padding: '5px 10px',
+                        borderColor: '#00d4e5',
+                        color: '#67e8f9',
+                        background: 'rgba(0, 212, 229, 0.14)',
+                      }}
+                      onClick={() => {
+                        setScopeMode('audio_only');
+                        handleGenerate(undefined, undefined, 'audio_only');
+                      }}
+                    >
+                      🎵 Sadece Ses Katmanını Dene ({audioBatchTargets.length})
+                    </button>
+                  )}
+                  {engineMode !== 'groq' && aiSettings.groqApiKey?.trim() && (
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      style={{
+                        fontSize: 11,
+                        padding: '5px 10px',
+                        borderColor: '#ffd60a',
+                        color: '#ffd60a',
+                        background: 'rgba(255, 214, 10, 0.12)',
+                      }}
+                      onClick={() => handleGenerate('groq')}
+                    >
+                      <Sparkles size={12} /> ⚡ Groq (~2 sn) ile Dene
+                    </button>
                   )}
                 </div>
               )}
@@ -1020,16 +1341,28 @@ export const AutoCaptionModal: React.FC = () => {
           </button>
           <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
             {running ? (
-              <button
-                type="button"
-                className="btn-secondary"
-                style={{ color: '#ff6b7a' }}
-                onClick={() => {
-                  cancelBatchRef.current = true;
-                }}
-              >
-                Durdur
-              </button>
+              <>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  style={{ color: '#ff6b7a' }}
+                  onClick={handleCancelJob}
+                >
+                  Durdur
+                </button>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  style={{
+                    borderColor: 'rgba(255, 214, 10, 0.5)',
+                    color: '#ffe066',
+                    background: 'rgba(255, 214, 10, 0.12)',
+                  }}
+                  onClick={handleCloseOrMinimize}
+                >
+                  <Minimize2 size={13} /> Arka Plana Al
+                </button>
+              </>
             ) : (
               <button
                 type="button"
@@ -1044,15 +1377,19 @@ export const AutoCaptionModal: React.FC = () => {
               className="btn-primary"
               disabled={running}
               onClick={() => handleGenerate()}
-              style={{ minWidth: 180 }}
+              style={{ minWidth: 175 }}
             >
               {running ? <Loader2 size={14} className="spin" /> : <Sparkles size={14} />}
               {running
-                ? 'Algılanıyor...'
-                : scopeMode === 'all' && allBatchTargets.length > 1
-                ? `Tümünü Tara (${allBatchTargets.length} Klip)`
+                ? `Algılanıyor${progress ? ` (%${Math.round(progress.percent)})` : '...'}`
+                : scopeMode !== 'single' && customTrackSet && activeBatchTargets.length > 0
+                ? `Seçili Katmanları Tara (${activeBatchTargets.length} Klip)`
                 : scopeMode === 'videos_only' && videoBatchTargets.length > 1
                 ? `Videoları Tara (${videoBatchTargets.length} Klip)`
+                : scopeMode === 'audio_only' && audioBatchTargets.length > 1
+                ? `Sesleri Tara (${audioBatchTargets.length} Klip)`
+                : scopeMode === 'all' && allBatchTargets.length > 1
+                ? `Tümünü Tara (${allBatchTargets.length} Klip)`
                 : 'Altyazı Oluştur'}
             </button>
           </div>

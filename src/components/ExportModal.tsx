@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, Cpu, Download, Film, FolderOpen, Sparkles, X, Zap } from 'lucide-react';
+import { CheckCircle2, Cpu, Download, Film, FolderOpen, Minimize2, Sparkles, X, Zap } from 'lucide-react';
 import { useEditorStore } from '../store/editorStore';
 import { ExportPlatformPreset, ExportSettings } from '../types/editor';
 import { HardwareEncoderInfo } from '../types/electron';
@@ -8,6 +8,9 @@ import { ASPECT_RATIOS, EXPORT_PLATFORM_PRESETS } from '../utils/presets';
 export const ExportModal: React.FC = () => {
   const showExportModal = useEditorStore((s) => s.showExportModal);
   const setShowExportModal = useEditorStore((s) => s.setShowExportModal);
+  const bgExport = useEditorStore((s) => s.bgExport);
+  const setBgExport = useEditorStore((s) => s.setBgExport);
+  const minimizeExportToBackground = useEditorStore((s) => s.minimizeExportToBackground);
   const projectName = useEditorStore((s) => s.projectName);
   const aspectRatio = useEditorStore((s) => s.aspectRatio);
   const setAspectRatio = useEditorStore((s) => s.setAspectRatio);
@@ -30,19 +33,21 @@ export const ExportModal: React.FC = () => {
   const [useHardwareAccel, setUseHardwareAccel] = useState(true);
   const [hwInfo, setHwInfo] = useState<HardwareEncoderInfo | null>(null);
 
-  const [exporting, setExporting] = useState(false);
-  const [progress, setProgress] = useState(0);
-  const [statusText, setStatusText] = useState('');
-  const [completedPath, setCompletedPath] = useState<string | null>(null);
-  const [completedMeta, setCompletedMeta] = useState<string | null>(null);
+  const exporting = bgExport.status === 'running';
+  const progress = bgExport.percent;
+  const statusText = bgExport.statusText;
+  const completedPath = bgExport.outputPath;
+  const completedMeta = bgExport.completedMeta;
 
-  // Auto-pick best matching platform preset & probe GPU hardware encoders when opening modal
+  // Auto-pick best matching platform preset & probe GPU hardware encoders when opening modal (unless already rendering)
   useEffect(() => {
     if (!showExportModal) return;
-    const match =
-      EXPORT_PLATFORM_PRESETS.find((p) => p.aspectRatioId === aspectRatio.id) ||
-      EXPORT_PLATFORM_PRESETS[0];
-    applyPreset(match, false);
+    if (useEditorStore.getState().bgExport.status !== 'running') {
+      const match =
+        EXPORT_PLATFORM_PRESETS.find((p) => p.aspectRatioId === aspectRatio.id) ||
+        EXPORT_PLATFORM_PRESETS[0];
+      applyPreset(match, false);
+    }
     if (window.cutforge?.getHardwareEncoders) {
       window.cutforge
         .getHardwareEncoders()
@@ -54,8 +59,10 @@ export const ExportModal: React.FC = () => {
   useEffect(() => {
     if (!window.cutforge) return;
     const unsub = window.cutforge.onExportProgress((ev) => {
-      setProgress(ev.percent);
-      setStatusText(ev.status);
+      useEditorStore.getState().setBgExport({
+        percent: ev.percent,
+        statusText: ev.status,
+      });
     });
     return unsub;
   }, []);
@@ -119,15 +126,20 @@ export const ExportModal: React.FC = () => {
     const outputPath = await window.cutforge.saveExportDialog(`${projectName || 'video'}${presetSlug}`, format);
     if (!outputPath) return;
 
-    setExporting(true);
-    setProgress(2);
-    setStatusText(
-      useHardwareAccel && hwInfo && hwInfo.vendor !== 'cpu'
-        ? `⚡ ${hwInfo.label} başlatılıyor...`
-        : 'Hızlı Çoklu Çekirdek FFmpeg motoru başlatılıyor...'
-    );
-    setCompletedPath(null);
-    setCompletedMeta(null);
+    const shortFileName = outputPath.split(/[\\/]/).pop() || `${projectName || 'video'}.${format}`;
+    setBgExport({
+      status: 'running',
+      minimized: false,
+      percent: 2,
+      statusText:
+        useHardwareAccel && hwInfo && hwInfo.vendor !== 'cpu'
+          ? `⚡ ${hwInfo.label} başlatılıyor...`
+          : 'Hızlı Çoklu Çekirdek FFmpeg motoru başlatılıyor...',
+      outputPath: null,
+      completedMeta: null,
+      error: null,
+      fileName: shortFileName,
+    });
 
     try {
       const state = useEditorStore.getState();
@@ -164,31 +176,56 @@ export const ExportModal: React.FC = () => {
         },
       });
 
+      const stAfter = useEditorStore.getState();
       if (result.success && result.outputPath) {
-        setProgress(100);
         const metaTxt = [
           result.elapsedSec ? `${result.elapsedSec} sn` : null,
           result.encoderUsed ? result.encoderUsed : null,
         ]
           .filter(Boolean)
           .join(' • ');
-        setCompletedMeta(metaTxt || null);
-        setStatusText(
-          metaTxt
+        stAfter.setBgExport({
+          status: 'done',
+          percent: 100,
+          completedMeta: metaTxt || null,
+          outputPath: result.outputPath,
+          error: null,
+          statusText: metaTxt
             ? `Dışa aktarma tamamlandı (${metaTxt})! Kalite kayıpsız Pro çıktı hazır.`
-            : 'Dışa aktarma tamamlandı! Platforma yüklemeye hazır Pro kalite.'
-        );
-        setCompletedPath(result.outputPath);
-        notify(`Video başarıyla dışa aktarıldı!${metaTxt ? ` (${metaTxt})` : ''}`, 'success');
+            : 'Dışa aktarma tamamlandı! Platforma yüklemeye hazır Pro kalite.',
+        });
+        stAfter.notify(`Video başarıyla dışa aktarıldı!${metaTxt ? ` (${metaTxt})` : ''}`, 'success');
       } else {
-        notify(`Dışa aktarma hatası: ${result.error || 'Bilinmeyen hata'}`, 'error');
-        setStatusText(`Hata: ${result.error || 'Bilinmeyen hata'}`);
+        const errMsg = result.error || 'Bilinmeyen hata';
+        const wasCanceled = /iptal|cancel/i.test(errMsg);
+        stAfter.setBgExport({
+          status: wasCanceled ? 'canceled' : 'error',
+          error: wasCanceled ? null : errMsg,
+          statusText: wasCanceled ? 'Dışa aktarma iptal edildi.' : `Hata: ${errMsg}`,
+        });
+        stAfter.notify(
+          wasCanceled ? 'Dışa aktarma iptal edildi.' : `Dışa aktarma hatası: ${errMsg}`,
+          wasCanceled ? 'info' : 'error'
+        );
       }
     } catch (err) {
-      notify(`Dışa aktarma hatası: ${String(err)}`, 'error');
-      setStatusText(String(err));
-    } finally {
-      setExporting(false);
+      const stAfter = useEditorStore.getState();
+      const msg = String(err);
+      stAfter.setBgExport({
+        status: 'error',
+        error: msg,
+        statusText: msg,
+      });
+      stAfter.notify(`Dışa aktarma hatası: ${msg}`, 'error');
+    }
+  };
+
+  const handleCloseOrMinimize = () => {
+    if (exporting) {
+      minimizeExportToBackground();
+      notify('Dışa aktarma arka planda devam ediyor! Çalışmaya devam edebilir veya pencereyi küçültebilirsiniz.', 'info');
+    } else {
+      setShowExportModal(false);
     }
   };
 
@@ -196,9 +233,12 @@ export const ExportModal: React.FC = () => {
     <div
       style={{
         position: 'fixed',
-        inset: 0,
-        background: 'rgba(0, 0, 0, 0.76)',
-        backdropFilter: 'blur(6px)',
+        top: 44,
+        left: 0,
+        right: 0,
+        bottom: 0,
+        background: 'rgba(0, 0, 0, 0.72)',
+        backdropFilter: 'blur(5px)',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
@@ -209,7 +249,7 @@ export const ExportModal: React.FC = () => {
         style={{
           width: 650,
           maxWidth: '94vw',
-          maxHeight: '92vh',
+          maxHeight: 'calc(100vh - 68px)',
           background: '#151820',
           border: '1px solid #2c3242',
           borderRadius: 14,
@@ -237,13 +277,32 @@ export const ExportModal: React.FC = () => {
               <Sparkles size={9} /> FİLİGRANSIZ • BT.709 • 4K 60FPS
             </span>
           </div>
-          <button
-            className="btn-icon"
-            disabled={exporting}
-            onClick={() => setShowExportModal(false)}
-          >
-            <X size={16} />
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            {exporting && (
+              <button
+                type="button"
+                className="btn-secondary"
+                title="Pencereyi kapatıp dışa aktarmayı arka planda sürdür"
+                style={{
+                  padding: '4px 10px',
+                  fontSize: 11,
+                  borderColor: 'rgba(0, 212, 229, 0.45)',
+                  color: '#00d4e5',
+                  background: 'rgba(0, 212, 229, 0.1)',
+                }}
+                onClick={handleCloseOrMinimize}
+              >
+                <Minimize2 size={12} /> Arka Plana Al
+              </button>
+            )}
+            <button
+              className="btn-icon"
+              title={exporting ? 'Arka Plana Al (Render devam eder)' : 'Kapat'}
+              onClick={handleCloseOrMinimize}
+            >
+              <X size={16} />
+            </button>
+          </div>
         </div>
 
         {/* Body */}
@@ -541,28 +600,49 @@ export const ExportModal: React.FC = () => {
             padding: '12px 18px',
             borderTop: '1px solid #232836',
             display: 'flex',
-            justifyContent: 'flex-end',
+            justifyContent: 'space-between',
+            alignItems: 'center',
             gap: 8,
             background: '#11141b',
           }}
         >
-          {exporting ? (
-            <button
-              className="btn-secondary"
-              style={{ color: '#ff6b7a' }}
-              onClick={() => window.cutforge?.cancelExport()}
-            >
-              İptal Et
+          <div style={{ fontSize: 10.5, color: '#8f98a8' }}>
+            {exporting ? 'Üst çubuktan pencereyi küçültebilir veya arka plana alabilirsiniz.' : ''}
+          </div>
+          <div style={{ display: 'flex', gap: 8 }}>
+            {exporting ? (
+              <>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  style={{ color: '#ff6b7a' }}
+                  onClick={() => window.cutforge?.cancelExport()}
+                >
+                  İptal Et
+                </button>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  style={{
+                    borderColor: 'rgba(0, 212, 229, 0.5)',
+                    color: '#00d4e5',
+                    background: 'rgba(0, 212, 229, 0.12)',
+                  }}
+                  onClick={handleCloseOrMinimize}
+                >
+                  <Minimize2 size={13} /> Arka Plana Al
+                </button>
+              </>
+            ) : (
+              <button className="btn-secondary" onClick={() => setShowExportModal(false)}>
+                Kapat
+              </button>
+            )}
+            <button className="btn-primary" disabled={exporting} onClick={handleStartExport}>
+              <Download size={14} />
+              {exporting ? `Render Ediliyor (%${Math.round(progress)})` : 'Yüksek Kalitede Dışa Aktar'}
             </button>
-          ) : (
-            <button className="btn-secondary" onClick={() => setShowExportModal(false)}>
-              Kapat
-            </button>
-          )}
-          <button className="btn-primary" disabled={exporting} onClick={handleStartExport}>
-            <Download size={14} />
-            {exporting ? 'Render Ediliyor...' : 'Yüksek Kalitede Dışa Aktar'}
-          </button>
+          </div>
         </div>
       </div>
     </div>

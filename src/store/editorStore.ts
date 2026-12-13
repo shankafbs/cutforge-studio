@@ -35,6 +35,28 @@ export interface ToastMessage {
   type: 'info' | 'success' | 'error';
 }
 
+export interface BackgroundExportState {
+  status: 'idle' | 'running' | 'done' | 'error' | 'canceled';
+  minimized: boolean;
+  percent: number;
+  statusText: string;
+  outputPath: string | null;
+  completedMeta: string | null;
+  error: string | null;
+  fileName: string;
+}
+
+export interface BackgroundCaptionState {
+  status: 'idle' | 'running' | 'done' | 'error' | 'canceled';
+  minimized: boolean;
+  percent: number;
+  stage: string;
+  message: string;
+  addedCount: number;
+  engineLabel: string | null;
+  error: string | null;
+}
+
 type CopiedAttributes = Pick<
   TimelineClip,
   'transform' | 'adjustments' | 'filterId' | 'filterIntensity' | 'effects' | 'audio'
@@ -76,6 +98,9 @@ interface EditorState {
   aiSettings: AISettings;
   toasts: ToastMessage[];
   captionModalClipId: string | null;
+  captionModalMinimized: boolean;
+  bgExport: BackgroundExportState;
+  bgCaption: BackgroundCaptionState;
   lastProjectFilePath: string | null;
 
   // Actions
@@ -100,6 +125,14 @@ interface EditorState {
   setShowExportModal: (show: boolean) => void;
   setShowSafeZones: (show: boolean) => void;
   setCaptionModalClipId: (clipId: string | null) => void;
+  setBgExport: (partial: Partial<BackgroundExportState>) => void;
+  resetBgExport: () => void;
+  minimizeExportToBackground: () => void;
+  restoreExportModal: () => void;
+  setBgCaption: (partial: Partial<BackgroundCaptionState>) => void;
+  resetBgCaption: () => void;
+  minimizeCaptionToBackground: () => void;
+  restoreCaptionModal: () => void;
   setLastProjectFilePath: (filePath: string | null) => void;
 
   // Markers / Bookmarks (OpenCut & CapCut Pro)
@@ -127,8 +160,9 @@ interface EditorState {
   addCaptionsBatch: (
     items: { start: number; end: number; text: string }[],
     style?: Partial<TextSettings>,
-    opts?: { opacity?: number; yPercent?: number }
+    opts?: { opacity?: number; yPercent?: number; replaceExisting?: boolean }
   ) => void;
+  clearAllCaptions: () => void;
   applyTextStyleToAllCaptions: (sourceClipId: string) => void;
   updateClip: (clipId: string, updater: (clip: TimelineClip) => TimelineClip, recordHistory?: boolean) => void;
   moveClip: (clipId: string, newStartTime: number, newTrackId?: string) => void;
@@ -403,10 +437,91 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   aiSettings: loadAISettings(),
   toasts: [],
   captionModalClipId: null,
+  captionModalMinimized: false,
+  bgExport: {
+    status: 'idle',
+    minimized: false,
+    percent: 0,
+    statusText: '',
+    outputPath: null,
+    completedMeta: null,
+    error: null,
+    fileName: '',
+  },
+  bgCaption: {
+    status: 'idle',
+    minimized: false,
+    percent: 0,
+    stage: '',
+    message: '',
+    addedCount: 0,
+    engineLabel: null,
+    error: null,
+  },
   lastProjectFilePath: null,
 
   setProjectName: (projectName) => set({ projectName }),
-  setCaptionModalClipId: (captionModalClipId) => set({ captionModalClipId }),
+  setCaptionModalClipId: (captionModalClipId) =>
+    set((s) => ({
+      captionModalClipId,
+      captionModalMinimized: false,
+      bgCaption:
+        captionModalClipId !== null && s.bgCaption.status !== 'running'
+          ? { ...s.bgCaption, minimized: false }
+          : captionModalClipId === null && s.bgCaption.status !== 'running'
+          ? { ...s.bgCaption, minimized: false }
+          : s.bgCaption,
+    })),
+  setBgExport: (partial) => set((s) => ({ bgExport: { ...s.bgExport, ...partial } })),
+  resetBgExport: () =>
+    set({
+      bgExport: {
+        status: 'idle',
+        minimized: false,
+        percent: 0,
+        statusText: '',
+        outputPath: null,
+        completedMeta: null,
+        error: null,
+        fileName: '',
+      },
+    }),
+  minimizeExportToBackground: () =>
+    set((s) => ({
+      showExportModal: false,
+      bgExport: { ...s.bgExport, minimized: true },
+    })),
+  restoreExportModal: () =>
+    set((s) => ({
+      showExportModal: true,
+      bgExport: { ...s.bgExport, minimized: false },
+    })),
+  setBgCaption: (partial) => set((s) => ({ bgCaption: { ...s.bgCaption, ...partial } })),
+  resetBgCaption: () =>
+    set({
+      captionModalMinimized: false,
+      bgCaption: {
+        status: 'idle',
+        minimized: false,
+        percent: 0,
+        stage: '',
+        message: '',
+        addedCount: 0,
+        engineLabel: null,
+        error: null,
+      },
+    }),
+  minimizeCaptionToBackground: () =>
+    set((s) => ({
+      captionModalMinimized: true,
+      bgCaption: { ...s.bgCaption, minimized: true },
+    })),
+  restoreCaptionModal: () =>
+    set((s) => ({
+      captionModalClipId: s.captionModalClipId || '__ALL_TIMELINE__',
+      captionModalMinimized: false,
+      bgCaption: { ...s.bgCaption, minimized: false },
+    })),
   setLastProjectFilePath: (lastProjectFilePath) => set({ lastProjectFilePath }),
   setAspectRatio: (aspectRatio) => set({ aspectRatio }),
   setBackgroundMode: (backgroundMode) => set({ backgroundMode }),
@@ -495,7 +610,11 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
   setLeftTab: (leftTab) => set({ leftTab }),
   setInspectorTab: (inspectorTab) => set({ inspectorTab }),
-  setShowExportModal: (showExportModal) => set({ showExportModal }),
+  setShowExportModal: (showExportModal) =>
+    set((s) => ({
+      showExportModal,
+      bgExport: showExportModal ? { ...s.bgExport, minimized: false } : s.bgExport,
+    })),
   setShowSafeZones: (showSafeZones) => set({ showSafeZones }),
 
   pushHistory: () => {
@@ -511,24 +630,44 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   undo: () => {
-    const { historyPast, historyFuture, tracks, clips } = get();
+    const { historyPast, historyFuture, tracks, clips, selectedClipIds } = get();
     if (historyPast.length === 0) return;
-    const prev = historyPast[historyPast.length - 1];
+
+    const currentSig = JSON.stringify({ tracks, clips });
+    const remainingPast = [...historyPast];
+    let prev: HistorySnapshot | undefined;
+    while (remainingPast.length > 0) {
+      const candidate = remainingPast.pop()!;
+      if (JSON.stringify(candidate) !== currentSig || remainingPast.length === 0) {
+        prev = candidate;
+        break;
+      }
+    }
+    if (!prev) return;
+
+    const validIds = new Set(prev.clips.map((c) => c.id));
+    const nextSelIds = selectedClipIds.filter((id) => validIds.has(id));
     set({
       tracks: prev.tracks,
       clips: prev.clips,
-      historyPast: historyPast.slice(0, -1),
+      selectedClipIds: nextSelIds,
+      selectedClipId: nextSelIds[0] || null,
+      historyPast: remainingPast,
       historyFuture: [{ tracks: structuredClone(tracks), clips: structuredClone(clips) }, ...historyFuture.slice(0, 49)],
     });
   },
 
   redo: () => {
-    const { historyPast, historyFuture, tracks, clips } = get();
+    const { historyPast, historyFuture, tracks, clips, selectedClipIds } = get();
     if (historyFuture.length === 0) return;
     const next = historyFuture[0];
+    const validIds = new Set(next.clips.map((c) => c.id));
+    const nextSelIds = selectedClipIds.filter((id) => validIds.has(id));
     set({
       tracks: next.tracks,
       clips: next.clips,
+      selectedClipIds: nextSelIds,
+      selectedClipId: nextSelIds[0] || null,
       historyPast: [...historyPast, { tracks: structuredClone(tracks), clips: structuredClone(clips) }],
       historyFuture: historyFuture.slice(1),
     });
@@ -803,26 +942,80 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   addCaptionsBatch: (items, style, opts) => {
-    if (items.length === 0) return;
+    const cleaned = items
+      .filter((it) => it && typeof it.text === 'string' && it.text.trim())
+      .map((it) => ({
+        start: Math.max(0, Number(it.start) || 0),
+        end: Math.max(Math.max(0, Number(it.start) || 0) + 0.16, Number(it.end) || (Number(it.start) || 0) + 0.4),
+        text: it.text.replace(/\s+/g, ' ').trim(),
+      }))
+      .sort((a, b) => a.start - b.start || a.end - b.end);
+    if (cleaned.length === 0) return;
+
+    // Strictly guarantee ZERO overlapping captions on the text track / preview canvas (20ms gap)
+    const GAP = 0.02;
+    const MIN_DUR = 0.14;
+    const deoverlapped: { start: number; end: number; text: string }[] = [];
+    for (const cur of cleaned) {
+      let start = Number(cur.start.toFixed(3));
+      let end = Number(Math.max(start + MIN_DUR, cur.end).toFixed(3));
+      if (deoverlapped.length > 0) {
+        const prev = deoverlapped[deoverlapped.length - 1];
+        if (start < prev.end + GAP) {
+          if (start - prev.start >= 0.2) {
+            prev.end = Number(Math.max(prev.start + MIN_DUR, start - GAP).toFixed(3));
+          }
+          if (start < prev.end + GAP) {
+            start = Number((prev.end + GAP).toFixed(3));
+            if (end - start < MIN_DUR) {
+              if (end + 0.1 <= start) continue;
+              end = Number((start + 0.25).toFixed(3));
+            }
+          }
+        }
+      }
+      deoverlapped.push({ start, end, text: cur.text });
+    }
+    for (let i = 0; i < deoverlapped.length - 1; i++) {
+      const maxEnd = Number((deoverlapped[i + 1].start - GAP).toFixed(3));
+      if (deoverlapped[i].end > maxEnd) {
+        deoverlapped[i].end = Math.max(Number((deoverlapped[i].start + 0.12).toFixed(3)), maxEnd);
+      }
+    }
+    if (deoverlapped.length === 0) return;
+
     const state = get();
     state.pushHistory();
     let textTrack = state.tracks.find((t) => t.type === 'text');
+    let nextTracks = state.tracks;
     if (!textTrack) {
-      const id = state.addTrack('text');
-      textTrack = get().tracks.find((t) => t.id === id)!;
+      const id = createId('track_text');
+      const count = state.tracks.filter((t) => t.type === 'text').length + 1;
+      const createdTrack: TimelineTrack = {
+        id,
+        name: `Metin Katmanı ${count}`,
+        type: 'text',
+        muted: false,
+        hidden: false,
+        locked: false,
+        height: 44,
+      };
+      textTrack = createdTrack;
+      nextTracks = [createdTrack, ...state.tracks];
     }
     const yPos = opts?.yPercent ?? 36;
     const opacity = opts?.opacity ?? 1;
-    const newClips: TimelineClip[] = items.map((item) =>
-      createBaseClip({
+    const newClips: TimelineClip[] = deoverlapped.map((item) => {
+      const dur = Number(Math.max(0.14, item.end - item.start).toFixed(3));
+      return createBaseClip({
         id: createId('cap'),
         trackId: textTrack!.id,
         type: 'caption',
         name: item.text.slice(0, 24),
-        startTime: Math.max(0, item.start),
-        duration: Math.max(0.4, item.end - item.start),
+        startTime: item.start,
+        duration: dur,
         sourceStart: 0,
-        sourceDuration: Math.max(0.4, item.end - item.start),
+        sourceDuration: dur,
         transform: { ...DEFAULT_TRANSFORM, y: yPos, opacity },
         text: {
           ...DEFAULT_TEXT,
@@ -836,14 +1029,36 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           ...style,
           content: item.text,
         },
-      })
-    );
-    set((s) => ({
-      clips: [...s.clips, ...newClips],
-      selectedClipId: newClips[0].id,
-      selectedClipIds: [newClips[0].id],
-      inspectorTab: 'text',
-    }));
+      });
+    });
+    set((s) => {
+      const baseClips = opts?.replaceExisting ? s.clips.filter((c) => c.type !== 'caption') : s.clips;
+      return {
+        tracks: nextTracks,
+        clips: [...baseClips, ...newClips],
+        selectedClipId: newClips[0].id,
+        selectedClipIds: [newClips[0].id],
+        inspectorTab: 'text',
+      };
+    });
+  },
+
+  clearAllCaptions: () => {
+    const state = get();
+    const count = state.clips.filter((c) => c.type === 'caption').length;
+    if (count === 0) return;
+    state.pushHistory();
+    set((s) => {
+      const remaining = s.clips.filter((c) => c.type !== 'caption');
+      const validIds = new Set(remaining.map((c) => c.id));
+      const nextSel = s.selectedClipIds.filter((id) => validIds.has(id));
+      return {
+        clips: remaining,
+        selectedClipIds: nextSel,
+        selectedClipId: nextSel[0] || null,
+      };
+    });
+    state.notify(`${count} otomatik altyazı silindi (Ctrl+Z ile geri alınabilir).`, 'info');
   },
 
   applyTextStyleToAllCaptions: (sourceClipId) => {

@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Captions,
   Download,
   FolderOpen,
   History,
+  Loader2,
   Maximize2,
   Minus,
   Redo2,
@@ -26,7 +28,13 @@ export const TopBar: React.FC = () => {
   const historyFuture = useEditorStore((s) => s.historyFuture);
   const undo = useEditorStore((s) => s.undo);
   const redo = useEditorStore((s) => s.redo);
+  const showExportModal = useEditorStore((s) => s.showExportModal);
   const setShowExportModal = useEditorStore((s) => s.setShowExportModal);
+  const bgExport = useEditorStore((s) => s.bgExport);
+  const bgCaption = useEditorStore((s) => s.bgCaption);
+  const captionModalMinimized = useEditorStore((s) => s.captionModalMinimized);
+  const restoreExportModal = useEditorStore((s) => s.restoreExportModal);
+  const restoreCaptionModal = useEditorStore((s) => s.restoreCaptionModal);
   const serializeProject = useEditorStore((s) => s.serializeProject);
   const loadSerializedProject = useEditorStore((s) => s.loadSerializedProject);
   const setLastProjectFilePath = useEditorStore((s) => s.setLastProjectFilePath);
@@ -109,6 +117,8 @@ export const TopBar: React.FC = () => {
     <header
       className="drag-region"
       style={{
+        position: 'relative',
+        zIndex: 4000,
         height: 44,
         background: '#111317',
         borderBottom: '1px solid #222630',
@@ -217,8 +227,49 @@ export const TopBar: React.FC = () => {
         </select>
       </div>
 
-      {/* Right: Startup Resume Preference + Export Button + Window Controls */}
+      {/* Right: Background Task Pills + Startup Resume Preference + Export Button + Window Controls */}
       <div className="no-drag" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        {bgCaption.status === 'running' && captionModalMinimized && (
+          <button
+            type="button"
+            className="btn-secondary"
+            title="Arka planda çalışan altyazı işlemini görüntüle"
+            onClick={restoreCaptionModal}
+            style={{
+              padding: '4px 9px',
+              fontSize: 10.5,
+              borderColor: 'rgba(255, 214, 10, 0.55)',
+              color: '#ffe066',
+              background: 'rgba(255, 214, 10, 0.14)',
+              gap: 5,
+            }}
+          >
+            <Loader2 size={11} className="spin" />
+            <Captions size={11} />
+            <span>Altyazı %{Math.round(bgCaption.percent)}</span>
+          </button>
+        )}
+
+        {bgExport.status === 'running' && !showExportModal && (
+          <button
+            type="button"
+            className="btn-secondary"
+            title="Arka planda çalışan dışa aktarma penceresini görüntüle"
+            onClick={restoreExportModal}
+            style={{
+              padding: '4px 9px',
+              fontSize: 10.5,
+              borderColor: 'rgba(0, 212, 229, 0.6)',
+              color: '#67e8f9',
+              background: 'rgba(0, 212, 229, 0.14)',
+              gap: 5,
+            }}
+          >
+            <Loader2 size={11} className="spin" />
+            <span>Render %{Math.round(bgExport.percent)}</span>
+          </button>
+        )}
+
         {window.cutforge && (
           <button
             type="button"
@@ -237,9 +288,12 @@ export const TopBar: React.FC = () => {
           </button>
         )}
 
-        <button className="btn-primary" onClick={() => setShowExportModal(true)}>
+        <button
+          className="btn-primary"
+          onClick={() => (bgExport.status === 'running' ? restoreExportModal() : setShowExportModal(true))}
+        >
           <Download size={14} />
-          Dışa Aktar
+          {bgExport.status === 'running' ? `Dışa Aktar (%${Math.round(bgExport.percent)})` : 'Dışa Aktar'}
         </button>
 
         {window.cutforge && (

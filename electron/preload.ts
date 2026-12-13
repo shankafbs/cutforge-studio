@@ -24,6 +24,8 @@ contextBridge.exposeInMainWorld('cutforge', {
   listVoices: () => ipcRenderer.invoke('ai:listVoices'),
   getSpeechStatus: () => ipcRenderer.invoke('ai:speechStatus'),
   transcribeClip: (req: unknown) => ipcRenderer.invoke('ai:transcribe', req),
+  transcribeTimeline: (req: unknown) => ipcRenderer.invoke('ai:transcribeTimeline', req),
+  cancelTranscribe: () => ipcRenderer.invoke('ai:cancelTranscribe'),
   onSpeechProgress: (cb: (event: any) => void) => {
     const listener = (_: Electron.IpcRendererEvent, data: any) => cb(data);
     ipcRenderer.on('speech:progress', listener);

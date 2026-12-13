@@ -16,7 +16,7 @@ import {
   probeMediaFile,
 } from './ffmpegService';
 import { buildLocalMediaUrl, startLocalMediaServer, stopLocalMediaServer } from './mediaServer';
-import { getSpeechEngineStatus, transcribeMediaClip } from './speechService';
+import { cancelSpeechTranscription, getSpeechEngineStatus, transcribeMediaClip, transcribeTimelineClips } from './speechService';
 import {
   clearLastSession,
   getAppPreferences,
@@ -185,6 +185,12 @@ function registerIpcHandlers() {
       mainWindow?.webContents.send('speech:progress', ev);
     });
   });
+  ipcMain.handle('ai:transcribeTimeline', async (_e, req: any) => {
+    return transcribeTimelineClips(req, (ev) => {
+      mainWindow?.webContents.send('speech:progress', ev);
+    });
+  });
+  ipcMain.handle('ai:cancelTranscribe', () => cancelSpeechTranscription());
 
   ipcMain.handle('project:save', (_e, filePath: string, content: string) => {
     fs.writeFileSync(filePath, content, 'utf-8');
@@ -216,6 +222,8 @@ function registerIpcHandlers() {
   ipcMain.handle('prefs:set', (_e, partial: any) => saveAppPreferences(partial));
 
   ipcMain.handle('app:confirmClose', () => {
+    cancelActiveExport();
+    cancelSpeechTranscription();
     allowWindowClose = true;
     mainWindow?.close();
   });

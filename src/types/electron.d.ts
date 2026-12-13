@@ -90,6 +90,26 @@ export interface CutForgeAPI {
     groqApiKey?: string;
     openaiApiKey?: string;
   }) => Promise<{ segments: TranscribedSegment[]; engine: string; audioPeakDb?: number; diagnostic?: string }>;
+  transcribeTimeline?: (req: {
+    clips: Array<{
+      filePath: string;
+      name?: string;
+      sourceStart: number;
+      clipDuration: number;
+      clipStartTime: number;
+      speed: number;
+      volume?: number;
+      reversed?: boolean;
+    }>;
+    language?: string;
+    model?: 'base' | 'small' | 'turbo';
+    provider?: 'whisper' | 'gemini' | 'groq' | 'openai';
+    geminiApiKey?: string;
+    geminiModel?: string;
+    groqApiKey?: string;
+    openaiApiKey?: string;
+  }) => Promise<{ segments: TranscribedSegment[]; engine: string; audioPeakDb?: number; diagnostic?: string }>;
+  cancelTranscribe?: () => Promise<boolean>;
   onSpeechProgress: (cb: (event: SpeechProgressEvent) => void) => () => void;
   saveProjectFile: (filePath: string, content: string) => Promise<boolean>;
   readProjectFile: (filePath: string) => Promise<string>;

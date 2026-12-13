@@ -349,6 +349,7 @@ export const Timeline: React.FC = () => {
   // Global mouse listeners for drag / trim / scrub / marquee / timeline-height resize / hscroll
   useEffect(() => {
     if (!dragState) return;
+    let historyPushed = false;
 
     const handleMouseMove = (e: MouseEvent) => {
       if (dragState.mode === 'resize-height') {
@@ -388,6 +389,13 @@ export const Timeline: React.FC = () => {
       }
 
       if (!dragState.clipId) return;
+      if (!historyPushed) {
+        if (Math.abs(e.clientX - dragState.startX) < 3 && Math.abs(e.clientY - dragState.startY) < 3) {
+          return;
+        }
+        pushHistory();
+        historyPushed = true;
+      }
       const dxSec = (e.clientX - dragState.startX) / zoom;
 
       if (dragState.mode === 'move' && dragState.initialStarts) {
@@ -1153,7 +1161,7 @@ export const Timeline: React.FC = () => {
           </button>
           <button
             className="btn-secondary"
-            title="Zaman çizelgesindeki tüm videoları ve sesleri sırayla tarayıp tek tıkla Türkçe altyazı oluştur"
+            title="Zaman çizelgesindeki videoları tarayıp tek tıkla Türkçe altyazı oluştur (arka planda çalışabilir)"
             style={{
               padding: '3px 8px',
               fontSize: 10,
@@ -1163,6 +1171,10 @@ export const Timeline: React.FC = () => {
             }}
             onClick={() => {
               const st = useEditorStore.getState();
+              if (st.bgCaption.status === 'running') {
+                st.restoreCaptionModal();
+                return;
+              }
               const hasMedia = st.clips.some((c) => c.type === 'video' || c.type === 'audio');
               if (!hasMedia) {
                 st.notify('Önce zaman çizelgesine video veya ses klibi ekleyin.', 'info');
@@ -1173,6 +1185,22 @@ export const Timeline: React.FC = () => {
           >
             <Captions size={11} color="#ffd60a" /> Altyazı (AI)
           </button>
+          {clips.some((c) => c.type === 'caption') && (
+            <button
+              className="btn-secondary"
+              title="Zaman çizelgesindeki tüm otomatik altyazıları tek tıkla temizle (Ctrl+Z ile geri alınabilir)"
+              style={{
+                padding: '3px 7px',
+                fontSize: 10,
+                borderColor: 'rgba(255, 107, 122, 0.4)',
+                color: '#ff9aa6',
+                background: 'rgba(255, 77, 109, 0.08)',
+              }}
+              onClick={() => useEditorStore.getState().clearAllCaptions()}
+            >
+              <Trash2 size={10} /> Altyazıları Sil
+            </button>
+          )}
         </div>
 
         {/* Right: Marker, Snap, Ripple, Fit & Zoom Controls */}
@@ -1697,7 +1725,6 @@ export const Timeline: React.FC = () => {
                             activeSelection = useEditorStore.getState().selectedClipIds;
                           }
 
-                          pushHistory();
                           const liveClips = useEditorStore.getState().clips;
                           const initialStarts: Record<string, number> = {};
                           const initialTrackSnapshot: Record<string, { startTime: number; trackId: string }> = {};
@@ -2202,7 +2229,6 @@ export const Timeline: React.FC = () => {
                                     onMouseDown={(e) => {
                                       if (e.button !== 0) return;
                                       e.stopPropagation();
-                                      pushHistory();
                                       setSelectedClipId(clip.id);
                                       setDragState({
                                         mode: 'fade-in',
@@ -2236,7 +2262,6 @@ export const Timeline: React.FC = () => {
                                     onMouseDown={(e) => {
                                       if (e.button !== 0) return;
                                       e.stopPropagation();
-                                      pushHistory();
                                       setSelectedClipId(clip.id);
                                       setDragState({
                                         mode: 'fade-out',
@@ -2339,7 +2364,6 @@ export const Timeline: React.FC = () => {
                             if (e.button !== 0) return;
                             e.stopPropagation();
                             if (track.locked) return;
-                            pushHistory();
                             setSelectedClipId(clip.id);
                             setDragState({
                               mode: 'trim-left',
@@ -2366,7 +2390,6 @@ export const Timeline: React.FC = () => {
                             if (e.button !== 0) return;
                             e.stopPropagation();
                             if (track.locked) return;
-                            pushHistory();
                             setSelectedClipId(clip.id);
                             setDragState({
                               mode: 'trim-right',

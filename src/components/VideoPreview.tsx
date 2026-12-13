@@ -2110,7 +2110,6 @@ export const VideoPreview: React.FC = () => {
     const rect = canvasRef.current.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
 
-    pushHistory();
     const { baseW, baseH } = getClipBaseBox(clip, rect.width, rect.height);
     const centerScreenX = rect.left + rect.width / 2 + (clip.transform.x / 100) * rect.width;
     const centerScreenY = rect.top + rect.height / 2 + (clip.transform.y / 100) * rect.height;
@@ -2181,8 +2180,16 @@ export const VideoPreview: React.FC = () => {
   useEffect(() => {
     if (!transformDrag) return;
     const d = transformDrag;
+    let historyPushed = false;
 
     const handleMove = (e: MouseEvent) => {
+      if (!historyPushed) {
+        if (Math.abs(e.clientX - d.startMx) < 2 && Math.abs(e.clientY - d.startMy) < 2) {
+          return;
+        }
+        pushHistory();
+        historyPushed = true;
+      }
       if (d.mode === 'move') {
         const dxPct = ((e.clientX - d.startMx) / Math.max(1, d.canvasW)) * 100;
         const dyPct = ((e.clientY - d.startMy) / Math.max(1, d.canvasH)) * 100;

@@ -1,5 +1,19 @@
 import React, { useEffect, useState } from 'react';
-import { FilePlus2, History, LogOut, Save, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  Captions,
+  CheckCircle2,
+  Download,
+  FilePlus2,
+  FolderOpen,
+  History,
+  Loader2,
+  LogOut,
+  Maximize2,
+  Save,
+  Undo2,
+  X,
+} from 'lucide-react';
 import { TopBar } from './components/TopBar';
 import { LeftSidebar } from './components/LeftSidebar';
 import { VideoPreview } from './components/VideoPreview';
@@ -15,6 +29,15 @@ import { AutoSessionMeta } from './types/electron';
 export const App: React.FC = () => {
   const toasts = useEditorStore((s) => s.toasts);
   const dismissToast = useEditorStore((s) => s.dismissToast);
+  const showExportModal = useEditorStore((s) => s.showExportModal);
+  const bgExport = useEditorStore((s) => s.bgExport);
+  const bgCaption = useEditorStore((s) => s.bgCaption);
+  const captionModalMinimized = useEditorStore((s) => s.captionModalMinimized);
+  const restoreExportModal = useEditorStore((s) => s.restoreExportModal);
+  const resetBgExport = useEditorStore((s) => s.resetBgExport);
+  const restoreCaptionModal = useEditorStore((s) => s.restoreCaptionModal);
+  const resetBgCaption = useEditorStore((s) => s.resetBgCaption);
+  const undo = useEditorStore((s) => s.undo);
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
 
   // Session auto-resume & close-confirmation modal state
@@ -73,7 +96,8 @@ export const App: React.FC = () => {
     if (!window.cutforge?.onRequestClose) return;
     return window.cutforge.onRequestClose(() => {
       const st = useEditorStore.getState();
-      if (st.clips.length === 0 && st.mediaAssets.length === 0) {
+      const hasActiveBgJob = st.bgExport.status === 'running' || st.bgCaption.status === 'running';
+      if (st.clips.length === 0 && st.mediaAssets.length === 0 && !hasActiveBgJob) {
         window.cutforge?.confirmClose();
         return;
       }
@@ -116,7 +140,7 @@ export const App: React.FC = () => {
     await window.cutforge?.confirmClose();
   };
 
-  // Global CapCut-style keyboard shortcuts (including Ctrl+S)
+  // Global CapCut-style keyboard shortcuts (including Ctrl+S & layout-safe Ctrl+Z/Y)
   useEffect(() => {
     const onKeyDown = async (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -129,7 +153,7 @@ export const App: React.FC = () => {
       if (e.code === 'Space') {
         e.preventDefault();
         state.togglePlay();
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+      } else if ((e.ctrlKey || e.metaKey) && (e.code === 'KeyS' || e.key.toLowerCase() === 's')) {
         e.preventDefault();
         const json = state.serializeProject();
         if (window.cutforge) {
@@ -141,11 +165,11 @@ export const App: React.FC = () => {
             state.notify('Proje kaydedildi (.cforge)', 'success');
           }
         }
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+      } else if ((e.ctrlKey || e.metaKey) && (e.code === 'KeyZ' || e.key.toLowerCase() === 'z')) {
         e.preventDefault();
         if (e.shiftKey) state.redo();
         else state.undo();
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+      } else if ((e.ctrlKey || e.metaKey) && (e.code === 'KeyY' || e.key.toLowerCase() === 'y')) {
         e.preventDefault();
         state.redo();
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
@@ -314,7 +338,10 @@ export const App: React.FC = () => {
         <div
           style={{
             position: 'fixed',
-            inset: 0,
+            top: 44,
+            left: 0,
+            right: 0,
+            bottom: 0,
             background: 'rgba(6, 8, 12, 0.78)',
             backdropFilter: 'blur(6px)',
             display: 'flex',
@@ -435,7 +462,10 @@ export const App: React.FC = () => {
         <div
           style={{
             position: 'fixed',
-            inset: 0,
+            top: 44,
+            left: 0,
+            right: 0,
+            bottom: 0,
             background: 'rgba(6, 8, 12, 0.8)',
             backdropFilter: 'blur(6px)',
             display: 'flex',
@@ -467,6 +497,36 @@ export const App: React.FC = () => {
                 <X size={14} />
               </button>
             </div>
+            {(bgExport.status === 'running' || bgCaption.status === 'running') && (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: 8,
+                  padding: '9px 11px',
+                  borderRadius: 8,
+                  background: 'rgba(245, 158, 11, 0.14)',
+                  border: '1px solid rgba(245, 158, 11, 0.48)',
+                  color: '#fde68a',
+                  fontSize: 11.5,
+                  lineHeight: 1.45,
+                }}
+              >
+                <AlertTriangle size={15} style={{ flexShrink: 0, marginTop: 1 }} />
+                <span>
+                  Şu anda arka planda aktif bir{' '}
+                  <strong>
+                    {bgExport.status === 'running' && bgCaption.status === 'running'
+                      ? 'Dışa Aktarma ve Altyazı Oluşturma'
+                      : bgExport.status === 'running'
+                      ? `Dışa Aktarma (%${Math.round(bgExport.percent)})`
+                      : `Altyazı Oluşturma (%${Math.round(bgCaption.percent)})`}
+                  </strong>{' '}
+                  işlemi devam ediyor. Kapatırsanız işlem iptal edilir (pencereyi simge durumuna küçültmek için üstteki{' '}
+                  <strong>−</strong> butonunu kullanın).
+                </span>
+              </div>
+            )}
             <p style={{ margin: 0, fontSize: 12, color: '#a5aebd', lineHeight: 1.5 }}>
               Uygulamayı kapatmadan önce <strong>{useEditorStore.getState().projectName}</strong> projesini kaydedebilir veya bir sonraki açılışta kaldığın yerden devam etmek üzere oturumu hatırlatabilirsin.
             </p>
@@ -546,6 +606,304 @@ export const App: React.FC = () => {
           >
             Medya Dosyalarını Buraya Bırakın (Video / Ses / Görsel)
           </div>
+        </div>
+      )}
+
+      {/* Floating Background Tasks Dock (Export + Auto-Caption running/completed in background) */}
+      {((!showExportModal &&
+        (bgExport.status === 'running' ||
+          ((bgExport.status === 'done' || bgExport.status === 'error') && bgExport.minimized))) ||
+        (bgCaption.status === 'running' && captionModalMinimized) ||
+        ((bgCaption.status === 'done' || bgCaption.status === 'error') && bgCaption.minimized)) && (
+        <div
+          style={{
+            position: 'fixed',
+            bottom: toasts.length > 0 ? 74 : 18,
+            right: 18,
+            width: 330,
+            maxWidth: 'calc(100vw - 36px)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8,
+            zIndex: 2100,
+          }}
+        >
+          {/* Background Export Card */}
+          {!showExportModal &&
+            (bgExport.status === 'running' ||
+              ((bgExport.status === 'done' || bgExport.status === 'error') && bgExport.minimized)) && (
+              <div
+                style={{
+                  background: '#141822',
+                  border:
+                    bgExport.status === 'done'
+                      ? '1px solid rgba(46, 196, 182, 0.65)'
+                      : bgExport.status === 'error'
+                      ? '1px solid rgba(255, 77, 109, 0.65)'
+                      : '1px solid rgba(0, 212, 229, 0.55)',
+                  borderRadius: 11,
+                  padding: '10px 12px',
+                  boxShadow: '0 14px 36px rgba(0,0,0,0.65)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 7,
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+                    {bgExport.status === 'running' ? (
+                      <Loader2 size={14} color="#00d4e5" className="spin" />
+                    ) : bgExport.status === 'done' ? (
+                      <CheckCircle2 size={14} color="#2ec4b6" />
+                    ) : (
+                      <Download size={14} color="#ff6b7a" />
+                    )}
+                    <span
+                      style={{
+                        fontSize: 11.5,
+                        fontWeight: 700,
+                        color: '#eef1f6',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {bgExport.status === 'running'
+                        ? `Arka Planda Dışa Aktarılıyor (${Math.round(bgExport.percent)}%)`
+                        : bgExport.status === 'done'
+                        ? `Dışa Aktarma Hazır${bgExport.completedMeta ? ` • ${bgExport.completedMeta}` : ''}`
+                        : 'Dışa Aktarma Hatası'}
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                    <button
+                      type="button"
+                      className="btn-icon"
+                      title="Pencereyi Aç"
+                      onClick={restoreExportModal}
+                      style={{ width: 22, height: 22 }}
+                    >
+                      <Maximize2 size={11} />
+                    </button>
+                    {bgExport.status !== 'running' && (
+                      <button
+                        type="button"
+                        className="btn-icon"
+                        title="Kapat"
+                        onClick={resetBgExport}
+                        style={{ width: 22, height: 22 }}
+                      >
+                        <X size={12} />
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div
+                  style={{
+                    fontSize: 10.5,
+                    color: '#9aa4b5',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  {bgExport.statusText || bgExport.fileName}
+                </div>
+
+                {bgExport.status === 'running' && (
+                  <>
+                    <div style={{ height: 5, background: '#0e1118', borderRadius: 999, overflow: 'hidden' }}>
+                      <div
+                        style={{
+                          width: `${Math.min(100, bgExport.percent)}%`,
+                          height: '100%',
+                          background: 'linear-gradient(90deg, #00d4e5, #9b5de5)',
+                          transition: 'width 0.2s ease',
+                        }}
+                      />
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        style={{ padding: '3px 8px', fontSize: 10.5, color: '#ff7b8a' }}
+                        onClick={() => window.cutforge?.cancelExport()}
+                      >
+                        İptal Et
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        style={{ padding: '3px 8px', fontSize: 10.5, color: '#67e8f9', borderColor: 'rgba(0,212,229,0.4)' }}
+                        onClick={restoreExportModal}
+                      >
+                        Göster
+                      </button>
+                    </div>
+                  </>
+                )}
+
+                {bgExport.status === 'done' && bgExport.outputPath && (
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      style={{ padding: '4px 9px', fontSize: 10.5, color: '#6fffe9', borderColor: 'rgba(46,196,182,0.5)' }}
+                      onClick={() => window.cutforge?.openPathInExplorer(bgExport.outputPath!)}
+                    >
+                      <FolderOpen size={11} /> Klasörde Göster
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+          {/* Background Auto-Caption Card */}
+          {((bgCaption.status === 'running' && captionModalMinimized) ||
+            ((bgCaption.status === 'done' || bgCaption.status === 'error') && bgCaption.minimized)) && (
+            <div
+              style={{
+                background: '#141822',
+                border:
+                  bgCaption.status === 'done'
+                    ? '1px solid rgba(46, 196, 182, 0.65)'
+                    : bgCaption.status === 'error'
+                    ? '1px solid rgba(255, 77, 109, 0.65)'
+                    : '1px solid rgba(255, 214, 10, 0.55)',
+                borderRadius: 11,
+                padding: '10px 12px',
+                boxShadow: '0 14px 36px rgba(0,0,0,0.65)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 7,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+                  {bgCaption.status === 'running' ? (
+                    <Loader2 size={14} color="#ffd60a" className="spin" />
+                  ) : bgCaption.status === 'done' ? (
+                    <CheckCircle2 size={14} color="#2ec4b6" />
+                  ) : (
+                    <Captions size={14} color="#ff6b7a" />
+                  )}
+                  <span
+                    style={{
+                      fontSize: 11.5,
+                      fontWeight: 700,
+                      color: '#eef1f6',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {bgCaption.status === 'running'
+                      ? `Arka Planda Altyazı Oluşturuluyor (${Math.round(bgCaption.percent)}%)`
+                      : bgCaption.status === 'done'
+                      ? `${bgCaption.addedCount} Temiz Altyazı Eklendi`
+                      : 'Altyazı Oluşturulamadı'}
+                  </span>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                  {bgCaption.status !== 'done' && (
+                    <button
+                      type="button"
+                      className="btn-icon"
+                      title="Pencereyi Aç"
+                      onClick={restoreCaptionModal}
+                      style={{ width: 22, height: 22 }}
+                    >
+                      <Maximize2 size={11} />
+                    </button>
+                  )}
+                  {bgCaption.status !== 'running' && (
+                    <button
+                      type="button"
+                      className="btn-icon"
+                      title="Kapat"
+                      onClick={resetBgCaption}
+                      style={{ width: 22, height: 22 }}
+                    >
+                      <X size={12} />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div
+                style={{
+                  fontSize: 10.5,
+                  color: '#9aa4b5',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {bgCaption.message}
+              </div>
+
+              {bgCaption.status === 'running' && (
+                <>
+                  <div style={{ height: 5, background: '#0e1118', borderRadius: 999, overflow: 'hidden' }}>
+                    <div
+                      style={{
+                        width: `${Math.min(100, bgCaption.percent)}%`,
+                        height: '100%',
+                        background: 'linear-gradient(90deg, #ffd60a, #00d4e5)',
+                        transition: 'width 0.2s ease',
+                      }}
+                    />
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      style={{ padding: '3px 8px', fontSize: 10.5, color: '#ff7b8a' }}
+                      onClick={() => {
+                        window.cutforge?.cancelTranscribe?.().catch(() => {});
+                        resetBgCaption();
+                      }}
+                    >
+                      Durdur
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      style={{ padding: '3px 8px', fontSize: 10.5, color: '#ffe066', borderColor: 'rgba(255,214,10,0.45)' }}
+                      onClick={restoreCaptionModal}
+                    >
+                      Göster
+                    </button>
+                  </div>
+                </>
+              )}
+
+              {bgCaption.status === 'done' && (
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{ padding: '4px 9px', fontSize: 10.5, color: '#ffe066', borderColor: 'rgba(255,214,10,0.45)' }}
+                    onClick={() => {
+                      undo();
+                      resetBgCaption();
+                    }}
+                  >
+                    <Undo2 size={11} /> Geri Al
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{ padding: '4px 9px', fontSize: 10.5 }}
+                    onClick={resetBgCaption}
+                  >
+                    Tamam
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 
