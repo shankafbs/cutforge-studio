@@ -165,6 +165,7 @@ export type TextEffectPresetId =
 export interface TextSettings {
   content: string;
   fontFamily: string;
+  fontFilePath?: string; // Optional custom .ttf/.otf file path for FFmpeg drawtext parity
   fontSize: number;
   fontWeight: 'normal' | 'bold' | '900';
   italic?: boolean;
@@ -192,6 +193,27 @@ export interface TextSettings {
   karaokeHighlightColor?: string;
   stylePresetId?: string;
   effectPreset?: TextEffectPresetId;
+}
+
+export interface CropSettings {
+  top: number; // 0 to 45 (%)
+  bottom: number; // 0 to 45 (%)
+  left: number; // 0 to 45 (%)
+  right: number; // 0 to 45 (%)
+}
+
+export interface LutSettings {
+  name: string;
+  filePath: string; // disk path to .cube file
+  intensity: number; // 0 to 100 (%)
+}
+
+export interface CustomFontItem {
+  id: string;
+  name: string;
+  family: string;
+  filePath: string;
+  url: string;
 }
 
 export type StartupBehavior = 'ask' | 'auto_resume' | 'new';
@@ -256,9 +278,11 @@ export interface TimelineClip {
   colorTag?: string;
 
   transform: TransformSettings;
+  crop?: CropSettings;
   keyframes?: KeyframeItem[];
   mask?: MaskSettings;
   adjustments: ColorAdjustments;
+  lut?: LutSettings | null;
   filterId: string | null;
   filterIntensity: number; // 0 to 100
   effects: EffectItem[];

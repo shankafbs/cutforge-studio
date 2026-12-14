@@ -1085,6 +1085,7 @@ export function exportProjectWithFfmpeg(
       }
     }
 
+    let streamIn = `[${inIdx}:v]`;
     const scaleMult = Math.max(0.1, Number(clip.transform?.scale || 1));
     const sw = Math.max(2, Math.round(outW * scaleMult));
     const sh = Math.max(2, Math.round(outH * scaleMult));
@@ -1096,6 +1097,19 @@ export function exportProjectWithFfmpeg(
       chain.push(`scale=${sw}:${sh}:force_original_aspect_ratio=decrease:flags=bicubic`, 'setsar=1');
     } else {
       chain.push('setsar=1');
+    }
+
+    // Precision User Crop (Üst / Alt / Sol / Sağ %) — matches VideoPreview pixel-for-pixel
+    const cTop = Math.max(0, Math.min(45, Number(clip.crop?.top || 0))) / 100;
+    const cBot = Math.max(0, Math.min(45, Number(clip.crop?.bottom || 0))) / 100;
+    const cLeft = Math.max(0, Math.min(45, Number(clip.crop?.left || 0))) / 100;
+    const cRight = Math.max(0, Math.min(45, Number(clip.crop?.right || 0))) / 100;
+    if (cTop > 0.001 || cBot > 0.001 || cLeft > 0.001 || cRight > 0.001) {
+      const cwFrac = Math.max(0.1, 1 - cLeft - cRight);
+      const chFrac = Math.max(0.1, 1 - cTop - cBot);
+      chain.push(
+        `crop=max(2\\,trunc(iw*${cwFrac.toFixed(4)}/2)*2):max(2\\,trunc(ih*${chFrac.toFixed(4)}/2)*2):trunc(iw*${cLeft.toFixed(4)}):trunc(ih*${cTop.toFixed(4)})`
+      );
     }
 
     if (clip.transform?.flipH) chain.push('hflip');
@@ -1122,6 +1136,31 @@ export function exportProjectWithFfmpeg(
     if (adj.hue && Math.abs(adj.hue) > 0.5) {
       chain.push(`hue=h=${adj.hue}`);
     }
+
+    // Cinematic 3D/1D .cube LUT Grading (with exact 0..100% intensity blending)
+    const lutPath = clip.lut?.filePath;
+    const lutIntensity = Math.max(0, Math.min(100, Number(clip.lut?.intensity ?? 100))) / 100;
+    if (lutPath && fs.existsSync(lutPath) && lutIntensity > 0.005) {
+      const escLut = escapeFfmpegPath(lutPath);
+      if (lutIntensity >= 0.99) {
+        chain.push(`lut3d=file='${escLut}':interp=trilinear`);
+      } else {
+        const preLbl = `prelut${idx}`;
+        const origLbl = `luta${idx}`;
+        const gradedLbl = `lutb${idx}`;
+        const outLutLbl = `lutc${idx}`;
+        chain.push('format=rgb24');
+        filterParts.push(`${streamIn}${chain.join(',')}[${preLbl}]`);
+        filterParts.push(`[${preLbl}]split=2[${origLbl}][${gradedLbl}]`);
+        filterParts.push(`[${gradedLbl}]lut3d=file='${escLut}':interp=trilinear[${gradedLbl}g]`);
+        filterParts.push(
+          `[${origLbl}][${gradedLbl}g]blend=all_expr='A*${(1 - lutIntensity).toFixed(3)}+B*${lutIntensity.toFixed(3)}'[${outLutLbl}]`
+        );
+        streamIn = `[${outLutLbl}]`;
+        chain.length = 0;
+      }
+    }
+
     if (adj.sharpen > 0) {
       const amt = Math.min(1.8, (adj.sharpen / 100) * 1.5).toFixed(2);
       chain.push(`unsharp=5:5:${amt}:5:5:0.0`);
@@ -1231,7 +1270,7 @@ export function exportProjectWithFfmpeg(
     // Shift presentation timestamps to effective timeline start
     chain.push(`setpts=PTS+${effectiveStart.toFixed(3)}/TB`);
 
-    filterParts.push(`[${inIdx}:v]${chain.join(',')}[${vLabel}]`);
+    filterParts.push(`${streamIn}${chain.join(',')}[${vLabel}]`);
 
     const offsetX = Math.round(((clip.transform?.x || 0) / 100) * outW);
     const offsetY = Math.round(((clip.transform?.y || 0) / 100) * outH);
@@ -1362,6 +1401,7 @@ export function exportProjectWithFfmpeg(
     tempTextFiles.push(txtPath);
 
     const fontPath =
+      (t.fontFilePath && fs.existsSync(t.fontFilePath) ? t.fontFilePath : null) ||
       resolveFontFile(t.fontWeight !== 'normal', t.fontFamily, Boolean(t.italic)) ||
       (t.fontWeight === 'normal' ? regFont || boldFont : boldFont || regFont);
     const fontColor = t.color || 'white';

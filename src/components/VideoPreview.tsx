@@ -15,6 +15,7 @@ import {
 import { useEditorStore } from '../store/editorStore';
 import { formatTimecode } from '../utils/format';
 import { CANVAS_GRADIENTS, FILTER_PRESETS } from '../utils/presets';
+import { applyCubeLutToImageData, getCachedCubeLut } from '../utils/cubeLut';
 import { MaskSettings, TimelineClip } from '../types/editor';
 
 function evaluateTransform(clip: TimelineClip, localTime: number) {
@@ -750,8 +751,18 @@ export const VideoPreview: React.FC = () => {
 
           if ((clip.type === 'video' || clip.type === 'image') && sourceDrawable && natW > 0 && natH > 0) {
             const fitScale = Math.min(previewWidth / Math.max(1, natW), previewHeight / Math.max(1, natH));
-            const drawW = natW * fitScale;
-            const drawH = natH * fitScale;
+            const cTop = Math.max(0, Math.min(45, clip.crop?.top || 0)) / 100;
+            const cBot = Math.max(0, Math.min(45, clip.crop?.bottom || 0)) / 100;
+            const cLeft = Math.max(0, Math.min(45, clip.crop?.left || 0)) / 100;
+            const cRight = Math.max(0, Math.min(45, clip.crop?.right || 0)) / 100;
+            const cwFrac = Math.max(0.1, 1 - cLeft - cRight);
+            const chFrac = Math.max(0.1, 1 - cTop - cBot);
+            const srcCropX = natW * cLeft;
+            const srcCropY = natH * cTop;
+            const srcCropW = natW * cwFrac;
+            const srcCropH = natH * chFrac;
+            const drawW = natW * fitScale * cwFrac;
+            const drawH = natH * fitScale * chFrac;
 
             ctx.save();
             applyMaskClipPath(ctx, clip.mask, drawW, drawH);
@@ -760,7 +771,13 @@ export const VideoPreview: React.FC = () => {
             const blurPart = transBlur > 0.2 ? `blur(${transBlur.toFixed(1)}px)` : '';
             ctx.filter = [baseFilter !== 'none' ? baseFilter : '', blurPart].filter(Boolean).join(' ') || 'none';
 
-            if (clip.chromaKey.enabled || clip.aiBackground.enabled) {
+            const activeLut =
+              clip.lut?.filePath && (clip.lut.intensity ?? 100) > 0
+                ? getCachedCubeLut(clip.lut.filePath)
+                : null;
+            const lutMix = activeLut ? Math.max(0, Math.min(100, clip.lut?.intensity ?? 100)) / 100 : 0;
+
+            if (clip.chromaKey.enabled || clip.aiBackground.enabled || activeLut) {
               if (!offscreenRef.current) offscreenRef.current = document.createElement('canvas');
               const off = offscreenRef.current;
               const ow = Math.min(480, Math.max(64, Math.round(drawW / 2)));
@@ -772,13 +789,18 @@ export const VideoPreview: React.FC = () => {
                 if (clip.aiBackground.enabled && clip.aiBackground.mode === 'blur') {
                   ctx.save();
                   ctx.filter = `blur(${clip.aiBackground.blurAmount || 14}px)`;
-                  ctx.drawImage(sourceDrawable, -drawW / 2, -drawH / 2, drawW, drawH);
+                  ctx.drawImage(sourceDrawable, srcCropX, srcCropY, srcCropW, srcCropH, -drawW / 2, -drawH / 2, drawW, drawH);
                   ctx.restore();
                 }
 
-                octx.drawImage(sourceDrawable, 0, 0, ow, oh);
+                octx.clearRect(0, 0, ow, oh);
+                octx.drawImage(sourceDrawable, srcCropX, srcCropY, srcCropW, srcCropH, 0, 0, ow, oh);
                 const imgData = octx.getImageData(0, 0, ow, oh);
                 const data = imgData.data;
+
+                if (activeLut) {
+                  applyCubeLutToImageData(imgData, activeLut, lutMix);
+                }
 
                 if (clip.chromaKey.enabled) {
                   const [kr, kg, kb] = hexToRgb(clip.chromaKey.color);
@@ -827,16 +849,16 @@ export const VideoPreview: React.FC = () => {
               const octx = off.getContext('2d');
               if (octx) {
                 octx.imageSmoothingEnabled = true;
-                octx.drawImage(sourceDrawable, 0, 0, pw, ph);
+                octx.drawImage(sourceDrawable, srcCropX, srcCropY, srcCropW, srcCropH, 0, 0, pw, ph);
                 const prevSmooth = ctx.imageSmoothingEnabled;
                 ctx.imageSmoothingEnabled = false;
                 ctx.drawImage(off, -drawW / 2, -drawH / 2, drawW, drawH);
                 ctx.imageSmoothingEnabled = prevSmooth;
               } else {
-                ctx.drawImage(sourceDrawable, -drawW / 2, -drawH / 2, drawW, drawH);
+                ctx.drawImage(sourceDrawable, srcCropX, srcCropY, srcCropW, srcCropH, -drawW / 2, -drawH / 2, drawW, drawH);
               }
             } else {
-              ctx.drawImage(sourceDrawable, -drawW / 2, -drawH / 2, drawW, drawH);
+              ctx.drawImage(sourceDrawable, srcCropX, srcCropY, srcCropW, srcCropH, -drawW / 2, -drawH / 2, drawW, drawH);
             }
 
             ctx.filter = 'none';
@@ -846,7 +868,7 @@ export const VideoPreview: React.FC = () => {
               ctx.globalAlpha = 0.34;
               ctx.globalCompositeOperation = 'screen';
               ctx.filter = 'blur(12px) brightness(1.35) saturate(1.25)';
-              ctx.drawImage(sourceDrawable, -drawW / 2, -drawH / 2, drawW, drawH);
+              ctx.drawImage(sourceDrawable, srcCropX, srcCropY, srcCropW, srcCropH, -drawW / 2, -drawH / 2, drawW, drawH);
               ctx.restore();
             }
             if (hasChromatic) {
@@ -2082,7 +2104,13 @@ export const VideoPreview: React.FC = () => {
           natH = asset?.height || aspectRatio.height;
         }
         const fitScale = Math.min(canvasW / Math.max(1, natW), canvasH / Math.max(1, natH));
-        return { baseW: natW * fitScale, baseH: natH * fitScale };
+        const cTop = Math.max(0, Math.min(45, clip.crop?.top || 0)) / 100;
+        const cBot = Math.max(0, Math.min(45, clip.crop?.bottom || 0)) / 100;
+        const cLeft = Math.max(0, Math.min(45, clip.crop?.left || 0)) / 100;
+        const cRight = Math.max(0, Math.min(45, clip.crop?.right || 0)) / 100;
+        const cwFrac = Math.max(0.1, 1 - cLeft - cRight);
+        const chFrac = Math.max(0.1, 1 - cTop - cBot);
+        return { baseW: natW * fitScale * cwFrac, baseH: natH * fitScale * chFrac };
       }
 
       // Text / Caption / Sticker box estimate relative to 960px canvas scale

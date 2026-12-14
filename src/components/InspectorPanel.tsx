@@ -3,12 +3,15 @@ import {
   AlignCenter,
   AlignLeft,
   AlignRight,
+  Crop,
   Diamond,
   FlipHorizontal2,
   FlipVertical2,
+  FolderUp,
   Gauge,
   Layers,
   Music,
+  Palette,
   RotateCcw,
   Scissors,
   Sliders,
@@ -19,6 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import { useEditorStore } from '../store/editorStore';
+import { BUILTIN_CUBE_LUTS, cacheCubeLutFromText } from '../utils/cubeLut';
 import {
   CanvasBackgroundMode,
   InspectorTab,
@@ -156,6 +160,10 @@ const CanvasBackgroundCard: React.FC = () => {
 
 export const InspectorPanel: React.FC = () => {
   const clips = useEditorStore((s) => s.clips);
+  const mediaAssets = useEditorStore((s) => s.mediaAssets);
+  const customFonts = useEditorStore((s) => s.customFonts);
+  const addCustomFont = useEditorStore((s) => s.addCustomFont);
+  const notify = useEditorStore((s) => s.notify);
   const selectedClipId = useEditorStore((s) => s.selectedClipId);
   const inspectorTab = useEditorStore((s) => s.inspectorTab);
   const setInspectorTab = useEditorStore((s) => s.setInspectorTab);
@@ -167,6 +175,115 @@ export const InspectorPanel: React.FC = () => {
   const applyMotionPreset = useEditorStore((s) => s.applyMotionPreset);
 
   const clip = clips.find((c) => c.id === selectedClipId) || null;
+  const crop = clip?.crop || { top: 0, bottom: 0, left: 0, right: 0 };
+
+  const applyCropAspectPreset = (targetRatio: number) => {
+    if (!clip) return;
+    const asset = clip.assetId ? mediaAssets.find((a) => a.id === clip.assetId) : null;
+    const natW = asset?.width || 1920;
+    const natH = asset?.height || 1080;
+    const srcRatio = natW / Math.max(1, natH);
+    let top = 0;
+    let bottom = 0;
+    let left = 0;
+    let right = 0;
+    if (srcRatio > targetRatio + 0.01) {
+      // Source is wider -> crop left & right symmetrically
+      const keepFrac = targetRatio / srcRatio;
+      const sidePct = Math.min(45, Math.max(0, Math.round(((1 - keepFrac) / 2) * 1000) / 10));
+      left = sidePct;
+      right = sidePct;
+    } else if (srcRatio < targetRatio - 0.01) {
+      // Source is taller -> crop top & bottom symmetrically
+      const keepFrac = srcRatio / targetRatio;
+      const vertPct = Math.min(45, Math.max(0, Math.round(((1 - keepFrac) / 2) * 1000) / 10));
+      top = vertPct;
+      bottom = vertPct;
+    }
+    updateClip(clip.id, (c) => ({ ...c, crop: { top, bottom, left, right } }), true);
+  };
+
+  const handleImportCustomFont = async () => {
+    if (!clip || !clip.text) return;
+    if (!window.cutforge?.openFontDialog) {
+      notify('Özel font yükleme masaüstü (Electron) uygulamasında çalışır.', 'info');
+      return;
+    }
+    try {
+      const meta = await window.cutforge.openFontDialog();
+      if (!meta) return;
+      try {
+        const face = new FontFace(meta.family, `url("${meta.url}")`);
+        const loaded = await face.load();
+        document.fonts.add(loaded);
+      } catch {
+        // ignore preview font load error; FFmpeg still uses filePath
+      }
+      addCustomFont(meta);
+      updateClip(
+        clip.id,
+        (c) => ({
+          ...c,
+          text: c.text ? { ...c.text, fontFamily: meta.family, fontFilePath: meta.filePath } : undefined,
+        }),
+        true
+      );
+      notify(`"${meta.name}" yazı tipi yüklendi ve uygulandı!`, 'success');
+    } catch (err) {
+      notify(`Font yüklenemedi: ${String(err)}`, 'error');
+    }
+  };
+
+  const handleImportCustomLut = async () => {
+    if (!clip) return;
+    if (!window.cutforge?.openLutDialog) {
+      notify('.cube LUT içe aktarma masaüstü (Electron) uygulamasında çalışır.', 'info');
+      return;
+    }
+    try {
+      const picked = await window.cutforge.openLutDialog();
+      if (!picked) return;
+      const parsed = cacheCubeLutFromText(picked.filePath, picked.content);
+      if (!parsed) {
+        notify('Seçilen .cube dosyası geçerli bir 3D/1D LUT tablosu içermiyor.', 'error');
+        return;
+      }
+      updateClip(
+        clip.id,
+        (c) => ({
+          ...c,
+          lut: { name: picked.name || parsed.title, filePath: picked.filePath, intensity: c.lut?.intensity ?? 85 },
+        }),
+        true
+      );
+      notify(`"${picked.name || parsed.title}" LUT profili uygulandı!`, 'success');
+    } catch (err) {
+      notify(`LUT yüklenemedi: ${String(err)}`, 'error');
+    }
+  };
+
+  const handleApplyBuiltInLut = async (presetId: string) => {
+    if (!clip) return;
+    if (!window.cutforge?.materializeBuiltInLut) {
+      notify('Yerleşik .cube LUT motoru masaüstü uygulamasında çalışır.', 'info');
+      return;
+    }
+    try {
+      const res = await window.cutforge.materializeBuiltInLut(presetId);
+      cacheCubeLutFromText(res.filePath, res.content);
+      updateClip(
+        clip.id,
+        (c) => ({
+          ...c,
+          lut: { name: res.name, filePath: res.filePath, intensity: c.lut?.intensity ?? 80 },
+        }),
+        true
+      );
+      notify(`"${res.name}" (.cube LUT) uygulandı!`, 'success');
+    } catch (err) {
+      notify(`LUT uygulanamadı: ${String(err)}`, 'error');
+    }
+  };
 
   const tabs: { id: InspectorTab; label: string; icon: React.FC<{ size?: number }>; visible: boolean }[] = [
     { id: 'video', label: 'Video', icon: Video, visible: !clip || clip.type !== 'audio' },
@@ -400,6 +517,85 @@ export const InspectorPanel: React.FC = () => {
                     </select>
                   </div>
                 </div>
+
+                {/* PRECISION CROP (ÜST / ALT / SOL / SAĞ %) */}
+                {(clip.type === 'video' || clip.type === 'image') && (
+                  <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                      <span style={{ fontWeight: 700, fontSize: 12, display: 'flex', alignItems: 'center', gap: 5 }}>
+                        <Crop size={13} color="#00d4e5" /> Kırpma (Crop)
+                      </span>
+                      {(crop.top > 0 || crop.bottom > 0 || crop.left > 0 || crop.right > 0) && (
+                        <button
+                          type="button"
+                          className="btn-icon"
+                          title="Kırpmayı Sıfırla"
+                          onClick={() => updateClip(clip.id, (c) => ({ ...c, crop: { top: 0, bottom: 0, left: 0, right: 0 } }), true)}
+                        >
+                          <RotateCcw size={13} />
+                        </button>
+                      )}
+                    </div>
+
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 4 }}>
+                      {[
+                        { label: '16:9', ratio: 16 / 9 },
+                        { label: '9:16', ratio: 9 / 16 },
+                        { label: '1:1', ratio: 1 },
+                        { label: '4:5', ratio: 4 / 5 },
+                        { label: '2.35', ratio: 2.35 },
+                      ].map((p) => (
+                        <button
+                          key={p.label}
+                          type="button"
+                          className="btn-secondary"
+                          style={{ padding: '4px 0', fontSize: 10, justifyContent: 'center' }}
+                          title={`Klibi ${p.label} oranına simetrik kırp`}
+                          onClick={() => applyCropAspectPreset(p.ratio)}
+                        >
+                          {p.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <SliderRow
+                      label="Üstten Kırp"
+                      value={crop.top}
+                      min={0}
+                      max={45}
+                      step={0.5}
+                      suffix="%"
+                      onChange={(v) => updateClip(clip.id, (c) => ({ ...c, crop: { ...crop, top: v } }))}
+                    />
+                    <SliderRow
+                      label="Alttan Kırp"
+                      value={crop.bottom}
+                      min={0}
+                      max={45}
+                      step={0.5}
+                      suffix="%"
+                      onChange={(v) => updateClip(clip.id, (c) => ({ ...c, crop: { ...crop, bottom: v } }))}
+                    />
+                    <SliderRow
+                      label="Soldan Kırp"
+                      value={crop.left}
+                      min={0}
+                      max={45}
+                      step={0.5}
+                      suffix="%"
+                      onChange={(v) => updateClip(clip.id, (c) => ({ ...c, crop: { ...crop, left: v } }))}
+                    />
+                    <SliderRow
+                      label="Sağdan Kırp"
+                      value={crop.right}
+                      min={0}
+                      max={45}
+                      step={0.5}
+                      suffix="%"
+                      onChange={(v) => updateClip(clip.id, (c) => ({ ...c, crop: { ...crop, right: v } }))}
+                    />
+                  </div>
+                )}
 
                 {/* KEYFRAMES & KEN BURNS MOTION PRESETS */}
                 <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -745,22 +941,61 @@ export const InspectorPanel: React.FC = () => {
                   />
 
                   <div>
-                    <label style={{ fontSize: 11, color: '#9aa2b1', display: 'block', marginBottom: 4 }}>Yazı Tipi</label>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
+                      <label style={{ fontSize: 11, color: '#9aa2b1' }}>Yazı Tipi</label>
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        style={{
+                          padding: '2px 7px',
+                          fontSize: 10,
+                          color: '#00d4e5',
+                          borderColor: 'rgba(0,212,229,0.4)',
+                        }}
+                        title="Bilgisayarınızdan özel .TTF veya .OTF yazı tipi yükleyin (dışa aktarmada birebir kullanılır)"
+                        onClick={handleImportCustomFont}
+                      >
+                        <FolderUp size={10} /> + Özel Font (.ttf)
+                      </button>
+                    </div>
                     <select
                       className="input-dark"
                       value={clip.text.fontFamily}
-                      onChange={(e) =>
-                        updateClip(clip.id, (c) => ({
-                          ...c,
-                          text: c.text ? { ...c.text, fontFamily: e.target.value } : undefined,
-                        }))
-                      }
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        const custom = customFonts.find((cf) => cf.family === val);
+                        updateClip(
+                          clip.id,
+                          (c) => ({
+                            ...c,
+                            text: c.text
+                              ? {
+                                  ...c.text,
+                                  fontFamily: val,
+                                  fontFilePath: custom ? custom.filePath : undefined,
+                                }
+                              : undefined,
+                          }),
+                          true
+                        );
+                      }}
                     >
-                      {FONT_OPTIONS.map((f) => (
-                        <option key={f.id} value={f.id}>
-                          {f.label}
-                        </option>
-                      ))}
+                      {customFonts.length > 0 && (
+                        <optgroup label="Özel Fontlarım (.ttf / .otf)">
+                          {customFonts.map((cf) => (
+                            <option key={cf.id} value={cf.family}>
+                              ★ {cf.name}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      <optgroup label="Standart Yazı Tipleri">
+                        {FONT_OPTIONS.map((f) => (
+                          <option key={f.id} value={f.id}>
+                            {f.label}
+                          </option>
+                        ))}
+                      </optgroup>
                     </select>
                   </div>
 
@@ -1552,6 +1787,118 @@ export const InspectorPanel: React.FC = () => {
             {/* ADVANCED VIDEO VISUAL & COLOR ADJUSTMENTS TAB */}
             {inspectorTab === 'adjust' && (
               <>
+                {/* CINEMATIC .CUBE 3D LUT CARD */}
+                <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                    <span style={{ fontWeight: 700, fontSize: 12, display: 'flex', alignItems: 'center', gap: 5 }}>
+                      <Palette size={13} color="#00d4e5" /> Sinematik LUT (.cube)
+                    </span>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      style={{
+                        padding: '3px 8px',
+                        fontSize: 10,
+                        color: '#00d4e5',
+                        borderColor: 'rgba(0,212,229,0.45)',
+                      }}
+                      title="Bilgisayarınızdan herhangi bir .cube 3D/1D LUT renk profilini yükleyin"
+                      onClick={handleImportCustomLut}
+                    >
+                      <FolderUp size={10} /> .cube Yükle
+                    </button>
+                  </div>
+
+                  {/* Active LUT badge + intensity slider */}
+                  {clip.lut && (
+                    <div
+                      style={{
+                        background: 'rgba(0, 212, 229, 0.08)',
+                        border: '1px solid rgba(0, 212, 229, 0.35)',
+                        borderRadius: 7,
+                        padding: '7px 9px',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 6,
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                        <span
+                          style={{
+                            fontSize: 11,
+                            fontWeight: 700,
+                            color: '#e5fbff',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          Aktif: {clip.lut.name}
+                        </span>
+                        <button
+                          type="button"
+                          className="btn-icon"
+                          title="LUT Profilini Kaldır"
+                          style={{ width: 20, height: 20, color: '#ff7b8a' }}
+                          onClick={() => updateClip(clip.id, (c) => ({ ...c, lut: null }), true)}
+                        >
+                          <X size={12} />
+                        </button>
+                      </div>
+                      <SliderRow
+                        label="LUT Yoğunluğu"
+                        value={clip.lut.intensity}
+                        min={0}
+                        max={100}
+                        suffix="%"
+                        onChange={(v) =>
+                          updateClip(clip.id, (c) => ({
+                            ...c,
+                            lut: c.lut ? { ...c.lut, intensity: v } : null,
+                          }))
+                        }
+                      />
+                    </div>
+                  )}
+
+                  {/* 6 Built-in Real .cube LUT Swatches */}
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 5 }}>
+                    {BUILTIN_CUBE_LUTS.map((lp) => {
+                      const active = clip.lut?.name === lp.name;
+                      return (
+                        <button
+                          key={lp.id}
+                          type="button"
+                          title={lp.description}
+                          onClick={() => handleApplyBuiltInLut(lp.id)}
+                          style={{
+                            padding: '6px 5px',
+                            borderRadius: 7,
+                            border: active ? '1.5px solid #00d4e5' : '1px solid #2b3140',
+                            background: '#171b24',
+                            cursor: 'pointer',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            alignItems: 'center',
+                            gap: 4,
+                            color: active ? '#e9feff' : '#c0c8d6',
+                          }}
+                        >
+                          <div
+                            style={{
+                              width: '100%',
+                              height: 16,
+                              borderRadius: 4,
+                              background: lp.swatch,
+                            }}
+                          />
+                          <span style={{ fontSize: 9.5, fontWeight: 700, whiteSpace: 'nowrap' }}>{lp.name}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
                 <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                     <span style={{ fontWeight: 700, fontSize: 12 }}>Işık, Opaklık & Renk</span>
@@ -1565,6 +1912,7 @@ export const InspectorPanel: React.FC = () => {
                             ...c,
                             transform: { ...c.transform, opacity: 1 },
                             adjustments: { ...DEFAULT_ADJUSTMENTS },
+                            lut: null,
                           }),
                           true
                         )

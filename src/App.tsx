@@ -23,6 +23,7 @@ import { ExportModal } from './components/ExportModal';
 import { AutoCaptionModal } from './components/AutoCaptionModal';
 import { useEditorStore } from './store/editorStore';
 import { createId } from './utils/format';
+import { cacheCubeLutFromText, getCachedCubeLut } from './utils/cubeLut';
 import { MediaAsset } from './types/editor';
 import { AutoSessionMeta } from './types/electron';
 
@@ -38,12 +39,60 @@ export const App: React.FC = () => {
   const restoreCaptionModal = useEditorStore((s) => s.restoreCaptionModal);
   const resetBgCaption = useEditorStore((s) => s.resetBgCaption);
   const undo = useEditorStore((s) => s.undo);
+  const clips = useEditorStore((s) => s.clips);
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
 
   // Session auto-resume & close-confirmation modal state
   const [resumePrompt, setResumePrompt] = useState<{ meta: AutoSessionMeta; content: string } | null>(null);
   const [alwaysResumeChecked, setAlwaysResumeChecked] = useState(false);
   const [showCloseModal, setShowCloseModal] = useState(false);
+
+  // Load persisted custom .ttf/.otf fonts into document.fonts on startup
+  useEffect(() => {
+    if (!window.cutforge?.listCustomFonts) return;
+    window.cutforge
+      .listCustomFonts()
+      .then(async (fonts) => {
+        if (!fonts || fonts.length === 0) return;
+        for (const f of fonts) {
+          try {
+            const face = new FontFace(f.family, `url("${f.url}")`);
+            const loaded = await face.load();
+            document.fonts.add(loaded);
+          } catch {
+            // ignore broken font file
+          }
+        }
+        useEditorStore.getState().setCustomFonts(fonts);
+      })
+      .catch(() => {});
+  }, []);
+
+  // Hydrate .cube LUT cache automatically when clips referencing disk .cube files are loaded
+  useEffect(() => {
+    if (!window.cutforge?.readLutFile) return;
+    const missingPaths = new Set<string>();
+    for (const c of clips) {
+      const fp = c.lut?.filePath;
+      if (fp && !getCachedCubeLut(fp)) {
+        missingPaths.add(fp);
+      }
+    }
+    if (missingPaths.size === 0) return;
+    for (const fp of missingPaths) {
+      window.cutforge
+        .readLutFile(fp)
+        .then((res) => {
+          if (res?.content) {
+            cacheCubeLutFromText(fp, res.content);
+            // Trigger a lightweight preview redraw
+            const st = useEditorStore.getState();
+            st.setCurrentTime(st.currentTime);
+          }
+        })
+        .catch(() => {});
+    }
+  }, [clips]);
 
   // On app startup: load preferences & last saved session (auto-resume or ask)
   useEffect(() => {

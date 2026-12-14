@@ -57,6 +57,11 @@ export interface HardwareEncoderInfo {
 export interface CutForgeAPI {
   openMediaDialog: () => Promise<string[]>;
   openSubtitleDialog?: () => Promise<{ filePath: string; content: string; name: string } | null>;
+  openFontDialog?: () => Promise<{ id: string; name: string; family: string; filePath: string; url: string } | null>;
+  listCustomFonts?: () => Promise<Array<{ id: string; name: string; family: string; filePath: string; url: string }>>;
+  openLutDialog?: () => Promise<{ name: string; filePath: string; content: string } | null>;
+  readLutFile?: (filePath: string) => Promise<{ name: string; filePath: string; content: string } | null>;
+  materializeBuiltInLut?: (presetId: string) => Promise<{ name: string; filePath: string; content: string }>;
   saveProjectDialog: (defaultName: string) => Promise<string | null>;
   openProjectDialog: () => Promise<string | null>;
   saveExportDialog: (defaultName: string, format: string) => Promise<string | null>;

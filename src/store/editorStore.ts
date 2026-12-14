@@ -3,6 +3,7 @@ import {
   AISettings,
   AspectRatioPreset,
   CanvasBackgroundMode,
+  CustomFontItem,
   InspectorTab,
   KeyframeItem,
   LeftTab,
@@ -59,7 +60,7 @@ export interface BackgroundCaptionState {
 
 type CopiedAttributes = Pick<
   TimelineClip,
-  'transform' | 'adjustments' | 'filterId' | 'filterIntensity' | 'effects' | 'audio'
+  'transform' | 'crop' | 'adjustments' | 'lut' | 'filterId' | 'filterIntensity' | 'effects' | 'audio'
 >;
 
 interface EditorState {
@@ -74,6 +75,7 @@ interface EditorState {
   tracks: TimelineTrack[];
   clips: TimelineClip[];
   markers: TimelineMarker[];
+  customFonts: CustomFontItem[];
 
   currentTime: number;
   isPlaying: boolean;
@@ -105,6 +107,8 @@ interface EditorState {
 
   // Actions
   setProjectName: (name: string) => void;
+  setCustomFonts: (fonts: CustomFontItem[]) => void;
+  addCustomFont: (font: CustomFontItem) => void;
   setAspectRatio: (preset: AspectRatioPreset) => void;
   setBackgroundMode: (mode: CanvasBackgroundMode) => void;
   setBackgroundColor: (color: string) => void;
@@ -420,6 +424,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   tracks: DEFAULT_TRACKS,
   clips: [],
   markers: [],
+  customFonts: [],
 
   currentTime: 0,
   isPlaying: false,
@@ -468,6 +473,11 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   lastProjectFilePath: null,
 
   setProjectName: (projectName) => set({ projectName }),
+  setCustomFonts: (customFonts) => set({ customFonts }),
+  addCustomFont: (font) =>
+    set((s) => ({
+      customFonts: [font, ...s.customFonts.filter((f) => f.family !== font.family && f.filePath !== font.filePath)],
+    })),
   setCaptionModalClipId: (captionModalClipId) =>
     set((s) => ({
       captionModalClipId,
@@ -2197,14 +2207,16 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     set({
       copiedAttributes: {
         transform: structuredClone(clip.transform),
+        crop: clip.crop ? structuredClone(clip.crop) : undefined,
         adjustments: structuredClone(clip.adjustments),
+        lut: clip.lut ? structuredClone(clip.lut) : null,
         filterId: clip.filterId,
         filterIntensity: clip.filterIntensity,
         effects: structuredClone(clip.effects),
         audio: structuredClone(clip.audio),
       },
     });
-    state.notify('Klip özellikleri (renk, efekt, ses, dönüştürme) kopyalandı.', 'info');
+    state.notify('Klip özellikleri (renk, LUT, kırpma, efekt, ses, dönüştürme) kopyalandı.', 'info');
   },
 
   pasteClipAttributes: (clipIds) => {
@@ -2224,7 +2236,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           ? {
               ...c,
               transform: structuredClone(attrs.transform),
+              crop: attrs.crop ? structuredClone(attrs.crop) : undefined,
               adjustments: structuredClone(attrs.adjustments),
+              lut: attrs.lut ? structuredClone(attrs.lut) : null,
               filterId: attrs.filterId,
               filterIntensity: attrs.filterIntensity,
               effects: structuredClone(attrs.effects),

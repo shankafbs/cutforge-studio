@@ -3,6 +3,11 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron';
 contextBridge.exposeInMainWorld('cutforge', {
   openMediaDialog: () => ipcRenderer.invoke('dialog:openMedia'),
   openSubtitleDialog: () => ipcRenderer.invoke('dialog:openSubtitle'),
+  openFontDialog: () => ipcRenderer.invoke('dialog:openFont'),
+  listCustomFonts: () => ipcRenderer.invoke('fonts:list'),
+  openLutDialog: () => ipcRenderer.invoke('dialog:openLut'),
+  readLutFile: (filePath: string) => ipcRenderer.invoke('lut:read', filePath),
+  materializeBuiltInLut: (presetId: string) => ipcRenderer.invoke('lut:materializeBuiltIn', presetId),
   saveProjectDialog: (defaultName: string) => ipcRenderer.invoke('dialog:saveProject', defaultName),
   openProjectDialog: () => ipcRenderer.invoke('dialog:openProject'),
   saveExportDialog: (defaultName: string, format: string) =>
