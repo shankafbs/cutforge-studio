@@ -629,11 +629,11 @@ export const InspectorPanel: React.FC = () => {
             {inspectorTab === 'text' && clip.text && (
               <>
                 <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
                     <span style={{ fontWeight: 700, fontSize: 12 }}>
                       {clip.type === 'caption' ? 'Altyazı Stili & Opaklık' : 'Metin & Opaklık'}
                     </span>
-                    {clip.type === 'caption' && (
+                    {clip.type === 'caption' ? (
                       <button
                         type="button"
                         className="btn-secondary"
@@ -642,6 +642,28 @@ export const InspectorPanel: React.FC = () => {
                         onClick={() => useEditorStore.getState().applyTextStyleToAllCaptions(clip.id)}
                       >
                         Tüm Altyazılara Uygula
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        style={{ padding: '3px 8px', fontSize: 10, color: '#00d4e5', borderColor: 'rgba(0,212,229,0.45)' }}
+                        title="Aynı zaman aralığında hemen altına yeni bağımsız metin katmanı ekle (farklı renk/font verilebilir)"
+                        onClick={() =>
+                          useEditorStore.getState().addTextClip(
+                            {
+                              content: 'Alt Metin',
+                              color: clip.text?.color === '#ffd60a' ? '#ffffff' : '#ffd60a',
+                              fontSize: Math.max(24, Math.round((clip.text?.fontSize || 48) * 0.85)),
+                            },
+                            clip.startTime,
+                            clip.duration,
+                            'Alt Metin',
+                            { yPercent: Math.min(44, (clip.transform.y || 0) + 12) }
+                          )
+                        }
+                      >
+                        + Altına Metin Ekle
                       </button>
                     )}
                   </div>

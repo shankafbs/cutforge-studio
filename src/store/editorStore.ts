@@ -155,7 +155,13 @@ interface EditorState {
 
   // Clips — Basic
   addAssetToTimeline: (asset: MediaAsset, startTime?: number, trackId?: string) => void;
-  addTextClip: (textPartial?: Partial<TextSettings>, startTime?: number, duration?: number, name?: string) => void;
+  addTextClip: (
+    textPartial?: Partial<TextSettings>,
+    startTime?: number,
+    duration?: number,
+    name?: string,
+    opts?: { yPercent?: number; trackId?: string }
+  ) => void;
   addStickerClip: (emoji: string, name: string, startTime?: number) => void;
   addCaptionsBatch: (
     items: { start: number; end: number; text: string }[],
@@ -167,6 +173,7 @@ interface EditorState {
   updateClip: (clipId: string, updater: (clip: TimelineClip) => TimelineClip, recordHistory?: boolean) => void;
   moveClip: (clipId: string, newStartTime: number, newTrackId?: string) => void;
   moveClipToNewAudioTrack: (clipId: string, newStartTime: number, recordHistory?: boolean) => string | null;
+  moveClipToNewTextTrack: (clipId: string, newStartTime: number, recordHistory?: boolean) => string | null;
   moveClipsBatch: (
     initialStarts: Record<string, number>,
     deltaTime: number,
@@ -879,51 +886,135 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }
   },
 
-  addTextClip: (textPartial, startTime, duration = 4, name) => {
+  addTextClip: (textPartial, startTime, duration = 4, name, opts) => {
     const state = get();
     state.pushHistory();
-    let textTrack = state.tracks.find((t) => t.type === 'text');
+    const targetStart = Math.max(0, Number((startTime ?? state.currentTime).toFixed(4)));
+    const targetDur = Math.max(0.25, duration);
+    const targetEnd = targetStart + targetDur;
+
+    const isTrackFreeAt = (tid: string) =>
+      !state.clips.some(
+        (c) =>
+          c.trackId === tid &&
+          c.startTime < targetEnd - 0.01 &&
+          c.startTime + c.duration > targetStart + 0.01
+      );
+
+    // Search existing unlocked text tracks (bottom-up so Metin / Altyazı fills first, then Metin Katmanı 2, 3, ... unlimited!)
+    const unlockedTextTracks = state.tracks.filter((t) => t.type === 'text' && !t.locked);
+    let textTrack: TimelineTrack | undefined =
+      opts?.trackId && unlockedTextTracks.some((t) => t.id === opts.trackId && isTrackFreeAt(t.id))
+        ? unlockedTextTracks.find((t) => t.id === opts.trackId)
+        : [...unlockedTextTracks].reverse().find((t) => isTrackFreeAt(t.id));
+
+    let nextTracks = state.tracks;
+    let createdTrackName: string | null = null;
     if (!textTrack) {
-      const id = state.addTrack('text');
-      textTrack = get().tracks.find((t) => t.id === id)!;
+      const id = createId('track_text');
+      const count = state.tracks.filter((t) => t.type === 'text').length + 1;
+      textTrack = {
+        id,
+        name: `Metin Katmanı ${count}`,
+        type: 'text',
+        muted: false,
+        hidden: false,
+        locked: false,
+        height: 44,
+      };
+      nextTracks = [textTrack, ...state.tracks];
+      if (count > 1) createdTrackName = textTrack.name;
     }
+
+    // Smart vertical stagger so multiple simultaneous texts stack neatly one below another (alt alta) instead of hiding each other!
+    let yPos = 0;
+    if (typeof opts?.yPercent === 'number') {
+      yPos = clamp(opts.yPercent, -46, 46);
+    } else {
+      const overlappingYs = state.clips
+        .filter(
+          (c) =>
+            (c.type === 'text' || c.type === 'caption' || c.type === 'sticker') &&
+            !c.disabled &&
+            c.startTime < targetEnd - 0.01 &&
+            c.startTime + c.duration > targetStart + 0.01
+        )
+        .map((c) => c.transform?.y ?? 0);
+
+      if (overlappingYs.length > 0) {
+        const candidateSlots = [0, 12, 24, -12, -24, 36, -36, 44, -44, 6, 18, 30, -6, -18, -30];
+        const freeSlot = candidateSlots.find((slot) => overlappingYs.every((oy) => Math.abs(oy - slot) >= 6.5));
+        yPos = freeSlot !== undefined ? freeSlot : clamp(-38 + ((overlappingYs.length * 9) % 76), -44, 44);
+      }
+    }
+
     const text: TextSettings = { ...DEFAULT_TEXT, ...textPartial };
     const clip = createBaseClip({
       id: createId('text'),
       trackId: textTrack.id,
       type: 'text',
       name: name || text.content.slice(0, 22) || 'Metin',
-      startTime: startTime ?? state.currentTime,
-      duration,
+      startTime: targetStart,
+      duration: targetDur,
       sourceStart: 0,
-      sourceDuration: duration,
+      sourceDuration: targetDur,
+      transform: { ...DEFAULT_TRANSFORM, y: yPos },
       text,
     });
     set((s) => ({
+      tracks: nextTracks,
       clips: resolveTrackNoOverlap([...s.clips, clip], textTrack!.id, new Set([clip.id])),
       selectedClipId: clip.id,
       selectedClipIds: [clip.id],
       inspectorTab: 'text',
     }));
+    if (createdTrackName) {
+      get().notify(`${createdTrackName} otomatik oluşturuldu — sınırsız alt alta metin ekleyebilirsiniz!`, 'info');
+    }
   },
 
   addStickerClip: (emoji, name, startTime) => {
     const state = get();
     state.pushHistory();
-    let textTrack = state.tracks.find((t) => t.type === 'text');
+    const targetStart = Math.max(0, Number((startTime ?? state.currentTime).toFixed(4)));
+    const targetDur = 3.5;
+    const targetEnd = targetStart + targetDur;
+
+    const isTrackFreeAt = (tid: string) =>
+      !state.clips.some(
+        (c) =>
+          c.trackId === tid &&
+          c.startTime < targetEnd - 0.01 &&
+          c.startTime + c.duration > targetStart + 0.01
+      );
+
+    const unlockedTextTracks = state.tracks.filter((t) => t.type === 'text' && !t.locked);
+    let textTrack = [...unlockedTextTracks].reverse().find((t) => isTrackFreeAt(t.id));
+    let nextTracks = state.tracks;
     if (!textTrack) {
-      const id = state.addTrack('text');
-      textTrack = get().tracks.find((t) => t.id === id)!;
+      const id = createId('track_text');
+      const count = state.tracks.filter((t) => t.type === 'text').length + 1;
+      textTrack = {
+        id,
+        name: `Metin Katmanı ${count}`,
+        type: 'text',
+        muted: false,
+        hidden: false,
+        locked: false,
+        height: 44,
+      };
+      nextTracks = [textTrack, ...state.tracks];
     }
+
     const clip = createBaseClip({
       id: createId('sticker'),
       trackId: textTrack.id,
       type: 'sticker',
       name: `${emoji} ${name}`,
-      startTime: startTime ?? state.currentTime,
-      duration: 3.5,
+      startTime: targetStart,
+      duration: targetDur,
       sourceStart: 0,
-      sourceDuration: 3.5,
+      sourceDuration: targetDur,
       text: {
         ...DEFAULT_TEXT,
         content: emoji,
@@ -934,6 +1025,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       },
     });
     set((s) => ({
+      tracks: nextTracks,
       clips: resolveTrackNoOverlap([...s.clips, clip], textTrack!.id, new Set([clip.id])),
       selectedClipId: clip.id,
       selectedClipIds: [clip.id],
@@ -1141,6 +1233,42 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
     set((s) => ({
       tracks: [...s.tracks, newTrack],
+      clips: s.clips.map((c) =>
+        c.id === clipId
+          ? {
+              ...c,
+              trackId: newTrackId,
+              startTime: Math.max(0, Number(newStartTime.toFixed(4))),
+            }
+          : c
+      ),
+    }));
+
+    get().notify(`${newTrack.name} oluşturuldu!`, 'success');
+    return newTrackId;
+  },
+
+  moveClipToNewTextTrack: (clipId, newStartTime, recordHistory = false) => {
+    const state = get();
+    const clip = state.clips.find((c) => c.id === clipId);
+    if (!clip || (clip.type !== 'text' && clip.type !== 'caption' && clip.type !== 'sticker')) return null;
+
+    if (recordHistory) state.pushHistory();
+
+    const textCount = state.tracks.filter((t) => t.type === 'text').length + 1;
+    const newTrackId = createId('track_text');
+    const newTrack: TimelineTrack = {
+      id: newTrackId,
+      name: `Metin Katmanı ${textCount}`,
+      type: 'text',
+      muted: false,
+      hidden: false,
+      locked: false,
+      height: 44,
+    };
+
+    set((s) => ({
+      tracks: [newTrack, ...s.tracks],
       clips: s.clips.map((c) =>
         c.id === clipId
           ? {

@@ -148,6 +148,7 @@ export const Timeline: React.FC = () => {
   const deleteClips = useEditorStore((s) => s.deleteClips);
   const duplicateClip = useEditorStore((s) => s.duplicateClip);
   const moveClipToNewAudioTrack = useEditorStore((s) => s.moveClipToNewAudioTrack);
+  const moveClipToNewTextTrack = useEditorStore((s) => s.moveClipToNewTextTrack);
   const moveClipsBatch = useEditorStore((s) => s.moveClipsBatch);
   const compactTrackGaps = useEditorStore((s) => s.compactTrackGaps);
   const trimClipLeft = useEditorStore((s) => s.trimClipLeft);
@@ -204,6 +205,12 @@ export const Timeline: React.FC = () => {
     name: string;
   } | null>(null);
   const pendingNewAudioDropRef = useRef<{
+    clipId: string;
+    startTime: number;
+    duration: number;
+    name: string;
+  } | null>(null);
+  const pendingNewTextDropRef = useRef<{
     clipId: string;
     startTime: number;
     duration: number;
@@ -420,15 +427,20 @@ export const Timeline: React.FC = () => {
         setSnapGuideTime(guide);
         const delta = finalStart - primaryInit;
 
-        // Detect compatible target track OR downward drag past last track to spawn a new audio track!
+        // Detect compatible target track, downward drag past last track (new audio track), or upward drag past top track (new text track)!
         let targetTrackId: string | undefined;
         let wantsNewAudioTrack = false;
+        let wantsNewTextTrack = false;
+        const isTextLike =
+          primaryClip?.type === 'text' || primaryClip?.type === 'caption' || primaryClip?.type === 'sticker';
         if (movingIds.size === 1 && scrollRef.current && primaryClip) {
           const rect = scrollRef.current.getBoundingClientRect();
           const relY = e.clientY - rect.top + scrollRef.current.scrollTop - RULER_H;
           const totalTracksH = tracks.reduce((sum, tr) => sum + tr.height, 0);
           if (primaryClip.type === 'audio' && relY >= totalTracksH - 4) {
             wantsNewAudioTrack = true;
+          } else if (isTextLike && relY < -2) {
+            wantsNewTextTrack = true;
           } else if (relY >= 0) {
             let accY = 0;
             for (const tr of tracks) {
@@ -436,8 +448,7 @@ export const Timeline: React.FC = () => {
                 const compat =
                   (primaryClip.type === 'audio' && tr.type === 'audio') ||
                   ((primaryClip.type === 'video' || primaryClip.type === 'image') && tr.type === 'video') ||
-                  ((primaryClip.type === 'text' || primaryClip.type === 'caption' || primaryClip.type === 'sticker') &&
-                    tr.type === 'text');
+                  (isTextLike && tr.type === 'text');
                 if (compat) targetTrackId = tr.id;
                 break;
               }
@@ -447,6 +458,7 @@ export const Timeline: React.FC = () => {
         }
 
         if (wantsNewAudioTrack && primaryClip) {
+          pendingNewTextDropRef.current = null;
           const nextPending = {
             clipId: primaryClip.id,
             startTime: Math.max(0, finalStart),
@@ -463,9 +475,32 @@ export const Timeline: React.FC = () => {
           return;
         }
 
+        if (wantsNewTextTrack && primaryClip) {
+          if (pendingNewAudioDropRef.current) {
+            pendingNewAudioDropRef.current = null;
+            setPendingNewAudioDrop(null);
+          }
+          const nextPending = {
+            clipId: primaryClip.id,
+            startTime: Math.max(0, finalStart),
+            duration: primaryClip.duration,
+            name: primaryClip.name,
+          };
+          pendingNewTextDropRef.current = nextPending;
+          setDragTooltip({
+            x: e.clientX,
+            y: e.clientY - 34,
+            text: `↑ Yeni Metin Katmanı • ${formatTimecode(nextPending.startTime, fps)}`,
+          });
+          return;
+        }
+
         if (pendingNewAudioDropRef.current) {
           pendingNewAudioDropRef.current = null;
           setPendingNewAudioDrop(null);
+        }
+        if (pendingNewTextDropRef.current) {
+          pendingNewTextDropRef.current = null;
         }
 
         moveClipsBatch(
@@ -564,6 +599,7 @@ export const Timeline: React.FC = () => {
 
       // If an audio clip was dragged down below the last track, create a brand-new audio track and place it there!
       const pendingAudio = pendingNewAudioDropRef.current;
+      const pendingText = pendingNewTextDropRef.current;
       if (dragState.mode === 'move' && pendingAudio) {
         pendingNewAudioDropRef.current = null;
         setPendingNewAudioDrop(null);
@@ -585,6 +621,24 @@ export const Timeline: React.FC = () => {
         requestAnimationFrame(() => {
           if (scrollRef.current) {
             scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+          }
+        });
+      } else if (dragState.mode === 'move' && pendingText) {
+        pendingNewTextDropRef.current = null;
+        if (dragState.initialTrackSnapshot) {
+          const snap = dragState.initialTrackSnapshot;
+          useEditorStore.setState((s) => ({
+            clips: s.clips.map((c) =>
+              c.id !== pendingText.clipId && snap[c.id]
+                ? { ...c, startTime: snap[c.id].startTime, trackId: snap[c.id].trackId }
+                : c
+            ),
+          }));
+        }
+        moveClipToNewTextTrack(pendingText.clipId, pendingText.startTime, false);
+        requestAnimationFrame(() => {
+          if (scrollRef.current) {
+            scrollRef.current.scrollTop = 0;
           }
         });
       } else {
@@ -617,7 +671,7 @@ export const Timeline: React.FC = () => {
       window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('mouseup', handleMouseUp);
     };
-  }, [dragState, zoom, tracks, clips, fps, marquee, getSnapTime, moveClipsBatch, moveClipToNewAudioTrack, compactTrackGaps, trimClipLeft, trimClipRight, setCurrentTime, setSelectedClipIds, scrollTimelineTo]);
+  }, [dragState, zoom, tracks, clips, fps, marquee, getSnapTime, moveClipsBatch, moveClipToNewAudioTrack, moveClipToNewTextTrack, compactTrackGaps, trimClipLeft, trimClipRight, setCurrentTime, setSelectedClipIds, scrollTimelineTo]);
 
   const startScrubAtEvent = (e: React.MouseEvent) => {
     if (!scrollRef.current) return;

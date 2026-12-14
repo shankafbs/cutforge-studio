@@ -35,16 +35,83 @@ export function resolveBinary(name: 'ffmpeg' | 'ffprobe'): string {
   return exe;
 }
 
-export function resolveFontFile(bold = true): string | null {
+export function resolveFontFile(bold = true, fontFamily?: string, italic = false): string | null {
+  const fam = (fontFamily || '').toLowerCase();
   if (process.platform === 'win32') {
     const winDir = process.env.WINDIR || 'C:\\Windows';
     const fontsDir = path.join(winDir, 'Fonts');
-    const candidates = bold
+    const familyCandidates: string[] = [];
+
+    if (fam.includes('impact')) {
+      familyCandidates.push('impact.ttf', 'ariblk.ttf');
+    } else if (fam.includes('arial black')) {
+      familyCandidates.push('ariblk.ttf', 'arialbd.ttf');
+    } else if (fam.includes('georgia')) {
+      if (bold && italic) familyCandidates.push('georgiaz.ttf', 'georgiab.ttf');
+      else if (bold) familyCandidates.push('georgiab.ttf', 'georgia.ttf');
+      else if (italic) familyCandidates.push('georgiai.ttf', 'georgia.ttf');
+      else familyCandidates.push('georgia.ttf');
+    } else if (fam.includes('times new roman')) {
+      if (bold && italic) familyCandidates.push('timesbi.ttf', 'timesbd.ttf');
+      else if (bold) familyCandidates.push('timesbd.ttf', 'times.ttf');
+      else if (italic) familyCandidates.push('timesi.ttf', 'times.ttf');
+      else familyCandidates.push('times.ttf');
+    } else if (fam.includes('trebuchet')) {
+      if (bold && italic) familyCandidates.push('trebucbi.ttf', 'trebucbd.ttf');
+      else if (bold) familyCandidates.push('trebucbd.ttf', 'trebuc.ttf');
+      else if (italic) familyCandidates.push('trebucit.ttf', 'trebuc.ttf');
+      else familyCandidates.push('trebuc.ttf');
+    } else if (fam.includes('verdana')) {
+      if (bold && italic) familyCandidates.push('verdanaz.ttf', 'verdanab.ttf');
+      else if (bold) familyCandidates.push('verdanab.ttf', 'verdana.ttf');
+      else if (italic) familyCandidates.push('verdanai.ttf', 'verdana.ttf');
+      else familyCandidates.push('verdana.ttf');
+    } else if (fam.includes('tahoma')) {
+      familyCandidates.push(bold ? 'tahomabd.ttf' : 'tahoma.ttf', 'tahoma.ttf');
+    } else if (fam.includes('consolas')) {
+      if (bold && italic) familyCandidates.push('consolaz.ttf', 'consolab.ttf');
+      else if (bold) familyCandidates.push('consolab.ttf', 'consola.ttf');
+      else if (italic) familyCandidates.push('consolai.ttf', 'consola.ttf');
+      else familyCandidates.push('consola.ttf');
+    } else if (fam.includes('courier')) {
+      if (bold && italic) familyCandidates.push('courbi.ttf', 'courbd.ttf');
+      else if (bold) familyCandidates.push('courbd.ttf', 'cour.ttf');
+      else if (italic) familyCandidates.push('couri.ttf', 'cour.ttf');
+      else familyCandidates.push('cour.ttf');
+    } else if (fam.includes('comic')) {
+      if (bold && italic) familyCandidates.push('comicz.ttf', 'comicbd.ttf');
+      else if (bold) familyCandidates.push('comicbd.ttf', 'comic.ttf');
+      else if (italic) familyCandidates.push('comici.ttf', 'comic.ttf');
+      else familyCandidates.push('comic.ttf');
+    } else if (fam.includes('inter') || fam.includes('segoe')) {
+      if (bold && italic) familyCandidates.push('segoeuiz.ttf', 'segoeuib.ttf');
+      else if (bold) familyCandidates.push('segoeuib.ttf', 'segoeui.ttf');
+      else if (italic) familyCandidates.push('segoeuii.ttf', 'segoeui.ttf');
+      else familyCandidates.push('segoeui.ttf');
+    }
+
+    const fallbacks = bold
       ? ['arialbd.ttf', 'segoeuib.ttf', 'calibrib.ttf', 'tahomabd.ttf', 'arial.ttf']
       : ['arial.ttf', 'segoeui.ttf', 'calibri.ttf', 'tahoma.ttf'];
-    for (const f of candidates) {
+    for (const f of [...familyCandidates, ...fallbacks]) {
       const full = path.join(fontsDir, f);
       if (fs.existsSync(full)) return full;
+    }
+  } else {
+    // Linux / macOS fallback font lookup
+    const linuxDirs = ['/usr/share/fonts/truetype/dejavu', '/usr/share/fonts/truetype/liberation'];
+    const wantMono = fam.includes('courier') || fam.includes('consolas') || fam.includes('mono');
+    const wantSerif = fam.includes('georgia') || fam.includes('times') || fam.includes('serif');
+    const names = wantMono
+      ? [bold ? 'DejaVuSansMono-Bold.ttf' : 'DejaVuSansMono.ttf', 'LiberationMono-Regular.ttf']
+      : wantSerif
+      ? [bold ? 'DejaVuSerif-Bold.ttf' : 'DejaVuSerif.ttf', 'LiberationSerif-Regular.ttf']
+      : [bold ? 'DejaVuSans-Bold.ttf' : 'DejaVuSans.ttf', 'LiberationSans-Regular.ttf'];
+    for (const dir of linuxDirs) {
+      for (const n of names) {
+        const full = path.join(dir, n);
+        if (fs.existsSync(full)) return full;
+      }
     }
   }
   return null;
@@ -1294,7 +1361,9 @@ export function exportProjectWithFfmpeg(
     fs.writeFileSync(txtPath, rawStr, 'utf-8');
     tempTextFiles.push(txtPath);
 
-    const fontPath = t.fontWeight === 'normal' ? regFont || boldFont : boldFont || regFont;
+    const fontPath =
+      resolveFontFile(t.fontWeight !== 'normal', t.fontFamily, Boolean(t.italic)) ||
+      (t.fontWeight === 'normal' ? regFont || boldFont : boldFont || regFont);
     const fontColor = t.color || 'white';
     const borderW = Math.round(t.strokeWidth || 0);
     const borderColor = t.strokeColor || 'black';

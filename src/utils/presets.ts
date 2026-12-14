@@ -166,12 +166,17 @@ export const DEFAULT_MASK = {
 };
 
 export const FONT_OPTIONS: { id: string; label: string }[] = [
-  { id: 'Inter, Segoe UI, sans-serif', label: 'Inter (Modern Sans)' },
+  { id: 'Inter, Segoe UI, sans-serif', label: 'Inter / Segoe UI (Modern Sans)' },
   { id: 'Impact, Arial Black, sans-serif', label: 'Impact (Fragman / Viral)' },
   { id: 'Georgia, Times New Roman, serif', label: 'Georgia (Sinematik Serif)' },
+  { id: 'Times New Roman, Georgia, serif', label: 'Times New Roman (Klasik Serif)' },
   { id: 'Trebuchet MS, Segoe UI, sans-serif', label: 'Trebuchet (Temiz Ekran)' },
+  { id: 'Verdana, Geneva, sans-serif', label: 'Verdana (Geniş & Okunaklı)' },
+  { id: 'Tahoma, Segoe UI, sans-serif', label: 'Tahoma (Kompakt Başlık)' },
   { id: 'Courier New, monospace', label: 'Courier (Daktilo / Kod)' },
+  { id: 'Consolas, Courier New, monospace', label: 'Consolas (Modern Kod)' },
   { id: 'Arial Black, sans-serif', label: 'Arial Black (Kalın Başlık)' },
+  { id: 'Comic Sans MS, cursive', label: 'Comic Sans (Eğlenceli / Vlog)' },
 ];
 
 export const CANVAS_GRADIENTS: { id: string; label: string; css: string; colors: [string, string] }[] = [

@@ -2139,34 +2139,59 @@ export const VideoPreview: React.FC = () => {
 
   const handleCanvasMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
     if (e.button !== 0 || !canvasRef.current) return;
+    const rect = canvasRef.current.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+
     const st = useEditorStore.getState();
     const t = st.currentTime;
+    const hiddenTracks = new Set(st.tracks.filter((tr) => tr.hidden || tr.locked).map((tr) => tr.id));
+    const trackOrder = new Map(st.tracks.map((tr, idx) => [tr.id, idx]));
 
-    // Prefer already-selected visual clip if visible at playhead; otherwise auto-select topmost visible visual clip!
-    let target: TimelineClip | undefined = st.selectedClipId
-      ? st.clips.find(
-          (c) =>
-            c.id === st.selectedClipId &&
-            !c.disabled &&
-            c.type !== 'audio' &&
-            t >= c.startTime - 0.05 &&
-            t <= c.startTime + c.duration + 0.05
-        )
-      : undefined;
+    const visible = st.clips
+      .filter(
+        (c) =>
+          !c.disabled &&
+          c.type !== 'audio' &&
+          !hiddenTracks.has(c.trackId) &&
+          t >= c.startTime - 0.05 &&
+          t <= c.startTime + c.duration + 0.05
+      )
+      .sort((a, b) => (trackOrder.get(a.trackId) ?? 99) - (trackOrder.get(b.trackId) ?? 99));
 
+    // Check rotated bounding-box hit on any visible text / caption / sticker from topmost layer down!
+    // Allows clicking directly on ANY of unlimited stacked texts on the preview canvas!
+    const isPointInsideClip = (clip: TimelineClip): boolean => {
+      const { baseW, baseH } = getClipBaseBox(clip, rect.width, rect.height);
+      const scale = Math.max(0.1, clip.transform.scale || 1);
+      const halfW = (baseW * scale) / 2 + 10;
+      const halfH = (baseH * scale) / 2 + 8;
+      const cx = rect.left + rect.width / 2 + (clip.transform.x / 100) * rect.width;
+      const cy = rect.top + rect.height / 2 + (clip.transform.y / 100) * rect.height;
+      const dx = e.clientX - cx;
+      const dy = e.clientY - cy;
+      const rad = -((clip.transform.rotation || 0) * Math.PI) / 180;
+      const lx = dx * Math.cos(rad) - dy * Math.sin(rad);
+      const ly = dx * Math.sin(rad) + dy * Math.cos(rad);
+      return Math.abs(lx) <= halfW && Math.abs(ly) <= halfH;
+    };
+
+    const visibleOverlays = visible.filter((c) => c.type === 'text' || c.type === 'caption' || c.type === 'sticker');
+    let target: TimelineClip | undefined = visibleOverlays.find(isPointInsideClip);
+
+    if (target) {
+      if (target.id !== st.selectedClipId) {
+        setSelectedClipId(target.id);
+      }
+      if (target.type === 'text' || target.type === 'caption') {
+        st.setInspectorTab('text');
+      }
+      startTransformInteraction(e, target, 'move');
+      return;
+    }
+
+    // Fallback: prefer already-selected visual clip if visible at playhead; otherwise topmost visible visual clip
+    target = st.selectedClipId ? visible.find((c) => c.id === st.selectedClipId) : undefined;
     if (!target) {
-      const hiddenTracks = new Set(st.tracks.filter((tr) => tr.hidden).map((tr) => tr.id));
-      const trackOrder = new Map(st.tracks.map((tr, idx) => [tr.id, idx]));
-      const visible = st.clips
-        .filter(
-          (c) =>
-            !c.disabled &&
-            c.type !== 'audio' &&
-            !hiddenTracks.has(c.trackId) &&
-            t >= c.startTime - 0.05 &&
-            t <= c.startTime + c.duration + 0.05
-        )
-        .sort((a, b) => (trackOrder.get(a.trackId) ?? 99) - (trackOrder.get(b.trackId) ?? 99));
       target = visible[0];
       if (target) {
         setSelectedClipId(target.id);
