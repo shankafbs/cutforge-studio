@@ -42,10 +42,14 @@ export const TopBar: React.FC = () => {
   const notify = useEditorStore((s) => s.notify);
 
   const [startupPref, setStartupPref] = useState<StartupBehavior>('ask');
+  const [appVersion, setAppVersion] = useState<string>('1.6.1');
 
   useEffect(() => {
     window.cutforge?.getPreferences?.().then((p) => {
       if (p?.startupBehavior) setStartupPref(p.startupBehavior);
+    }).catch(() => {});
+    window.cutforge?.getAppInfo?.().then((info) => {
+      if (info?.version) setAppVersion(info.version);
     }).catch(() => {});
   }, []);
 
@@ -147,6 +151,23 @@ export const TopBar: React.FC = () => {
           <span style={{ fontWeight: 800, fontSize: 13, letterSpacing: '-0.2px' }}>CutForge</span>
           <span className="badge-free-pro">
             <Sparkles size={9} /> FREE PRO
+          </span>
+          <span
+            title={`CutForge Studio v${appVersion}`}
+            style={{
+              fontSize: 9.5,
+              fontWeight: 700,
+              fontFamily: 'monospace',
+              color: '#9aa6bc',
+              padding: '1px 5px',
+              borderRadius: 4,
+              background: 'rgba(255,255,255,0.06)',
+              border: '1px solid rgba(255,255,255,0.09)',
+              letterSpacing: '0.2px',
+              lineHeight: '13px',
+            }}
+          >
+            v{appVersion}
           </span>
         </div>
 

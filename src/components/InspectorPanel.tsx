@@ -9,6 +9,7 @@ import {
   FlipVertical2,
   FolderUp,
   Gauge,
+  Keyboard,
   Layers,
   Music,
   Palette,
@@ -355,11 +356,60 @@ export const InspectorPanel: React.FC = () => {
         {!clip ? (
           <>
             <CanvasBackgroundCard />
-            <div style={{ textAlign: 'center', color: '#6e7787', marginTop: 26, padding: '0 12px' }}>
-              <Sliders size={24} style={{ margin: '0 auto 8px', opacity: 0.45 }} />
+            <div style={{ textAlign: 'center', color: '#6e7787', marginTop: 14, padding: '0 10px' }}>
+              <Sliders size={22} style={{ margin: '0 auto 6px', opacity: 0.45 }} />
               <div style={{ fontWeight: 600, color: '#9aa2b1', marginBottom: 4 }}>Özellik Denetçisi</div>
-              <div style={{ fontSize: 11, lineHeight: 1.5 }}>
-                Dönüştürme, anahtar kare (keyframe), maske, geçiş, hız, ses, metin animasyonu ve renk ayarları için zaman çizelgesinden bir klip seçin.
+              <div style={{ fontSize: 11, lineHeight: 1.45 }}>
+                Dönüştürme, anahtar kare (keyframe), kırpma, maske, geçiş, hız, ses, metin animasyonu ve renk/LUT ayarları için zaman çizelgesinden bir klip seçin.
+              </div>
+            </div>
+
+            {/* Compact Keyboard Shortcuts Card */}
+            <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 7, marginTop: 4 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: 11, color: '#c4ccda' }}>
+                <Keyboard size={13} color="#00d4e5" />
+                <span>Klavye Kısayolları</span>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                {[
+                  { key: 'Space', label: 'Oynat / Duraklat' },
+                  { key: 'Ctrl + B', label: 'Klibi İmleçten Böl' },
+                  { key: 'Q / W', label: 'Sol / Sağ Kırp' },
+                  { key: 'Ctrl + Z / Y', label: 'Geri Al / Yinele' },
+                  { key: 'Shift + M', label: 'Sahne İşareti Ekle' },
+                  { key: '← / →', label: 'Kare Kare İlerle' },
+                  { key: 'Ctrl + S', label: 'Projeyi Kaydet' },
+                  { key: 'Delete', label: 'Seçili Klibi Sil' },
+                ].map((item) => (
+                  <div
+                    key={item.key}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                      fontSize: 10.5,
+                      color: '#8f99ab',
+                    }}
+                  >
+                    <span>{item.label}</span>
+                    <kbd
+                      style={{
+                        fontFamily: 'monospace',
+                        fontSize: 9.5,
+                        fontWeight: 700,
+                        color: '#d4dce8',
+                        background: '#11141a',
+                        border: '1px solid #2b3242',
+                        borderRadius: 4,
+                        padding: '1px 5px',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {item.key}
+                    </kbd>
+                  </div>
+                ))}
               </div>
             </div>
           </>

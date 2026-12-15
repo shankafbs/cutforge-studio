@@ -51,13 +51,19 @@ body,
   background: #434b5e;
 }
 
-/* Hide redundant tiny native horizontal bar on timeline tracks (replaced by dedicated bottom navigator bar) */
+/* Hide redundant native horizontal scrollbar on timeline tracks (replaced by dedicated bottom navigator bar).
+   Do NOT set `scrollbar-width: thin` here — in Chromium 121+ / Electron 36 it overrides `::-webkit-scrollbar` and reveals the native gray bar! */
+.timeline-scroll-container::-webkit-scrollbar {
+  width: 6px;
+  height: 0px;
+}
 .timeline-scroll-container::-webkit-scrollbar:horizontal {
-  height: 0;
+  height: 0px;
   display: none;
 }
-.timeline-scroll-container {
-  scrollbar-width: thin;
+.timeline-scroll-container::-webkit-scrollbar-corner {
+  display: none;
+  background: transparent;
 }
 
 /* Range inputs styled like CapCut */

@@ -40,7 +40,7 @@ import { SFX_LIBRARY, synthesizeSfxWav } from '../utils/sfxEngine';
 import { TimelineClip } from '../types/editor';
 import { ContextMenuState, TimelineContextMenu } from './TimelineContextMenu';
 
-const TRACK_HEADER_W = 168;
+const TRACK_HEADER_W = 188;
 const RULER_H = 28;
 
 const CLIP_COLORS: Record<TimelineClip['type'], { bg: string; border: string; header: string }> = {
@@ -1376,6 +1376,7 @@ export const Timeline: React.FC = () => {
                 }}
               >
                 <span
+                  title={track.name}
                   style={{
                     fontSize: 11,
                     fontWeight: 600,

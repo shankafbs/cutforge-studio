@@ -252,7 +252,7 @@ interface EditorState {
 
 const DEFAULT_TRACKS: TimelineTrack[] = [
   { id: 'track_text_1', name: 'Metin / Altyazı', type: 'text', muted: false, hidden: false, locked: false, height: 44 },
-  { id: 'track_video_2', name: 'Katman Video', type: 'video', muted: false, hidden: false, locked: false, height: 66 },
+  { id: 'track_video_2', name: 'Üst Video', type: 'video', muted: false, hidden: false, locked: false, height: 66 },
   { id: 'track_video_1', name: 'Ana Video', type: 'video', muted: false, hidden: false, locked: false, height: 74 },
   { id: 'track_audio_1', name: 'Ses / Müzik', type: 'audio', muted: false, hidden: false, locked: false, height: 52 },
 ];
