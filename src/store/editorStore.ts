@@ -3,6 +3,7 @@ import {
   AISettings,
   AspectRatioPreset,
   CanvasBackgroundMode,
+  ColorAdjustments,
   CustomFontItem,
   InspectorTab,
   KeyframeItem,
@@ -21,7 +22,9 @@ import {
   DEFAULT_MASK,
   DEFAULT_TEXT,
   DEFAULT_TRANSFORM,
+  EFFECT_PRESETS,
   MOTION_KEYFRAME_PRESETS,
+  SCENE_LOOK_PRESETS,
 } from '../utils/presets';
 import { clamp, createId } from '../utils/format';
 
@@ -224,6 +227,12 @@ interface EditorState {
   removeClipEffect: (clipId: string, effectId: string) => void;
   clearClipEffects: (clipId: string) => void;
   clearClipFilter: (clipId: string) => void;
+  applyScenePreset: (clipId: string, presetId: string) => void;
+  resetSceneLook: (clipId: string) => void;
+  applyColorMatchBatch: (
+    updates: Array<{ clipId: string; adjustments: Partial<ColorAdjustments> }>,
+    summaryMessage?: string
+  ) => void;
   addOrUpdateKeyframe: (clipId: string) => void;
   removeKeyframe: (clipId: string, keyframeId: string) => void;
   clearKeyframes: (clipId: string) => void;
@@ -2409,6 +2418,80 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       clips: s.clips.map((c) => (c.id === clipId ? { ...c, filterId: null } : c)),
     }));
     state.notify('Renk filtresi kaldırıldı.', 'info');
+  },
+
+  applyScenePreset: (clipId, presetId) => {
+    const state = get();
+    const clip = state.clips.find((c) => c.id === clipId);
+    const preset = SCENE_LOOK_PRESETS.find((p) => p.id === presetId);
+    if (!clip || !preset) return;
+    if (clip.type !== 'video' && clip.type !== 'image') {
+      state.notify('Hazır sahne efektleri yalnızca video veya görsel kliplere uygulanabilir.', 'info');
+      return;
+    }
+    state.pushHistory();
+    const mappedEffects = preset.effectIds.map((efId) => {
+      const meta = EFFECT_PRESETS.find((e) => e.id === efId);
+      return { id: efId, name: meta?.name || efId, intensity: 75 };
+    });
+    set((s) => ({
+      clips: s.clips.map((c) =>
+        c.id === clipId
+          ? {
+              ...c,
+              filterId: preset.filterId === 'none' ? null : preset.filterId,
+              adjustments: { ...DEFAULT_ADJUSTMENTS, ...preset.adjustments },
+              effects: mappedEffects,
+            }
+          : c
+      ),
+    }));
+    state.notify(`"${preset.name}" sahne efekti tek tıkla uygulandı! (Ctrl+Z ile geri alabilirsiniz)`, 'success');
+  },
+
+  resetSceneLook: (clipId) => {
+    const state = get();
+    const clip = state.clips.find((c) => c.id === clipId);
+    if (!clip) return;
+    state.pushHistory();
+    set((s) => ({
+      clips: s.clips.map((c) =>
+        c.id === clipId
+          ? {
+              ...c,
+              filterId: null,
+              adjustments: { ...DEFAULT_ADJUSTMENTS },
+              effects: [],
+              lut: null,
+            }
+          : c
+      ),
+    }));
+    state.notify('Sahne efektleri ve renk ayarları sıfırlandı.', 'info');
+  },
+
+  applyColorMatchBatch: (updates, summaryMessage) => {
+    if (!updates || updates.length === 0) return;
+    const state = get();
+    const map = new Map(updates.map((u) => [u.clipId, u.adjustments]));
+    state.pushHistory();
+    set((s) => ({
+      clips: s.clips.map((c) => {
+        const nextAdj = map.get(c.id);
+        if (!nextAdj) return c;
+        return {
+          ...c,
+          adjustments: {
+            ...c.adjustments,
+            ...nextAdj,
+          },
+        };
+      }),
+    }));
+    state.notify(
+      summaryMessage || `${updates.length} sahnenin renk farkı otomatik olarak eşitlendi!`,
+      'success'
+    );
   },
 
   addOrUpdateKeyframe: (clipId) => {

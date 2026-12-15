@@ -453,32 +453,63 @@ export const VideoPreview: React.FC = () => {
           let transRot = 0;
           let transBlur = 0;
           let flashOverlay: { color: string; alpha: number } | null = null;
-          let wipeClip: { dir: 'left' | 'right'; ratio: number } | null = null;
+          let wipeClip: { dir: 'left' | 'right' | 'up' | 'iris'; ratio: number } | null = null;
 
           // True A->B Seam Transition Rendering (no black gap!)
           if (seamRole && seamProgress !== undefined && seamId) {
             const p = seamProgress;
             const ease = p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;
 
-            if (seamId === 'dip_black' || seamId === 'flash_white') {
-              const color = seamId === 'dip_black' ? '#000000' : '#ffffff';
+            if (
+              seamId === 'dip_black' ||
+              seamId === 'flash_white' ||
+              seamId === 'flashback_white' ||
+              seamId === 'film_burn' ||
+              seamId === 'camera_shutter'
+            ) {
+              const color =
+                seamId === 'dip_black' || seamId === 'camera_shutter'
+                  ? '#000000'
+                  : seamId === 'film_burn'
+                  ? '#ff7a18'
+                  : seamId === 'flashback_white'
+                  ? '#fff8eb'
+                  : '#ffffff';
               if (seamRole === 'outgoing') {
                 if (p >= 0.5) continue;
-                flashOverlay = { color, alpha: p * 2 };
+                const intensity = seamId === 'camera_shutter' ? Math.pow(p * 2, 0.55) : p * 2;
+                if (seamId === 'flashback_white') transBlur += p * 26;
+                if (seamId === 'camera_shutter') transScale *= 1 + p * 0.14;
+                flashOverlay = { color, alpha: Math.min(1, intensity) };
               } else {
                 if (p < 0.5) continue;
-                flashOverlay = { color, alpha: (1 - p) * 2 };
+                const intensity = seamId === 'camera_shutter' ? Math.pow((1 - p) * 2, 0.55) : (1 - p) * 2;
+                if (seamId === 'flashback_white') transBlur += (1 - p) * 26;
+                if (seamId === 'camera_shutter') transScale *= 1 + (1 - p) * 0.14;
+                flashOverlay = { color, alpha: Math.min(1, intensity) };
               }
             } else if (seamRole === 'outgoing') {
               switch (seamId) {
                 case 'blur':
                   transBlur += ease * 22;
                   break;
+                case 'dream_dissolve':
+                  transBlur += ease * 14;
+                  transScale *= 1 + ease * 0.08;
+                  break;
                 case 'slide_left':
                   transDx -= ease * previewWidth;
                   break;
                 case 'slide_right':
                   transDx += ease * previewWidth;
+                  break;
+                case 'whip_left':
+                  transDx -= ease * previewWidth;
+                  transBlur += Math.sin(p * Math.PI) * 26;
+                  break;
+                case 'whip_right':
+                  transDx += ease * previewWidth;
+                  transBlur += Math.sin(p * Math.PI) * 26;
                   break;
                 case 'slide_up':
                   transDy -= ease * previewHeight;
@@ -490,13 +521,20 @@ export const VideoPreview: React.FC = () => {
                   transScale *= 1 + ease * 0.45;
                   transBlur += ease * 8;
                   break;
+                case 'zoom_blur':
+                  transScale *= 1 + ease * 0.65;
+                  transBlur += Math.sin(p * Math.PI) * 24;
+                  break;
                 case 'zoom_out':
                   transScale *= 1 - ease * 0.35;
+                  break;
+                case 'glitch_cut':
+                  transDx += Math.sin(p * 48) * 24 * (1 - Math.abs(p - 0.5) * 2);
                   break;
                 case 'spin':
                   transRot -= ease * 90;
                   break;
-                // fade / dissolve / wipe_left / wipe_right: Clip A stays opaque underneath!
+                // fade / dissolve / wipe_left / wipe_right / wipe_up / iris_circle: Clip A stays opaque underneath!
               }
             } else {
               // incoming Clip B composited directly over Clip A
@@ -509,11 +547,25 @@ export const VideoPreview: React.FC = () => {
                   transBlur += (1 - ease) * 22;
                   transAlpha *= ease;
                   break;
+                case 'dream_dissolve':
+                  transBlur += (1 - ease) * 16;
+                  transScale *= 1.08 - 0.08 * ease;
+                  transAlpha *= ease;
+                  flashOverlay = { color: '#fff5e6', alpha: Math.sin(p * Math.PI) * 0.32 };
+                  break;
                 case 'slide_left':
                   transDx += (1 - ease) * previewWidth;
                   break;
                 case 'slide_right':
                   transDx -= (1 - ease) * previewWidth;
+                  break;
+                case 'whip_left':
+                  transDx += (1 - ease) * previewWidth;
+                  transBlur += Math.sin(p * Math.PI) * 26;
+                  break;
+                case 'whip_right':
+                  transDx -= (1 - ease) * previewWidth;
+                  transBlur += Math.sin(p * Math.PI) * 26;
                   break;
                 case 'slide_up':
                   transDy += (1 - ease) * previewHeight;
@@ -525,15 +577,31 @@ export const VideoPreview: React.FC = () => {
                   transScale *= 0.65 + 0.35 * ease;
                   transAlpha *= ease;
                   break;
+                case 'zoom_blur':
+                  transScale *= 0.55 + 0.45 * ease;
+                  transBlur += Math.sin(p * Math.PI) * 24;
+                  transAlpha *= ease;
+                  break;
                 case 'zoom_out':
                   transScale *= 1.45 - 0.45 * ease;
                   transAlpha *= ease;
+                  break;
+                case 'glitch_cut':
+                  transDx += Math.cos(p * 55) * 22 * (1 - ease);
+                  transAlpha *= ease;
+                  flashOverlay = { color: p < 0.5 ? '#00f5d4' : '#ff006e', alpha: Math.sin(p * Math.PI) * 0.28 };
                   break;
                 case 'wipe_left':
                   wipeClip = { dir: 'left', ratio: ease };
                   break;
                 case 'wipe_right':
                   wipeClip = { dir: 'right', ratio: ease };
+                  break;
+                case 'wipe_up':
+                  wipeClip = { dir: 'up', ratio: ease };
+                  break;
+                case 'iris_circle':
+                  wipeClip = { dir: 'iris', ratio: ease };
                   break;
                 case 'spin':
                   transRot += (1 - ease) * 90;
@@ -555,20 +623,33 @@ export const VideoPreview: React.FC = () => {
                   transAlpha *= ease;
                   break;
                 case 'dip_black':
+                case 'camera_shutter':
                   flashOverlay = { color: '#000000', alpha: 1 - ease };
                   break;
                 case 'flash_white':
                   flashOverlay = { color: '#ffffff', alpha: 1 - ease };
                   break;
+                case 'flashback_white':
+                  flashOverlay = { color: '#fff8eb', alpha: 1 - ease };
+                  transBlur += (1 - ease) * 18;
+                  break;
+                case 'film_burn':
+                  flashOverlay = { color: '#ff7a18', alpha: (1 - ease) * 0.9 };
+                  break;
                 case 'blur':
+                case 'dream_dissolve':
                   transBlur += (1 - ease) * 18;
                   transAlpha *= ease;
                   break;
                 case 'slide_left':
+                case 'whip_left':
                   transDx += (1 - ease) * previewWidth;
+                  if (clip.transitionIn.id === 'whip_left') transBlur += (1 - ease) * 20;
                   break;
                 case 'slide_right':
+                case 'whip_right':
                   transDx -= (1 - ease) * previewWidth;
+                  if (clip.transitionIn.id === 'whip_right') transBlur += (1 - ease) * 20;
                   break;
                 case 'slide_up':
                   transDy += (1 - ease) * previewHeight;
@@ -577,11 +658,17 @@ export const VideoPreview: React.FC = () => {
                   transDy -= (1 - ease) * previewHeight;
                   break;
                 case 'zoom_in':
+                case 'zoom_blur':
                   transScale *= 0.6 + 0.4 * ease;
+                  if (clip.transitionIn.id === 'zoom_blur') transBlur += (1 - ease) * 20;
                   transAlpha *= ease;
                   break;
                 case 'zoom_out':
                   transScale *= 1.4 - 0.4 * ease;
+                  transAlpha *= ease;
+                  break;
+                case 'glitch_cut':
+                  transDx += Math.sin(p * 42) * 18 * (1 - ease);
                   transAlpha *= ease;
                   break;
                 case 'wipe_left':
@@ -589,6 +676,12 @@ export const VideoPreview: React.FC = () => {
                   break;
                 case 'wipe_right':
                   wipeClip = { dir: 'right', ratio: ease };
+                  break;
+                case 'wipe_up':
+                  wipeClip = { dir: 'up', ratio: ease };
+                  break;
+                case 'iris_circle':
+                  wipeClip = { dir: 'iris', ratio: ease };
                   break;
                 case 'spin':
                   transRot += (1 - ease) * 180;
@@ -610,20 +703,33 @@ export const VideoPreview: React.FC = () => {
                   transAlpha *= ease;
                   break;
                 case 'dip_black':
+                case 'camera_shutter':
                   flashOverlay = { color: '#000000', alpha: 1 - ease };
                   break;
                 case 'flash_white':
                   flashOverlay = { color: '#ffffff', alpha: 1 - ease };
                   break;
+                case 'flashback_white':
+                  flashOverlay = { color: '#fff8eb', alpha: 1 - ease };
+                  transBlur += (1 - ease) * 18;
+                  break;
+                case 'film_burn':
+                  flashOverlay = { color: '#ff7a18', alpha: (1 - ease) * 0.9 };
+                  break;
                 case 'blur':
+                case 'dream_dissolve':
                   transBlur += (1 - ease) * 18;
                   transAlpha *= ease;
                   break;
                 case 'slide_left':
+                case 'whip_left':
                   transDx -= (1 - ease) * previewWidth;
+                  if (clip.transitionOut.id === 'whip_left') transBlur += (1 - ease) * 20;
                   break;
                 case 'slide_right':
+                case 'whip_right':
                   transDx += (1 - ease) * previewWidth;
+                  if (clip.transitionOut.id === 'whip_right') transBlur += (1 - ease) * 20;
                   break;
                 case 'slide_up':
                   transDy -= (1 - ease) * previewHeight;
@@ -632,11 +738,17 @@ export const VideoPreview: React.FC = () => {
                   transDy += (1 - ease) * previewHeight;
                   break;
                 case 'zoom_in':
+                case 'zoom_blur':
                   transScale *= 1 + (1 - ease) * 0.4;
+                  if (clip.transitionOut.id === 'zoom_blur') transBlur += (1 - ease) * 20;
                   transAlpha *= ease;
                   break;
                 case 'zoom_out':
                   transScale *= 0.6 + 0.4 * ease;
+                  transAlpha *= ease;
+                  break;
+                case 'glitch_cut':
+                  transDx += Math.sin(p * 42) * 18 * (1 - ease);
                   transAlpha *= ease;
                   break;
                 case 'wipe_left':
@@ -644,6 +756,12 @@ export const VideoPreview: React.FC = () => {
                   break;
                 case 'wipe_right':
                   wipeClip = { dir: 'right', ratio: ease };
+                  break;
+                case 'wipe_up':
+                  wipeClip = { dir: 'up', ratio: ease };
+                  break;
+                case 'iris_circle':
+                  wipeClip = { dir: 'iris', ratio: ease };
                   break;
                 case 'spin':
                   transRot -= (1 - ease) * 180;
@@ -663,6 +781,12 @@ export const VideoPreview: React.FC = () => {
           const hasFilmGrain = clip.effects.some((e) => e.id === 'film_grain');
           const hasFlash = clip.effects.some((e) => e.id === 'flash');
           const hasBloom = clip.effects.some((e) => e.id === 'bloom');
+          const hasDreamHaze = clip.effects.some((e) => e.id === 'dream_haze');
+          const hasOldFilmScratch = clip.effects.some((e) => e.id === 'old_film_scratch');
+          const hasLightLeak = clip.effects.some((e) => e.id === 'light_leak');
+          const hasCinemaBars = clip.effects.some((e) => e.id === 'cinema_bars');
+          const hasEdgeBlur = clip.effects.some((e) => e.id === 'edge_blur_focus');
+          const hasHeartbeat = clip.effects.some((e) => e.id === 'heartbeat_pulse');
           const hasChromatic = clip.effects.some((e) => e.id === 'chromatic');
           const hasVignetteDark = clip.effects.some((e) => e.id === 'vignette_dark');
           const hasPixelate = clip.effects.some((e) => e.id === 'pixelate');
@@ -673,6 +797,10 @@ export const VideoPreview: React.FC = () => {
           }
           if (hasPulse) {
             effScale = 1 + Math.sin(time * 8) * 0.05;
+          }
+          if (hasHeartbeat) {
+            const hb = Math.pow(Math.max(0, Math.sin(time * 4.2)), 8);
+            effScale *= 1 + hb * 0.035;
           }
 
           // Resolve visual drawable for video/image
@@ -729,9 +857,15 @@ export const VideoPreview: React.FC = () => {
             ctx.beginPath();
             if (wipeClip.dir === 'left') {
               ctx.rect(0, 0, previewWidth * wipeClip.ratio, previewHeight);
-            } else {
+            } else if (wipeClip.dir === 'right') {
               const w = previewWidth * wipeClip.ratio;
               ctx.rect(previewWidth - w, 0, w, previewHeight);
+            } else if (wipeClip.dir === 'up') {
+              const h = previewHeight * wipeClip.ratio;
+              ctx.rect(0, previewHeight - h, previewWidth, h);
+            } else if (wipeClip.dir === 'iris') {
+              const maxR = Math.hypot(previewWidth, previewHeight) * 0.54;
+              ctx.arc(previewWidth / 2, previewHeight / 2, Math.max(1, maxR * wipeClip.ratio), 0, Math.PI * 2);
             }
             ctx.clip();
           }
@@ -915,6 +1049,64 @@ export const VideoPreview: React.FC = () => {
               ctx.fillRect(-drawW / 2, -drawH / 2, drawW, drawH);
               ctx.restore();
             }
+            if (hasDreamHaze) {
+              ctx.save();
+              ctx.globalCompositeOperation = 'screen';
+              const halo = ctx.createRadialGradient(0, 0, drawW * 0.16, 0, 0, drawW * 0.68);
+              halo.addColorStop(0, 'rgba(255, 240, 250, 0.08)');
+              halo.addColorStop(0.65, 'rgba(240, 224, 255, 0.16)');
+              halo.addColorStop(1, 'rgba(255, 248, 240, 0.34)');
+              ctx.fillStyle = halo;
+              ctx.fillRect(-drawW / 2, -drawH / 2, drawW, drawH);
+              ctx.restore();
+            }
+            if (hasLightLeak) {
+              ctx.save();
+              ctx.globalCompositeOperation = 'screen';
+              const sweepX = Math.sin(time * 1.1) * drawW * 0.25;
+              const leak = ctx.createRadialGradient(-drawW * 0.36 + sweepX, -drawH * 0.15, drawW * 0.04, -drawW * 0.25 + sweepX, 0, drawW * 0.65);
+              leak.addColorStop(0, 'rgba(255, 168, 60, 0.42)');
+              leak.addColorStop(0.45, 'rgba(255, 92, 48, 0.2)');
+              leak.addColorStop(1, 'rgba(255, 80, 0, 0)');
+              ctx.fillStyle = leak;
+              ctx.fillRect(-drawW / 2, -drawH / 2, drawW, drawH);
+              ctx.restore();
+            }
+            if (hasOldFilmScratch) {
+              ctx.save();
+              const frameTick = Math.floor(time * 18);
+              // Subtle old projector flicker
+              const flicker = ((Math.sin(frameTick * 19.3) + 1) * 0.5) * 0.08;
+              ctx.fillStyle = `rgba(255, 232, 190, ${flicker.toFixed(3)})`;
+              ctx.fillRect(-drawW / 2, -drawH / 2, drawW, drawH);
+              // Vertical film scratches & dust flecks
+              ctx.strokeStyle = 'rgba(255, 244, 220, 0.28)';
+              ctx.lineWidth = 1;
+              for (let s = 0; s < 3; s++) {
+                const sx = ((((Math.sin(frameTick * 7.1 + s * 41.7) * 43758.5) % 1) + 1) % 1 - 0.5) * drawW;
+                ctx.beginPath();
+                ctx.moveTo(sx, -drawH / 2);
+                ctx.lineTo(sx + Math.sin(s + frameTick) * 2, drawH / 2);
+                ctx.stroke();
+              }
+              ctx.fillStyle = 'rgba(30, 22, 14, 0.35)';
+              for (let d = 0; d < 8; d++) {
+                const dx = ((((Math.sin(frameTick * 13.7 + d * 29.1) * 19283.5) % 1) + 1) % 1 - 0.5) * drawW;
+                const dy = ((((Math.sin(frameTick * 23.3 + d * 17.9) * 19283.5) % 1) + 1) % 1 - 0.5) * drawH;
+                ctx.fillRect(dx, dy, 2.5, 2.5);
+              }
+              ctx.restore();
+            }
+            if (hasEdgeBlur) {
+              ctx.save();
+              const edgeGrad = ctx.createRadialGradient(0, 0, drawW * 0.24, 0, 0, drawW * 0.68);
+              edgeGrad.addColorStop(0, 'rgba(255,255,255,0)');
+              edgeGrad.addColorStop(0.75, 'rgba(220,210,195,0.12)');
+              edgeGrad.addColorStop(1, 'rgba(18,16,22,0.42)');
+              ctx.fillStyle = edgeGrad;
+              ctx.fillRect(-drawW / 2, -drawH / 2, drawW, drawH);
+              ctx.restore();
+            }
             if (hasFilmGrain || (clip.adjustments.grain || 0) > 0) {
               const gAmt = Math.max(hasFilmGrain ? 0.35 : 0, (clip.adjustments.grain || 0) / 100);
               ctx.save();
@@ -928,13 +1120,22 @@ export const VideoPreview: React.FC = () => {
               }
               ctx.restore();
             }
-            if (clip.adjustments.vignette > 0 || hasVignetteDark) {
-              const vig = Math.max(clip.adjustments.vignette / 100, hasVignetteDark ? 0.82 : 0);
+            if (clip.adjustments.vignette > 0 || hasVignetteDark || hasHeartbeat) {
+              const hbExtra = hasHeartbeat ? Math.pow(Math.max(0, Math.sin(time * 4.2)), 6) * 0.35 : 0;
+              const vig = Math.min(1, Math.max(clip.adjustments.vignette / 100, hasVignetteDark ? 0.82 : 0, hasHeartbeat ? 0.65 + hbExtra : 0));
               const grad = ctx.createRadialGradient(0, 0, drawW * 0.2, 0, 0, drawW * 0.7);
               grad.addColorStop(0, 'rgba(0,0,0,0)');
               grad.addColorStop(1, `rgba(0,0,0,${(vig * 0.9).toFixed(2)})`);
               ctx.fillStyle = grad;
               ctx.fillRect(-drawW / 2, -drawH / 2, drawW, drawH);
+            }
+            if (hasCinemaBars) {
+              ctx.save();
+              const barH = drawH * 0.12;
+              ctx.fillStyle = '#000000';
+              ctx.fillRect(-drawW / 2, -drawH / 2, drawW, barH);
+              ctx.fillRect(-drawW / 2, drawH / 2 - barH, drawW, barH);
+              ctx.restore();
             }
             ctx.restore();
           } else if ((clip.type === 'text' || clip.type === 'caption' || clip.type === 'sticker') && clip.text) {

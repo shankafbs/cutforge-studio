@@ -5,6 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { app } from 'electron';
 import { SFX_LIBRARY, synthesizeSfxWav } from '../src/utils/sfxEngine';
+import { analyzePixelBufferColorStats, ClipColorStats } from '../src/utils/colorMatch';
 import { buildLocalMediaUrl } from './mediaServer';
 
 let activeExportProcess: ChildProcess | null = null;
@@ -20,6 +21,16 @@ const FFMPEG_FILTER_MAP: Record<string, string> = {
   cold_arctic: 'eq=saturation=0.85:contrast=1.15,colorbalance=rs=-0.08:bs=0.12',
   matte_fade: 'eq=contrast=0.88:brightness=0.08:saturation=0.9',
   hdr_punch: 'eq=contrast=1.3:saturation=1.32:brightness=0.02,unsharp=5:5:1.0:5:5:0.0',
+  flashback_sepia: 'colorchannelmixer=.393:.769:.189:0:.349:.686:.168:0:.272:.534:.131,eq=contrast=0.92:brightness=0.06:saturation=0.72',
+  dream_pastel: 'eq=brightness=0.09:contrast=0.88:saturation=1.15,colorbalance=rs=0.08:gs=-0.03:bs=0.1',
+  old_cinema_1960: 'colorchannelmixer=.393:.769:.189:0:.349:.686:.168:0:.272:.534:.131,eq=contrast=1.14:brightness=-0.04:saturation=0.65',
+  modern_4k_clean: 'eq=contrast=1.14:saturation=1.18:brightness=0.03,unsharp=5:5:0.75:5:5:0.0',
+  future_scifi: 'eq=contrast=1.22:saturation=0.92:brightness=0.02,colorbalance=rs=-0.1:gs=0.04:bs=0.14',
+  thriller_green: 'eq=contrast=1.26:saturation=0.82:brightness=-0.06,colorbalance=rs=-0.09:gs=0.11:bs=-0.04',
+  blockbuster_action: 'eq=contrast=1.28:saturation=1.26:brightness=-0.02,colorbalance=rs=0.09:gs=-0.02:bs=-0.08,unsharp=5:5:0.8:5:5:0.0',
+  golden_memory: 'eq=saturation=1.25:brightness=0.04:contrast=1.05,colorbalance=rs=0.14:gs=0.06:bs=-0.12',
+  kodak_portra: 'eq=contrast=1.06:saturation=1.12:brightness=0.03,colorbalance=rs=0.05:gs=0.02:bs=-0.04',
+  moody_dark: 'eq=brightness=-0.11:contrast=1.28:saturation=0.76,colorbalance=rs=-0.04:bs=0.06',
 };
 
 export function resolveBinary(name: 'ffmpeg' | 'ffprobe'): string {
@@ -503,6 +514,84 @@ export async function generateWindowsTTS(text: string, voice: string, rate = 0) 
   }
 
   return probeMediaFile(wavPath);
+}
+
+/**
+ * Samples up to 5 evenly spaced 96x54 RGB24 frames from a video/image clip using FFmpeg
+ * and computes exact Rec.709 luminance, contrast, saturation, warmth, and tint statistics
+ * for Automatic Scene Color Matching.
+ */
+export async function analyzeClipColorStats(req: {
+  filePath: string;
+  sourceStart?: number;
+  duration?: number;
+  isImage?: boolean;
+}): Promise<ClipColorStats> {
+  const filePath = req?.filePath;
+  if (!filePath || !fs.existsSync(filePath)) {
+    throw new Error('Renk analizi için medya dosyası bulunamadı.');
+  }
+  const ffmpeg = resolveBinary('ffmpeg');
+  const isImage =
+    Boolean(req.isImage) || /\.(png|jpe?g|webp|bmp|gif)$/i.test(path.extname(filePath));
+  const startSec = Math.max(0, Number(req.sourceStart || 0));
+  const durSec = Math.max(0.25, Number(req.duration || 4));
+
+  const args: string[] = ['-hide_banner', '-loglevel', 'error'];
+  if (isImage) {
+    args.push('-i', filePath, '-frames:v', '1', '-vf', 'scale=96:54:flags=area');
+  } else {
+    const sampleFps = Math.max(0.2, Math.min(2, 4.5 / durSec));
+    args.push(
+      '-ss',
+      startSec.toFixed(3),
+      '-t',
+      Math.min(18, durSec).toFixed(3),
+      '-i',
+      filePath,
+      '-vf',
+      `fps=${sampleFps.toFixed(3)},scale=96:54:flags=area`,
+      '-frames:v',
+      '5'
+    );
+  }
+  args.push('-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1');
+
+  const rawBuf = await new Promise<Buffer>((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let errText = '';
+    const proc = spawn(ffmpeg, args, { windowsHide: true });
+    const timer = setTimeout(() => {
+      try {
+        proc.kill('SIGKILL');
+      } catch {
+        // ignore
+      }
+      reject(new Error('Renk analizi zaman aşımına uğradı.'));
+    }, 15000);
+
+    proc.stdout.on('data', (d: Buffer) => chunks.push(d));
+    proc.stderr.on('data', (d: Buffer) => {
+      errText += d.toString();
+    });
+    proc.on('error', (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    proc.on('close', (code) => {
+      clearTimeout(timer);
+      const out = Buffer.concat(chunks);
+      if (out.length >= 96 * 54 * 3) {
+        resolve(out);
+      } else if (code !== 0) {
+        reject(new Error(`FFmpeg renk analizi başarısız: ${errText.slice(-200)}`));
+      } else {
+        resolve(out);
+      }
+    });
+  });
+
+  return analyzePixelBufferColorStats(new Uint8Array(rawBuf.buffer, rawBuf.byteOffset, rawBuf.byteLength), 3);
 }
 
 export interface HardwareEncoderInfo {
@@ -1038,7 +1127,12 @@ export function exportProjectWithFfmpeg(
       0.08,
       Math.min(Number(seamTr.duration || 0.7) / 2, a.clip.duration * 0.45, b.clip.duration * 0.45)
     );
-    const isDip = seamTr.id === 'dip_black' || seamTr.id === 'flash_white';
+    const isDip =
+      seamTr.id === 'dip_black' ||
+      seamTr.id === 'flash_white' ||
+      seamTr.id === 'flashback_white' ||
+      seamTr.id === 'film_burn' ||
+      seamTr.id === 'camera_shutter';
     const meta: SeamExportMeta = { id: seamTr.id, halfD, cutT: b.clip.startTime, isDip };
     seamOutMap.set(a.clip.id, meta);
     seamInMap.set(b.clip.id, meta);
@@ -1129,9 +1223,17 @@ export function exportProjectWithFfmpeg(
       chain.push(`eq=brightness=${br.toFixed(2)}:contrast=${ct.toFixed(2)}:saturation=${sat.toFixed(2)}`);
     }
     if ((adj.temperature && Math.abs(adj.temperature) > 1) || (adj.tint && Math.abs(adj.tint) > 1)) {
-      const temp = Math.max(-1, Math.min(1, (adj.temperature || 0) / 100)) * 0.22;
-      const tintVal = Math.max(-1, Math.min(1, (adj.tint || 0) / 100)) * 0.2;
-      chain.push(`colorbalance=rs=${temp.toFixed(3)}:gs=${(-tintVal).toFixed(3)}:bs=${(-temp).toFixed(3)}`);
+      const temp = Math.max(-1, Math.min(1, (adj.temperature || 0) / 100)) * 0.28;
+      const tintVal = Math.max(-1, Math.min(1, (adj.tint || 0) / 100)) * 0.24;
+      const ts = (temp * 0.7).toFixed(3);
+      const tm = temp.toFixed(3);
+      const th = (temp * 0.85).toFixed(3);
+      const gs = (-tintVal * 0.7).toFixed(3);
+      const gm = (-tintVal).toFixed(3);
+      const gh = (-tintVal * 0.85).toFixed(3);
+      chain.push(
+        `colorbalance=rs=${ts}:rm=${tm}:rh=${th}:gs=${gs}:gm=${gm}:gh=${gh}:bs=${(-temp * 0.7).toFixed(3)}:bm=${(-temp).toFixed(3)}:bh=${(-temp * 0.85).toFixed(3)}`
+      );
     }
     if (adj.hue && Math.abs(adj.hue) > 0.5) {
       chain.push(`hue=h=${adj.hue}`);
@@ -1177,6 +1279,38 @@ export function exportProjectWithFfmpeg(
       chain.push(`noise=alls=${strength}:allf=t`);
     }
 
+    // Visual Effects Stack Parity (clip.effects -> FFmpeg filters)
+    const clipEffects: Array<{ id: string }> = Array.isArray(clip.effects) ? clip.effects : [];
+    const hasEf = (id: string) => clipEffects.some((e) => e.id === id);
+    if (hasEf('bloom') || hasEf('dream_haze')) {
+      chain.push('eq=brightness=0.05:contrast=0.93', 'gblur=sigma=0.85');
+    }
+    if (hasEf('light_leak')) {
+      chain.push('colorbalance=rs=0.14:gs=0.05:bs=-0.08');
+    }
+    if (hasEf('chromatic') || hasEf('vhs')) {
+      chain.push('chromashift=cbh=-4:crh=4');
+    }
+    if (hasEf('old_film_scratch')) {
+      chain.push('noise=alls=22:allf=t+u');
+    } else if ((hasEf('film_grain') || hasEf('vhs')) && !(adj.grain > 18)) {
+      chain.push('noise=alls=14:allf=t');
+    }
+    if ((hasEf('vignette_dark') || hasEf('heartbeat_pulse')) && !(adj.vignette > 55)) {
+      chain.push(`vignette=angle=${hasEf('heartbeat_pulse') ? '0.96' : '0.84'}`);
+    } else if (hasEf('edge_blur_focus') && !(adj.vignette > 30)) {
+      chain.push('vignette=angle=0.58');
+    }
+    if (hasEf('pixelate')) {
+      chain.push('scale=max(16\\,iw/12):max(16\\,ih/12):flags=neighbor', `scale=${sw}:${sh}:force_original_aspect_ratio=decrease:flags=neighbor`);
+    }
+    if (hasEf('cinema_bars')) {
+      chain.push(
+        'drawbox=x=0:y=0:w=iw:h=ih*0.12:color=black:t=fill',
+        'drawbox=x=0:y=ih*0.88:w=iw:h=ih*0.12:color=black:t=fill'
+      );
+    }
+
     // Optional Shape Masking (Letterbox 2.35:1, Split Horizontal/Vertical)
     if (clip.mask?.shape === 'letterbox') {
       chain.push('crop=iw:ih*0.76:0:ih*0.12');
@@ -1188,7 +1322,25 @@ export function exportProjectWithFfmpeg(
 
     const opacity = clip.transform?.opacity ?? 1;
     const hasRotation = Boolean(clip.transform?.rotation && Math.abs(clip.transform.rotation) > 0.1);
-    const alphaFadeIds = ['fade', 'dissolve', 'blur', 'zoom_in', 'zoom_out', 'spin'];
+    const alphaFadeIds = [
+      'fade',
+      'dissolve',
+      'blur',
+      'dream_dissolve',
+      'zoom_in',
+      'zoom_out',
+      'zoom_blur',
+      'spin',
+      'glitch_cut',
+      'iris_circle',
+    ];
+    const dipColorMap: Record<string, string> = {
+      flash_white: 'white',
+      flashback_white: '0xfff8eb',
+      dip_black: 'black',
+      camera_shutter: 'black',
+      film_burn: '0xff7a18',
+    };
     const needsSeamAlpha = Boolean(seamIn && alphaFadeIds.includes(seamIn.id));
     const needsEdgeInAlpha = Boolean(
       !seamIn && clip.transitionIn && clip.transitionIn.mode !== 'seam' && alphaFadeIds.includes(clip.transitionIn.id)
@@ -1229,39 +1381,32 @@ export function exportProjectWithFfmpeg(
 
     // True Seam IN vs Edge Transition IN
     if (seamIn) {
-      if (seamIn.id === 'flash_white') {
-        chain.push(`fade=t=in:st=0:d=${seamIn.halfD.toFixed(3)}:color=white`);
-      } else if (seamIn.id === 'dip_black') {
-        chain.push(`fade=t=in:st=0:d=${seamIn.halfD.toFixed(3)}:color=black`);
+      if (dipColorMap[seamIn.id]) {
+        chain.push(`fade=t=in:st=0:d=${seamIn.halfD.toFixed(3)}:color=${dipColorMap[seamIn.id]}`);
       } else if (needsSeamAlpha) {
         // Pure A->B crossfade over opaque outgoing Clip A (zero black gap!)
         chain.push(`fade=t=in:st=0:d=${(2 * seamIn.halfD).toFixed(3)}:alpha=1`);
       }
     } else if (clip.transitionIn && clip.transitionIn.mode !== 'seam') {
       const d = Math.min(clip.duration * 0.48, Math.max(0.1, Number(clip.transitionIn.duration || 0.5)));
-      if (clip.transitionIn.id === 'flash_white') {
-        chain.push(`fade=t=in:st=0:d=${d.toFixed(2)}:color=white`);
-      } else if (clip.transitionIn.id === 'dip_black') {
-        chain.push(`fade=t=in:st=0:d=${d.toFixed(2)}:color=black`);
+      if (dipColorMap[clip.transitionIn.id]) {
+        chain.push(`fade=t=in:st=0:d=${d.toFixed(2)}:color=${dipColorMap[clip.transitionIn.id]}`);
       } else if (needsEdgeInAlpha) {
         chain.push(`fade=t=in:st=0:d=${d.toFixed(2)}:alpha=1`);
       }
     }
 
-    // True Seam OUT (only dip/flash need fade on A; crossfade/slide/wipe keep A opaque underneath!) vs Edge Transition OUT
+    // True Seam OUT (only dip/flash/burn/shutter need fade on A; crossfade/slide/wipe keep A opaque underneath!) vs Edge Transition OUT
     if (seamOut) {
-      if (seamOut.id === 'flash_white' || seamOut.id === 'dip_black') {
+      if (dipColorMap[seamOut.id]) {
         const stOut = Math.max(0, padStart + clip.duration - seamOut.halfD);
-        const col = seamOut.id === 'flash_white' ? 'white' : 'black';
-        chain.push(`fade=t=out:st=${stOut.toFixed(3)}:d=${seamOut.halfD.toFixed(3)}:color=${col}`);
+        chain.push(`fade=t=out:st=${stOut.toFixed(3)}:d=${seamOut.halfD.toFixed(3)}:color=${dipColorMap[seamOut.id]}`);
       }
     } else if (clip.transitionOut) {
       const d = Math.min(clip.duration * 0.48, Math.max(0.1, Number(clip.transitionOut.duration || 0.5)));
       const stOut = Math.max(0, padStart + clip.duration - d);
-      if (clip.transitionOut.id === 'flash_white') {
-        chain.push(`fade=t=out:st=${stOut.toFixed(2)}:d=${d.toFixed(2)}:color=white`);
-      } else if (clip.transitionOut.id === 'dip_black') {
-        chain.push(`fade=t=out:st=${stOut.toFixed(2)}:d=${d.toFixed(2)}:color=black`);
+      if (dipColorMap[clip.transitionOut.id]) {
+        chain.push(`fade=t=out:st=${stOut.toFixed(2)}:d=${d.toFixed(2)}:color=${dipColorMap[clip.transitionOut.id]}`);
       } else if (needsEdgeOutAlpha) {
         chain.push(`fade=t=out:st=${stOut.toFixed(2)}:d=${d.toFixed(2)}:alpha=1`);
       }
@@ -1284,12 +1429,12 @@ export function exportProjectWithFfmpeg(
     let yExpr = baseY;
 
     // Outgoing seam push motion (Clip A slides out synchronously while Clip B slides in!)
-    if (seamOut && ['slide_left', 'slide_right', 'slide_up', 'slide_down'].includes(seamOut.id)) {
+    if (seamOut && ['slide_left', 'slide_right', 'whip_left', 'whip_right', 'slide_up', 'slide_down'].includes(seamOut.id)) {
       const tOut0 = (seamOut.cutT - seamOut.halfD).toFixed(3);
       const dOut = (2 * seamOut.halfD).toFixed(3);
-      if (seamOut.id === 'slide_left') {
+      if (seamOut.id === 'slide_left' || seamOut.id === 'whip_left') {
         xExpr = `if(gt(t,${tOut0}),${baseX}-W*min(1,(t-${tOut0})/${dOut}),${baseX})`;
-      } else if (seamOut.id === 'slide_right') {
+      } else if (seamOut.id === 'slide_right' || seamOut.id === 'whip_right') {
         xExpr = `if(gt(t,${tOut0}),${baseX}+W*min(1,(t-${tOut0})/${dOut}),${baseX})`;
       } else if (seamOut.id === 'slide_up') {
         yExpr = `if(gt(t,${tOut0}),${baseY}-H*min(1,(t-${tOut0})/${dOut}),${baseY})`;
@@ -1298,15 +1443,20 @@ export function exportProjectWithFfmpeg(
       }
     }
 
-    // Incoming seam slide/wipe motion (nests cleanly on top of any outgoing motion)
-    if (seamIn && ['slide_left', 'slide_right', 'slide_up', 'slide_down', 'wipe_left', 'wipe_right'].includes(seamIn.id)) {
+    // Incoming seam slide/whip/wipe motion (nests cleanly on top of any outgoing motion)
+    if (
+      seamIn &&
+      ['slide_left', 'slide_right', 'whip_left', 'whip_right', 'slide_up', 'slide_down', 'wipe_left', 'wipe_right', 'wipe_up'].includes(
+        seamIn.id
+      )
+    ) {
       const tIn0 = (seamIn.cutT - seamIn.halfD).toFixed(3);
       const dIn = (2 * seamIn.halfD).toFixed(3);
-      if (seamIn.id === 'slide_left' || seamIn.id === 'wipe_right') {
+      if (seamIn.id === 'slide_left' || seamIn.id === 'whip_left' || seamIn.id === 'wipe_right') {
         xExpr = `if(lt(t-${tIn0},${dIn}),${baseX}+W*(1-(t-${tIn0})/${dIn}),${xExpr})`;
-      } else if (seamIn.id === 'slide_right' || seamIn.id === 'wipe_left') {
+      } else if (seamIn.id === 'slide_right' || seamIn.id === 'whip_right' || seamIn.id === 'wipe_left') {
         xExpr = `if(lt(t-${tIn0},${dIn}),${baseX}-W*(1-(t-${tIn0})/${dIn}),${xExpr})`;
-      } else if (seamIn.id === 'slide_up') {
+      } else if (seamIn.id === 'slide_up' || seamIn.id === 'wipe_up') {
         yExpr = `if(lt(t-${tIn0},${dIn}),${baseY}+H*(1-(t-${tIn0})/${dIn}),${yExpr})`;
       } else if (seamIn.id === 'slide_down') {
         yExpr = `if(lt(t-${tIn0},${dIn}),${baseY}-H*(1-(t-${tIn0})/${dIn}),${yExpr})`;
@@ -1315,14 +1465,14 @@ export function exportProjectWithFfmpeg(
       !seamIn &&
       clip.transitionIn &&
       clip.transitionIn.mode !== 'seam' &&
-      ['slide_left', 'slide_right', 'slide_up', 'slide_down'].includes(clip.transitionIn.id)
+      ['slide_left', 'slide_right', 'whip_left', 'whip_right', 'slide_up', 'slide_down', 'wipe_up'].includes(clip.transitionIn.id)
     ) {
       const d = Math.min(clip.duration * 0.48, Math.max(0.1, Number(clip.transitionIn.duration || 0.5))).toFixed(3);
-      if (clip.transitionIn.id === 'slide_left') {
+      if (clip.transitionIn.id === 'slide_left' || clip.transitionIn.id === 'whip_left') {
         xExpr = `if(lt(t-${startT},${d}),${baseX}+W*(1-(t-${startT})/${d}),${xExpr})`;
-      } else if (clip.transitionIn.id === 'slide_right') {
+      } else if (clip.transitionIn.id === 'slide_right' || clip.transitionIn.id === 'whip_right') {
         xExpr = `if(lt(t-${startT},${d}),${baseX}-W*(1-(t-${startT})/${d}),${xExpr})`;
-      } else if (clip.transitionIn.id === 'slide_up') {
+      } else if (clip.transitionIn.id === 'slide_up' || clip.transitionIn.id === 'wipe_up') {
         yExpr = `if(lt(t-${startT},${d}),${baseY}+H*(1-(t-${startT})/${d}),${yExpr})`;
       } else if (clip.transitionIn.id === 'slide_down') {
         yExpr = `if(lt(t-${startT},${d}),${baseY}-H*(1-(t-${startT})/${d}),${yExpr})`;

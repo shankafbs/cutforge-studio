@@ -3,10 +3,13 @@ import realSfxCatalog from './realSfxCatalog.json';
 export type SfxCategory =
   | 'all'
   | 'cinematic'
-  | 'music'
-  | 'weapons'
+  | 'flashback_dream'
   | 'transitions'
+  | 'vehicles'
+  | 'foley_doors'
+  | 'weapons'
   | 'film'
+  | 'music'
   | 'social';
 
 export interface SfxPreset {
@@ -18,17 +21,21 @@ export interface SfxPreset {
   badge?: string;
   isMusic?: boolean;
   maxSeconds?: number;
+  repeatPattern?: Array<{ at: number; gain?: number; rate?: number }>;
   license?: string;
   sourceUrl: string;
 }
 
 export const SFX_CATEGORIES: { id: SfxCategory; label: string }[] = [
   { id: 'all', label: 'Tümü' },
-  { id: 'cinematic', label: 'Sinematik & Fragman' },
-  { id: 'music', label: 'Müzikler (CC0)' },
+  { id: 'flashback_dream', label: 'Flashback & Rüya' },
+  { id: 'cinematic', label: 'Sinematik & Gerilim' },
+  { id: 'transitions', label: 'Geçiş & Whoosh' },
+  { id: 'vehicles', label: 'Araç & Trafik' },
+  { id: 'foley_doors', label: 'Kapı & Adım' },
   { id: 'weapons', label: 'Silah & Aksiyon' },
-  { id: 'transitions', label: 'Whoosh & Glitch' },
-  { id: 'film', label: 'Film & Atmosfer' },
+  { id: 'film', label: 'Atmosfer & Doğa' },
+  { id: 'music', label: 'Müzikler (CC0)' },
   { id: 'social', label: 'Sosyal & Komedi' },
 ];
 

@@ -16,6 +16,7 @@ contextBridge.exposeInMainWorld('cutforge', {
   getPathForFile: (file: File) => webUtils.getPathForFile(file),
 
   probeMedia: (filePath: string) => ipcRenderer.invoke('media:probe', filePath),
+  analyzeClipColor: (req: unknown) => ipcRenderer.invoke('media:analyzeColor', req),
   extractFilmstrip: (filePath: string, duration: number, count = 8) =>
     ipcRenderer.invoke('media:filmstrip', filePath, duration, count),
   createPreviewProxy: (filePath: string, hasAudio = true) =>

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlignCenter,
   AlignLeft,
@@ -11,6 +11,7 @@ import {
   Gauge,
   Keyboard,
   Layers,
+  Loader2,
   Music,
   Palette,
   RotateCcw,
@@ -20,10 +21,18 @@ import {
   Trash2,
   Type,
   Video,
+  Wand2,
   X,
 } from 'lucide-react';
 import { useEditorStore } from '../store/editorStore';
 import { BUILTIN_CUBE_LUTS, cacheCubeLutFromText } from '../utils/cubeLut';
+import {
+  analyzePixelBufferColorStats,
+  ClipColorStats,
+  ColorDifferenceReport,
+  computeColorDifference,
+  computeColorMatchAdjustments,
+} from '../utils/colorMatch';
 import {
   CanvasBackgroundMode,
   InspectorTab,
@@ -174,9 +183,196 @@ export const InspectorPanel: React.FC = () => {
   const removeKeyframe = useEditorStore((s) => s.removeKeyframe);
   const clearKeyframes = useEditorStore((s) => s.clearKeyframes);
   const applyMotionPreset = useEditorStore((s) => s.applyMotionPreset);
+  const applyColorMatchBatch = useEditorStore((s) => s.applyColorMatchBatch);
 
   const clip = clips.find((c) => c.id === selectedClipId) || null;
   const crop = clip?.crop || { top: 0, bottom: 0, left: 0, right: 0 };
+
+  // Auto Scene Color Matching state
+  const visualTimelineClips = clips
+    .filter((c) => (c.type === 'video' || c.type === 'image') && !c.disabled)
+    .sort((a, b) => a.startTime - b.startTime);
+  const [colorMatchRefId, setColorMatchRefId] = useState<string>('');
+  const [colorMatchStrength, setColorMatchStrength] = useState<number>(85);
+  const [colorMatchBusy, setColorMatchBusy] = useState<boolean>(false);
+  const [colorMatchResult, setColorMatchResult] = useState<{
+    refHex: string;
+    targetHex: string;
+    report: ColorDifferenceReport;
+    matchedCount: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (visualTimelineClips.length === 0) return;
+    const stillValid = visualTimelineClips.some((c) => c.id === colorMatchRefId);
+    if (!stillValid) {
+      // Default to previous visual clip before selected clip, or first visual clip
+      const idx = clip ? visualTimelineClips.findIndex((c) => c.id === clip.id) : -1;
+      const fallback = idx > 0 ? visualTimelineClips[idx - 1] : visualTimelineClips[0];
+      if (fallback) setColorMatchRefId(fallback.id);
+    }
+  }, [clip?.id, visualTimelineClips.length]);
+
+  const sampleClipColorInBrowser = async (url: string, isImage: boolean, seekSec: number): Promise<ClipColorStats> => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 96;
+    canvas.height = 54;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) throw new Error('Canvas oluşturulamadı');
+    if (isImage) {
+      await new Promise<void>((resolve, reject) => {
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = () => {
+          ctx.drawImage(img, 0, 0, 96, 54);
+          resolve();
+        };
+        img.onerror = () => reject(new Error('Görsel okunamadı'));
+        img.src = url;
+      });
+    } else {
+      await new Promise<void>((resolve, reject) => {
+        const vid = document.createElement('video');
+        vid.crossOrigin = 'anonymous';
+        vid.muted = true;
+        vid.preload = 'auto';
+        const cleanup = () => {
+          vid.src = '';
+        };
+        vid.onloadeddata = () => {
+          const target = Math.min(Math.max(0.05, seekSec), Math.max(0.05, (vid.duration || 1) - 0.05));
+          vid.currentTime = target;
+        };
+        vid.onseeked = () => {
+          ctx.drawImage(vid, 0, 0, 96, 54);
+          cleanup();
+          resolve();
+        };
+        vid.onerror = () => {
+          cleanup();
+          reject(new Error('Video karesi okunamadı'));
+        };
+        vid.src = url;
+      });
+    }
+    const imgData = ctx.getImageData(0, 0, 96, 54);
+    return analyzePixelBufferColorStats(new Uint8Array(imgData.data.buffer), 4);
+  };
+
+  const analyzeTimelineClipColor = async (targetClip: (typeof clips)[number]): Promise<ClipColorStats> => {
+    const asset = targetClip.assetId ? mediaAssets.find((a) => a.id === targetClip.assetId) : null;
+    const filePath = asset?.filePath || targetClip.sourceFilePath;
+    const isImage = targetClip.type === 'image';
+    if (window.cutforge?.analyzeClipColor && filePath) {
+      return window.cutforge.analyzeClipColor({
+        filePath,
+        sourceStart: targetClip.sourceStart || 0,
+        duration: Math.max(0.25, targetClip.duration * (targetClip.speed || 1)),
+        isImage,
+      });
+    }
+    if (asset?.url) {
+      return sampleClipColorInBrowser(
+        asset.url,
+        isImage,
+        (targetClip.sourceStart || 0) + Math.min(1, targetClip.duration * 0.5)
+      );
+    }
+    throw new Error(`"${targetClip.name}" için kaynak dosya bulunamadı.`);
+  };
+
+  const handleMatchSingleClipColor = async () => {
+    if (!clip || (clip.type !== 'video' && clip.type !== 'image')) return;
+    const refClip = visualTimelineClips.find((c) => c.id === colorMatchRefId);
+    if (!refClip) {
+      notify('Lütfen önce bir referans sahne seçin.', 'info');
+      return;
+    }
+    if (refClip.id === clip.id) {
+      notify('Referans sahne ile hedef sahne aynı! Farklı bir referans sahne seçin.', 'info');
+      return;
+    }
+    setColorMatchBusy(true);
+    try {
+      const [refStats, srcStats] = await Promise.all([
+        analyzeTimelineClipColor(refClip),
+        analyzeTimelineClipColor(clip),
+      ]);
+      const report = computeColorDifference(srcStats, refStats);
+      const matchedAdj = computeColorMatchAdjustments(srcStats, refStats, colorMatchStrength);
+      applyColorMatchBatch(
+        [{ clipId: clip.id, adjustments: matchedAdj }],
+        `"${clip.name}" sahnesi "${refClip.name}" referansına eşitlendi! (Algılanan fark: %${report.diffPercent})`
+      );
+      setColorMatchResult({
+        refHex: refStats.dominantHex,
+        targetHex: srcStats.dominantHex,
+        report,
+        matchedCount: 1,
+      });
+    } catch (err) {
+      notify(`Renk eşitleme hatası: ${String(err)}`, 'error');
+    } finally {
+      setColorMatchBusy(false);
+    }
+  };
+
+  const handleMatchAllScenesColor = async () => {
+    if (visualTimelineClips.length < 2) {
+      notify('Otomatik sahne renk eşitleme için zaman çizelgesinde en az 2 video/görsel klip olmalıdır.', 'info');
+      return;
+    }
+    const refClip =
+      visualTimelineClips.find((c) => c.id === colorMatchRefId) ||
+      (clip && (clip.type === 'video' || clip.type === 'image') ? clip : visualTimelineClips[0]);
+    if (!refClip) return;
+
+    setColorMatchBusy(true);
+    try {
+      const refStats = await analyzeTimelineClipColor(refClip);
+      const targets = visualTimelineClips.filter((c) => c.id !== refClip.id);
+      const updates: Array<{ clipId: string; adjustments: Partial<typeof DEFAULT_ADJUSTMENTS> }> = [];
+      let maxReport: ColorDifferenceReport | null = null;
+      let maxTargetHex = refStats.dominantHex;
+
+      for (const tc of targets) {
+        try {
+          const st = await analyzeTimelineClipColor(tc);
+          const rep = computeColorDifference(st, refStats);
+          if (!maxReport || rep.diffPercent > maxReport.diffPercent) {
+            maxReport = rep;
+            maxTargetHex = st.dominantHex;
+          }
+          const adj = computeColorMatchAdjustments(st, refStats, colorMatchStrength);
+          updates.push({ clipId: tc.id, adjustments: adj });
+        } catch {
+          // Skip unreadable clip cleanly
+        }
+      }
+
+      if (updates.length === 0) {
+        notify('Eşitlenecek okunabilir sahne bulunamadı.', 'info');
+        return;
+      }
+
+      applyColorMatchBatch(
+        updates,
+        `${updates.length} sahnedeki renk farkları "${refClip.name}" referansına göre otomatik eşitlendi! (Ctrl+Z ile geri alabilirsiniz)`
+      );
+      if (maxReport) {
+        setColorMatchResult({
+          refHex: refStats.dominantHex,
+          targetHex: maxTargetHex,
+          report: maxReport,
+          matchedCount: updates.length,
+        });
+      }
+    } catch (err) {
+      notify(`Toplu renk eşitleme hatası: ${String(err)}`, 'error');
+    } finally {
+      setColorMatchBusy(false);
+    }
+  };
 
   const applyCropAspectPreset = (targetRatio: number) => {
     if (!clip) return;
@@ -1837,6 +2033,136 @@ export const InspectorPanel: React.FC = () => {
             {/* ADVANCED VIDEO VISUAL & COLOR ADJUSTMENTS TAB */}
             {inspectorTab === 'adjust' && (
               <>
+                {/* AUTO SCENE COLOR MATCHING CARD */}
+                <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                    <span style={{ fontWeight: 700, fontSize: 12, display: 'flex', alignItems: 'center', gap: 5 }}>
+                      <Wand2 size={13} color="#00d4e5" /> Otomatik Sahne Renk Eşitleme
+                    </span>
+                    <span className="badge-free-pro">PRO</span>
+                  </div>
+                  <div style={{ fontSize: 10, color: '#8f99ab', lineHeight: 1.38 }}>
+                    Sahneler arasındaki ışık, kontrast, doygunluk ve beyaz dengesi (sıcak/soğuk) farklarını otomatik algılar ve referans sahneye eşitler.
+                  </div>
+
+                  <div>
+                    <label style={{ fontSize: 10.5, color: '#9aa2b1', display: 'block', marginBottom: 4 }}>
+                      Referans Sahne (Hedef Renk Tonu)
+                    </label>
+                    <select
+                      className="input-dark"
+                      style={{ fontSize: 11 }}
+                      value={colorMatchRefId}
+                      onChange={(e) => setColorMatchRefId(e.target.value)}
+                      disabled={visualTimelineClips.length < 2 || colorMatchBusy}
+                    >
+                      {visualTimelineClips.length === 0 ? (
+                        <option value="">Zaman çizelgesinde sahne yok</option>
+                      ) : (
+                        visualTimelineClips.map((vc, i) => (
+                          <option key={vc.id} value={vc.id}>
+                            #{i + 1} • {vc.name} ({vc.startTime.toFixed(1)}s){vc.id === clip.id ? ' [Seçili]' : ''}
+                          </option>
+                        ))
+                      )}
+                    </select>
+                  </div>
+
+                  <SliderRow
+                    label="Eşitleme Gücü"
+                    value={colorMatchStrength}
+                    min={10}
+                    max={100}
+                    suffix="%"
+                    onChange={setColorMatchStrength}
+                  />
+
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      style={{ padding: '6px 6px', fontSize: 10.5 }}
+                      disabled={colorMatchBusy || visualTimelineClips.length < 2 || colorMatchRefId === clip.id}
+                      title="Seçili klibin renk tonunu seçilen referans sahneye otomatik eşitler"
+                      onClick={handleMatchSingleClipColor}
+                    >
+                      {colorMatchBusy ? <Loader2 size={12} className="spin" /> : <Wand2 size={12} />}
+                      <span>Bu Sahneyi Eşitle</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-ai"
+                      style={{ padding: '6px 6px', fontSize: 10.5 }}
+                      disabled={colorMatchBusy || visualTimelineClips.length < 2}
+                      title="Zaman çizelgesindeki tüm video/görsel sahneleri tek tıkla referans sahneye eşitler"
+                      onClick={handleMatchAllScenesColor}
+                    >
+                      {colorMatchBusy ? <Loader2 size={12} className="spin" /> : <Sparkles size={12} />}
+                      <span>Tüm Sahneleri Eşitle</span>
+                    </button>
+                  </div>
+
+                  {colorMatchResult && (
+                    <div
+                      style={{
+                        background: 'rgba(0, 212, 229, 0.08)',
+                        border: '1px solid rgba(0, 212, 229, 0.3)',
+                        borderRadius: 7,
+                        padding: '6px 8px',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 5,
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 10.5 }}>
+                        <span style={{ color: '#c8f8ff', fontWeight: 700 }}>
+                          Algılanan Fark: %{colorMatchResult.report.diffPercent}
+                        </span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                          <span
+                            title={`Kaynak ton: ${colorMatchResult.targetHex}`}
+                            style={{
+                              width: 14,
+                              height: 14,
+                              borderRadius: 4,
+                              background: colorMatchResult.targetHex,
+                              border: '1px solid rgba(255,255,255,0.35)',
+                            }}
+                          />
+                          <span style={{ fontSize: 10, color: '#9aa2b1' }}>→</span>
+                          <span
+                            title={`Referans ton: ${colorMatchResult.refHex}`}
+                            style={{
+                              width: 14,
+                              height: 14,
+                              borderRadius: 4,
+                              background: colorMatchResult.refHex,
+                              border: '1px solid rgba(0,212,229,0.7)',
+                            }}
+                          />
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                        {colorMatchResult.report.summaryTags.map((tag) => (
+                          <span
+                            key={tag}
+                            style={{
+                              fontSize: 9.5,
+                              padding: '1px 6px',
+                              borderRadius: 99,
+                              background: '#171c26',
+                              border: '1px solid #2b3547',
+                              color: '#b9c6db',
+                            }}
+                          >
+                            {tag}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
                 {/* CINEMATIC .CUBE 3D LUT CARD */}
                 <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>

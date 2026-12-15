@@ -62,19 +62,54 @@ async function downloadWithRetry(url, destPath, retries = 3) {
 
 function transcodeToMp3(ffmpeg, rawPath, mp3Path, item) {
   return new Promise((resolve, reject) => {
-    const args = ['-y', '-i', rawPath, '-vn', '-ar', '44100', '-ac', '2'];
-    const filters = [];
+    const args = ['-y', '-i', rawPath, '-vn'];
 
-    if (item.maxSeconds && item.maxSeconds > 2) {
-      const maxS = Number(item.maxSeconds);
-      args.push('-t', String(maxS));
-      const fadeDur = Math.min(1.8, maxS * 0.12);
-      const fadeStart = Math.max(0.5, maxS - fadeDur);
-      filters.push(`afade=t=out:st=${fadeStart.toFixed(2)}:d=${fadeDur.toFixed(2)}`);
-    }
+    if (Array.isArray(item.repeatPattern) && item.repeatPattern.length > 1) {
+      const n = item.repeatPattern.length;
+      const splitOuts = item.repeatPattern.map((_, i) => `[s${i}]`).join('');
+      const parts = [
+        `[0:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,asplit=${n}${splitOuts}`,
+      ];
+      const mixInputs = [];
+      item.repeatPattern.forEach((step, i) => {
+        const delayMs = Math.max(0, Math.round((Number(step.at) || 0) * 1000));
+        const gain = Number(step.gain ?? 1).toFixed(2);
+        const rate = Number(step.rate ?? 1);
+        const stepFilters = [];
+        if (Math.abs(rate - 1) > 0.005) {
+          stepFilters.push(`asetrate=${Math.round(44100 * rate)}`, 'aresample=44100');
+        }
+        stepFilters.push(`volume=${gain}`);
+        if (delayMs > 0) {
+          stepFilters.push(`adelay=${delayMs}|${delayMs}`);
+        }
+        parts.push(`[s${i}]${stepFilters.join(',')}[p${i}]`);
+        mixInputs.push(`[p${i}]`);
+      });
+      let postMix = `${mixInputs.join('')}amix=inputs=${n}:duration=longest:normalize=0,alimiter=limit=0.95`;
+      if (item.maxSeconds && item.maxSeconds > 1.5) {
+        const maxS = Number(item.maxSeconds);
+        const fadeDur = Math.min(0.4, maxS * 0.12);
+        const fadeStart = Math.max(0.2, maxS - fadeDur);
+        postMix += `,atrim=0:${maxS.toFixed(2)},afade=t=out:st=${fadeStart.toFixed(2)}:d=${fadeDur.toFixed(2)}`;
+      }
+      parts.push(`${postMix}[aout]`);
+      args.push('-filter_complex', parts.join(';'), '-map', '[aout]', '-ar', '44100', '-ac', '2');
+    } else {
+      args.push('-ar', '44100', '-ac', '2');
+      const filters = [];
 
-    if (filters.length > 0) {
-      args.push('-af', filters.join(','));
+      if (item.maxSeconds && item.maxSeconds > 2) {
+        const maxS = Number(item.maxSeconds);
+        args.push('-t', String(maxS));
+        const fadeDur = Math.min(1.8, maxS * 0.12);
+        const fadeStart = Math.max(0.5, maxS - fadeDur);
+        filters.push(`afade=t=out:st=${fadeStart.toFixed(2)}:d=${fadeDur.toFixed(2)}`);
+      }
+
+      if (filters.length > 0) {
+        args.push('-af', filters.join(','));
+      }
     }
 
     const bitrate = item.isMusic ? '112k' : '128k';
@@ -82,7 +117,7 @@ function transcodeToMp3(ffmpeg, rawPath, mp3Path, item) {
 
     execFile(ffmpeg, args, { windowsHide: true }, (err, _stdout, stderr) => {
       if (err) {
-        reject(new Error(`FFmpeg failed for ${item.id}: ${stderr?.slice(-200) || err.message}`));
+        reject(new Error(`FFmpeg failed for ${item.id}: ${stderr?.slice(-250) || err.message}`));
       } else {
         resolve();
       }

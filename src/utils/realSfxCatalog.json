@@ -617,5 +617,579 @@
     "tags": "klavye yazma daktilo bilgisayar ofis",
     "license": "CC0 1.0",
     "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/sfx-kit/keyboard/keyboard-typing-quick-medium.wav"
+  },
+
+  {
+    "id": "flashback_rewind",
+    "name": "Flashback Geri Sarma (Time Rewind)",
+    "category": "flashback_dream",
+    "duration": 2.2,
+    "tags": "flashback gecmis anı geri sarma zaman gecis rewind whoosh",
+    "badge": "YENİ",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/soundkit/sfx/record-rewind-whoosh.wav"
+  },
+  {
+    "id": "flashback_vinyl_rewind",
+    "name": "Flashback Plak Geri Sarma",
+    "category": "flashback_dream",
+    "duration": 1.6,
+    "tags": "flashback plak nostalji eski zaman geri sarma",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/soundkit/sfx/vinyl-rewind.wav"
+  },
+  {
+    "id": "flashback_reverse_bell",
+    "name": "Flashback Ters Çan & Anı Geçişi",
+    "category": "flashback_dream",
+    "duration": 2.6,
+    "tags": "flashback anı ters can gecis sinematik",
+    "badge": "PRO",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/soundkit/sfx/reverse-bell-sweep.wav"
+  },
+  {
+    "id": "flashback_breath_whoosh",
+    "name": "Flashback Yankılı Nefes & Zaman",
+    "category": "flashback_dream",
+    "duration": 2.4,
+    "tags": "flashback nefes yankili ruya gecis sinema",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/soundkit/sfx/reverse-reverbed-breath-whoosh.wav"
+  },
+  {
+    "id": "flashback_lofi_riser",
+    "name": "Nostaljik Flashback Yükselişi",
+    "category": "flashback_dream",
+    "duration": 2.8,
+    "tags": "flashback nostalji eski zaman lofi riser gecis",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/soundkit/sfx/lofi-reverse-riser.wav"
+  },
+  {
+    "id": "flashforward_time_warp",
+    "name": "Flashforward Zaman Bükülmesi (Time Warp)",
+    "category": "flashback_dream",
+    "duration": 2.3,
+    "tags": "flashforward gelecek zaman bukulmesi sci-fi gecis warp",
+    "badge": "YENİ",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/soundkit/sfx/echoed-pitch-bend-sweep.wav"
+  },
+  {
+    "id": "flashforward_teleport",
+    "name": "Flashforward Zaman Sıçraması",
+    "category": "flashback_dream",
+    "duration": 1.9,
+    "tags": "flashforward gelecek isinlanma sicrama gecis",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/soundkit/sfx/teleport-shimmer.wav"
+  },
+  {
+    "id": "flashforward_glass_sweep",
+    "name": "Flashforward Kristal Zaman Süpürme",
+    "category": "flashback_dream",
+    "duration": 2.1,
+    "tags": "flashforward kristal cam zaman gecis sweep",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/soundkit/sfx/glassy-reverse-sweep.wav"
+  },
+  {
+    "id": "dream_harp_arpeggio",
+    "name": "Hayallere Dalma (Rüya Arp Geçişi)",
+    "category": "flashback_dream",
+    "duration": 2.8,
+    "tags": "hayal hayallere dalma ruya arp harp glissando gecis",
+    "badge": "POPÜLER",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/soundkit/sfx/shimmering-harp-arpeggio.wav"
+  },
+  {
+    "id": "dream_harp_soft",
+    "name": "Yumuşak Rüya Arpı",
+    "category": "flashback_dream",
+    "duration": 1.8,
+    "tags": "hayal ruya arp yumusak masal gecis",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/plinkfx/magic/harp-1.wav"
+  },
+  {
+    "id": "dream_fairy_shimmer",
+    "name": "Hayal & Rüya Parıltısı (Shimmer)",
+    "category": "flashback_dream",
+    "duration": 2.5,
+    "tags": "hayal ruya parilti shimmer sihirli sahne",
+    "badge": "YENİ",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/soundkit/sfx/fairy-dust-shimmer.wav"
+  },
+  {
+    "id": "dream_ethereal_portal",
+    "name": "Rüya Alemi / Düşsel Portal",
+    "category": "flashback_dream",
+    "duration": 2.6,
+    "tags": "hayal ruya portal dus gizemli atmosfer",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/plinkfx/magic/portal-1.wav"
+  },
+  {
+    "id": "dream_magic_sparkle",
+    "name": "Büyülü Hayal Kıvılcımı",
+    "category": "flashback_dream",
+    "duration": 2.0,
+    "tags": "hayal kivilcim sihir ruya parilti",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/soundkit/sfx/magical-sparkle-shimmer.wav"
+  },
+  {
+    "id": "dream_music_box",
+    "name": "Nostaljik Müzik Kutusu (Anı / Gizem)",
+    "category": "flashback_dream",
+    "duration": 3.4,
+    "tags": "muzik kutusu flashback nostalji cocukluk anı korku",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/plinkfx/horror/music-box-1.wav"
+  },
+
+  {
+    "id": "car_engine_start",
+    "name": "Araba Motor Çalıştırma (Marş)",
+    "category": "vehicles",
+    "duration": 2.2,
+    "tags": "araba arac motor mars calistirma trafik film",
+    "badge": "YENİ",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/plinkfx/vehicle/engine-start-1.wav"
+  },
+  {
+    "id": "car_engine_rev",
+    "name": "Araba Gaz Verme (Motor Devir)",
+    "category": "vehicles",
+    "duration": 2.0,
+    "tags": "araba arac gaz motor devir yaris aksiyon",
+    "badge": "POPÜLER",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/plinkfx/vehicle/engine-rev-1.wav"
+  },
+  {
+    "id": "car_engine_idle",
+    "name": "Araba Motor Rölanti (Çalışır Halde)",
+    "category": "vehicles",
+    "duration": 3.2,
+    "tags": "araba arac motor rolanti calisan trafik",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/plinkfx/world/engine-idle-1.wav"
+  },
+  {
+    "id": "car_tire_screech",
+    "name": "Ani Fren / Lastik Kayması (Drift)",
+    "category": "vehicles",
+    "duration": 1.8,
+    "tags": "araba arac fren lastik kayma drift takip aksiyon",
+    "badge": "PRO",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/plinkfx/vehicle/tire-screech-1.wav"
+  },
+  {
+    "id": "car_horn",
+    "name": "Araba Kornası (Trafik)",
+    "category": "vehicles",
+    "duration": 1.1,
+    "tags": "araba arac korna trafik sehir uyari",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/plinkfx/vehicle/car-horn-1.wav"
+  },
+  {
+    "id": "car_crash",
+    "name": "Araba Kazası / Şiddetli Çarpışma",
+    "category": "vehicles",
+    "duration": 2.4,
+    "tags": "araba kaza carpisma aksiyon film metal",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/plinkfx/vehicle/car-crash-1.wav"
+  },
+  {
+    "id": "car_turbo_boost",
+    "name": "Turbo Hızlanma / Araç Geçişi",
+    "category": "vehicles",
+    "duration": 1.9,
+    "tags": "araba turbo nitro hizlanma yaris gecis",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/plinkfx/vehicle/boost-1.wav"
+  },
+
+  {
+    "id": "door_open_wood",
+    "name": "Ahşap Kapı Açılma",
+    "category": "foley_doors",
+    "duration": 1.0,
+    "tags": "kapi acilma ahsap oda giris foley film",
+    "badge": "YENİ",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/lavender-cc0-sounds/kenney_rpgaudio/Audio/doorOpen_1.ogg"
+  },
+  {
+    "id": "door_open_heavy",
+    "name": "Ağır Demir / Büyük Kapı Açılma",
+    "category": "foley_doors",
+    "duration": 2.0,
+    "tags": "kapi agir demir zindan sinematik acilma",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/plinkfx/mechanic/door-heavy-1.wav"
+  },
+  {
+    "id": "door_close_soft",
+    "name": "Normal Kapı Kapanma",
+    "category": "foley_doors",
+    "duration": 0.9,
+    "tags": "kapi kapanma ev oda foley film",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/jinglescript-sfx/door-close-1.wav"
+  },
+  {
+    "id": "door_knock_triple",
+    "name": "Kapı Çalma (3 Vuruş — Gerçek Ahşap)",
+    "category": "foley_doors",
+    "duration": 1.4,
+    "maxSeconds": 1.5,
+    "repeatPattern": [
+      { "at": 0.0, "gain": 0.95, "rate": 1.0 },
+      { "at": 0.28, "gain": 0.88, "rate": 1.03 },
+      { "at": 0.56, "gain": 1.0, "rate": 0.98 }
+    ],
+    "tags": "kapi calma vurma tık tık ahsap foley film",
+    "badge": "POPÜLER",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/lavender-cc0-sounds/100-CC0-wood-metal-SFX/wood_hit_01.ogg"
+  },
+  {
+    "id": "door_lock_open",
+    "name": "Kapı Kilidi Açma (Anahtar Çevirme)",
+    "category": "foley_doors",
+    "duration": 0.9,
+    "tags": "kapi kilit anahtar acma foley gizem",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/plinkfx/mechanic/lock-open-1.wav"
+  },
+  {
+    "id": "door_locked_rattle",
+    "name": "Kilitli Kapı Zorlama (Açılmıyor)",
+    "category": "foley_doors",
+    "duration": 0.9,
+    "tags": "kapi kilitli zorlama gerilim korku",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/plinkfx/mechanic/locked-1.wav"
+  },
+  {
+    "id": "padlock_open",
+    "name": "Asma Kilit Açılma",
+    "category": "foley_doors",
+    "duration": 0.8,
+    "tags": "kilit asma kilit metal acma foley",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/soundkit/sfx/small-padlock-opening.wav"
+  },
+  {
+    "id": "keys_jingle",
+    "name": "Anahtarlık Şıngırtısı",
+    "category": "foley_doors",
+    "duration": 1.2,
+    "tags": "anahtar anahtarlik kapi metal foley",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/lavender-cc0-sounds/100-CC0-wood-metal-SFX/keys_01.ogg"
+  },
+  {
+    "id": "footsteps_walk_concrete",
+    "name": "Yürüme Sesleri — Beton / Sokak (6 Adım)",
+    "category": "foley_doors",
+    "duration": 3.4,
+    "maxSeconds": 3.5,
+    "repeatPattern": [
+      { "at": 0.0, "gain": 0.92, "rate": 1.0 },
+      { "at": 0.52, "gain": 0.85, "rate": 0.96 },
+      { "at": 1.05, "gain": 0.96, "rate": 1.02 },
+      { "at": 1.56, "gain": 0.88, "rate": 0.97 },
+      { "at": 2.09, "gain": 0.94, "rate": 1.01 },
+      { "at": 2.61, "gain": 0.86, "rate": 0.95 }
+    ],
+    "tags": "yurume adim ayak sesi beton sokak foley film",
+    "badge": "POPÜLER",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/jinglescript-sfx/footstep-concrete.wav"
+  },
+  {
+    "id": "footsteps_walk_wood",
+    "name": "Yürüme Sesleri — Ahşap Parke (6 Adım)",
+    "category": "foley_doors",
+    "duration": 3.4,
+    "maxSeconds": 3.5,
+    "repeatPattern": [
+      { "at": 0.0, "gain": 0.92, "rate": 1.0 },
+      { "at": 0.54, "gain": 0.84, "rate": 0.95 },
+      { "at": 1.08, "gain": 0.95, "rate": 1.03 },
+      { "at": 1.62, "gain": 0.86, "rate": 0.97 },
+      { "at": 2.15, "gain": 0.93, "rate": 1.01 },
+      { "at": 2.69, "gain": 0.85, "rate": 0.96 }
+    ],
+    "tags": "yurume adim ayak sesi ahsap parke ev oda foley",
+    "badge": "YENİ",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/jinglescript-sfx/footstep-wood-1.wav"
+  },
+  {
+    "id": "footsteps_walk_gravel",
+    "name": "Yürüme Sesleri — Çakıl / Toprak Yol",
+    "category": "foley_doors",
+    "duration": 3.4,
+    "maxSeconds": 3.5,
+    "repeatPattern": [
+      { "at": 0.0, "gain": 0.94, "rate": 1.0 },
+      { "at": 0.55, "gain": 0.86, "rate": 0.95 },
+      { "at": 1.1, "gain": 0.96, "rate": 1.03 },
+      { "at": 1.64, "gain": 0.88, "rate": 0.97 },
+      { "at": 2.19, "gain": 0.92, "rate": 1.01 },
+      { "at": 2.74, "gain": 0.84, "rate": 0.96 }
+    ],
+    "tags": "yurume adim ayak sesi cakil toprak doga orman foley",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/plinkfx/footstep/step-gravel-1.wav"
+  },
+  {
+    "id": "footsteps_running_fast",
+    "name": "Koşma Sesleri — Hızlı Kaçış / Takip (10 Adım)",
+    "category": "foley_doors",
+    "duration": 2.9,
+    "maxSeconds": 3.0,
+    "repeatPattern": [
+      { "at": 0.0, "gain": 0.96, "rate": 1.06 },
+      { "at": 0.26, "gain": 0.9, "rate": 1.01 },
+      { "at": 0.51, "gain": 1.0, "rate": 1.08 },
+      { "at": 0.77, "gain": 0.92, "rate": 1.02 },
+      { "at": 1.02, "gain": 0.98, "rate": 1.07 },
+      { "at": 1.28, "gain": 0.91, "rate": 1.0 },
+      { "at": 1.54, "gain": 1.0, "rate": 1.06 },
+      { "at": 1.8, "gain": 0.9, "rate": 1.02 },
+      { "at": 2.06, "gain": 0.96, "rate": 1.08 },
+      { "at": 2.32, "gain": 0.88, "rate": 1.01 }
+    ],
+    "tags": "kosma kosu hizli adim kacis takip aksiyon foley",
+    "badge": "POPÜLER",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/jinglescript-sfx/footstep-concrete.wav"
+  },
+  {
+    "id": "footsteps_heavy_boots",
+    "name": "Ağır Bot / Asker Yürüyüşü (5 Adım)",
+    "category": "foley_doors",
+    "duration": 3.2,
+    "maxSeconds": 3.3,
+    "repeatPattern": [
+      { "at": 0.0, "gain": 1.0, "rate": 0.96 },
+      { "at": 0.58, "gain": 0.92, "rate": 0.93 },
+      { "at": 1.16, "gain": 1.0, "rate": 0.98 },
+      { "at": 1.74, "gain": 0.93, "rate": 0.94 },
+      { "at": 2.32, "gain": 0.98, "rate": 0.97 }
+    ],
+    "tags": "yurume agir bot asker gerilim adim foley",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/plinkfx/footstep/step-heavy-1.wav"
+  },
+  {
+    "id": "footsteps_snow",
+    "name": "Karda Yürüme Sesleri (5 Adım)",
+    "category": "foley_doors",
+    "duration": 3.1,
+    "maxSeconds": 3.2,
+    "repeatPattern": [
+      { "at": 0.0, "gain": 0.95, "rate": 1.0 },
+      { "at": 0.56, "gain": 0.88, "rate": 0.96 },
+      { "at": 1.12, "gain": 0.96, "rate": 1.02 },
+      { "at": 1.68, "gain": 0.89, "rate": 0.97 },
+      { "at": 2.24, "gain": 0.94, "rate": 1.01 }
+    ],
+    "tags": "kar karda yurume kis adim foley",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/jinglescript-sfx/footstep-snow.wav"
+  },
+  {
+    "id": "footsteps_water_puddle",
+    "name": "Suda / Yağmur Birikintisinde Koşma",
+    "category": "foley_doors",
+    "duration": 2.5,
+    "maxSeconds": 2.6,
+    "repeatPattern": [
+      { "at": 0.0, "gain": 0.94, "rate": 1.02 },
+      { "at": 0.34, "gain": 0.88, "rate": 0.97 },
+      { "at": 0.68, "gain": 0.98, "rate": 1.05 },
+      { "at": 1.02, "gain": 0.9, "rate": 0.99 },
+      { "at": 1.36, "gain": 0.95, "rate": 1.03 },
+      { "at": 1.7, "gain": 0.87, "rate": 0.98 }
+    ],
+    "tags": "su yagmur yurume kosma adim sicrama foley",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/plinkfx/footstep/step-water-1.wav"
+  },
+
+  {
+    "id": "gun_machinegun",
+    "name": "Otomatik Tüfek / Makineli Atış",
+    "category": "weapons",
+    "duration": 1.4,
+    "tags": "silah tufek makineli otomatik atis savas aksiyon",
+    "badge": "YENİ",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/lavender-cc0-sounds/warfork-cc0/sounds/weapons/machinegun_fire.ogg"
+  },
+  {
+    "id": "gun_reload",
+    "name": "Silah Şarjör Değiştirme & Kurma",
+    "category": "weapons",
+    "duration": 1.3,
+    "tags": "silah sarjor kurma reload mekanizma aksiyon",
+    "badge": "POPÜLER",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/plinkfx/shoot/reload-1.wav"
+  },
+  {
+    "id": "gun_shell_casing",
+    "name": "Boş Kovan Düşme Sesi",
+    "category": "weapons",
+    "duration": 0.9,
+    "tags": "silah kovan mermi metal dusme aksiyon",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/plinkfx/shoot/shell-casing-1.wav"
+  },
+  {
+    "id": "gun_ricochet",
+    "name": "Mermi Sekmesi (Ricochet)",
+    "category": "weapons",
+    "duration": 1.0,
+    "tags": "silah mermi sekme ricochet catisma aksiyon",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/plinkfx/shoot/ricochet-1.wav"
+  },
+  {
+    "id": "gun_empty_click",
+    "name": "Boş Tetik Tıklaması (Mermi Bitti)",
+    "category": "weapons",
+    "duration": 0.6,
+    "tags": "silah tetik bos mermi klik gerilim",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/lavender-cc0-sounds/warfork-cc0/sounds/weapons/weapon_noammo.ogg"
+  },
+  {
+    "id": "explosion_shockwave",
+    "name": "Patlama Şok Dalgası (Shockwave)",
+    "category": "weapons",
+    "duration": 2.4,
+    "tags": "patlama sok dalgasi bomba aksiyon sinematik",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/plinkfx/explosion/shockwave-1.wav"
+  },
+  {
+    "id": "glass_shatter",
+    "name": "Cam Kırılması (Aksiyon / Kaza)",
+    "category": "weapons",
+    "duration": 1.5,
+    "tags": "cam kirilma parcalanma kaza aksiyon foley",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/plinkfx/world/glass-break-1.wav"
+  },
+
+  {
+    "id": "reverse_whoosh_strong",
+    "name": "Güçlü Ters Whoosh (Sahne Geçişi)",
+    "category": "transitions",
+    "duration": 1.9,
+    "tags": "ters whoosh gecis sahne sinematik yukselis",
+    "badge": "YENİ",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/sfx-kit/reverse-whooshes/reverse-whoosh-long-strong.wav"
+  },
+  {
+    "id": "trailer_sliding_whoosh",
+    "name": "Sinematik Fragman Kayma Whoosh",
+    "category": "transitions",
+    "duration": 1.5,
+    "tags": "whoosh fragman kayma gecis sinematik",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/soundkit/sfx/sliding-trailer-whoosh.wav"
+  },
+  {
+    "id": "metal_whoosh_fast",
+    "name": "Keskin Metalik Geçiş Whoosh",
+    "category": "transitions",
+    "duration": 1.0,
+    "tags": "metal whoosh keskin aksiyon gecis",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/soundkit/sfx/fast-metal-whoosh.wav"
+  },
+  {
+    "id": "cinematic_drum_massive",
+    "name": "Dev Sinematik Davul Darbesi",
+    "category": "cinematic",
+    "duration": 2.6,
+    "tags": "davul taiko darbe fragman sinematik epic",
+    "badge": "PRO",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/sfx-kit/cinematic-hits/cinematic-drum-massive.wav"
+  },
+  {
+    "id": "horror_jumpscare",
+    "name": "Korku Ani Şok Darbesi (Jumpscare)",
+    "category": "cinematic",
+    "duration": 2.2,
+    "tags": "korku gerilim jumpscare sok ani darbe",
+    "badge": "YENİ",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/plinkfx/horror/jumpscare-1.wav"
+  },
+  {
+    "id": "horror_sting",
+    "name": "Korku / Gerilim Stinger",
+    "category": "cinematic",
+    "duration": 2.4,
+    "tags": "korku gerilim stinger gizem sahne",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/plinkfx/horror/horror-sting-1.wav"
+  },
+  {
+    "id": "horror_scary_riser",
+    "name": "Korku & Gerilim Yükseliş Darbesi",
+    "category": "cinematic",
+    "duration": 3.5,
+    "tags": "korku gerilim riser yukselis sinema",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/barty-motion-graphics/riser/fs-396160-scary-hits-risers-002.ogg"
+  },
+  {
+    "id": "horror_whisper",
+    "name": "Ürkütücü Fısıltı (Korku / Hayal)",
+    "category": "cinematic",
+    "duration": 2.3,
+    "tags": "fisilti korku gerilim gizem hayal",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/plinkfx/horror/whisper-1.wav"
+  },
+  {
+    "id": "rain_ambience_loop",
+    "name": "Yağmur Atmosferi (Dış Mekan)",
+    "category": "film",
+    "duration": 6.0,
+    "maxSeconds": 8,
+    "tags": "yagmur doga atmosfer dis mekan dram film",
+    "badge": "YENİ",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/plinkfx/nature/rain-loop-1.wav"
+  },
+  {
+    "id": "ocean_waves",
+    "name": "Deniz Dalgaları / Sahil Atmosferi",
+    "category": "film",
+    "duration": 5.5,
+    "maxSeconds": 8,
+    "tags": "deniz dalga sahil doga atmosfer huzur",
+    "license": "CC0 1.0",
+    "sourceUrl": "https://raw.githubusercontent.com/Robj1925/free-sfx-library/main/sounds/plinkfx/nature/ocean-wave-1.wav"
   }
 ]

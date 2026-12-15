@@ -23,6 +23,7 @@ import { LeftTab, MediaAsset } from '../types/editor';
 import {
   EFFECT_PRESETS,
   FILTER_PRESETS,
+  SCENE_LOOK_PRESETS,
   STICKER_PRESETS,
   TEXT_STYLE_PRESETS,
   TRANSITION_PRESETS,
@@ -45,6 +46,7 @@ const NAV_ITEMS: { id: LeftTab; label: string; icon: React.FC<{ size?: number }>
 export const LeftSidebar: React.FC = () => {
   const leftTab = useEditorStore((s) => s.leftTab);
   const setLeftTab = useEditorStore((s) => s.setLeftTab);
+  const setInspectorTab = useEditorStore((s) => s.setInspectorTab);
   const mediaAssets = useEditorStore((s) => s.mediaAssets);
   const addMediaAssets = useEditorStore((s) => s.addMediaAssets);
   const removeMediaAsset = useEditorStore((s) => s.removeMediaAsset);
@@ -58,6 +60,8 @@ export const LeftSidebar: React.FC = () => {
   const updateClip = useEditorStore((s) => s.updateClip);
   const addClipEffect = useEditorStore((s) => s.addClipEffect);
   const removeClipEffect = useEditorStore((s) => s.removeClipEffect);
+  const applyScenePreset = useEditorStore((s) => s.applyScenePreset);
+  const resetSceneLook = useEditorStore((s) => s.resetSceneLook);
   const notify = useEditorStore((s) => s.notify);
 
   const selectedClip = clips.find((c) => c.id === selectedClipId) || null;
@@ -75,10 +79,12 @@ export const LeftSidebar: React.FC = () => {
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
   const sfxBlobCacheRef = useRef<Map<string, { url: string; waveform: number[]; duration: number; size: number }>>(new Map());
 
-  // Transition studio state
+  // Transition & Filter category state
   const [transitionSide, setTransitionSide] = useState<'in' | 'out' | 'both'>('both');
   const [transitionDuration, setTransitionDuration] = useState<number>(0.7);
   const [lastTransitionId, setLastTransitionId] = useState<string>('fade');
+  const [transitionCategory, setTransitionCategory] = useState<string>('Tümü');
+  const [filterCategory, setFilterCategory] = useState<string>('Tümü');
 
   const contentScrollRef = useRef<HTMLDivElement | null>(null);
   const prevMediaCountRef = useRef<number>(mediaAssets.length);
@@ -858,7 +864,7 @@ export const LeftSidebar: React.FC = () => {
                     lineHeight: 1.35,
                   }}
                 >
-                  ✓ <strong>62 Gerçek Stüdyo Kaydı (CC0 Telifsiz)</strong> — 50 gerçek SFX + 12 fon müziği, ticari kullanıma açık.
+                  ✓ <strong>{SFX_LIBRARY.length} Gerçek Stüdyo Kaydı (CC0 Telifsiz)</strong> — Flashback, rüya, araç, kapı, yürüme/koşma, silah, sinematik & müzikler.
                 </div>
 
                 {/* Search input */}
@@ -871,7 +877,7 @@ export const LeftSidebar: React.FC = () => {
                   <input
                     className="input-dark"
                     style={{ paddingLeft: 28, fontSize: 11 }}
-                    placeholder="Silah, boom, müzik, lo-fi, whoosh, glitch, komedi, alkış..."
+                    placeholder="Flashback, rüya, araba, yürüme, koşma, kapı, silah, boom, whoosh..."
                     value={sfxQuery}
                     onChange={(e) => setSfxQuery(e.target.value)}
                   />
@@ -1116,25 +1122,106 @@ export const LeftSidebar: React.FC = () => {
           </div>
         )}
 
-        {/* EFFECTS TAB */}
+        {/* EFFECTS TAB — 10 One-Click Cinematic Scene Presets + 16 Visual Effects */}
         {leftTab === 'effects' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {/* One-Click Cinematic Scene Presets */}
+            <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                <span style={{ fontWeight: 800, fontSize: 11.5, color: '#eef0f4', display: 'flex', alignItems: 'center', gap: 5 }}>
+                  <Sparkles size={13} color="#00d4e5" /> Hazır Sinematik Sahne Efektleri
+                </span>
+                {selectedClip && (selectedClip.type === 'video' || selectedClip.type === 'image') && (
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{ padding: '2px 7px', fontSize: 9.5, color: '#ff8da1' }}
+                    title="Seçili klipteki sahne filtresini, renk ayarlarını ve efektleri sıfırla"
+                    onClick={() => resetSceneLook(selectedClip.id)}
+                  >
+                    Sıfırla
+                  </button>
+                )}
+              </div>
+              <div style={{ fontSize: 10, color: '#8f99ab', lineHeight: 1.35 }}>
+                Tek tıkla komple film atmosferi (filtre + renk tonu + efekt) uygular. Sonrasında sağ panelden ince ayar yapabilirsiniz.
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                {SCENE_LOOK_PRESETS.map((sp) => {
+                  const isApplied =
+                    selectedClip &&
+                    selectedClip.filterId === sp.filterId &&
+                    sp.effectIds.every((id) => selectedClip.effects.some((e) => e.id === id));
+                  return (
+                    <button
+                      key={sp.id}
+                      type="button"
+                      onClick={() => {
+                        if (!selectedClip) {
+                          notify('Önce zaman çizelgesinden bir video veya görsel klip seçin.', 'info');
+                          return;
+                        }
+                        applyScenePreset(selectedClip.id, sp.id);
+                      }}
+                      title={`${sp.name}: ${sp.subtitle}`}
+                      style={{
+                        background: isApplied ? 'rgba(0,212,229,0.16)' : '#171a22',
+                        border: isApplied ? '1.5px solid #00d4e5' : '1px solid #282e3c',
+                        borderRadius: 8,
+                        padding: 7,
+                        cursor: 'pointer',
+                        textAlign: 'left',
+                        position: 'relative',
+                        color: '#eef0f4',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 4,
+                      }}
+                    >
+                      {sp.badge && (
+                        <span
+                          className="badge-free-pro"
+                          style={{ position: 'absolute', top: 5, right: 5, fontSize: 8, padding: '1px 4px' }}
+                        >
+                          {sp.badge}
+                        </span>
+                      )}
+                      <div
+                        style={{
+                          height: 28,
+                          borderRadius: 5,
+                          background: sp.gradient,
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          fontSize: 15,
+                          boxShadow: 'inset 0 0 0 1px rgba(255,255,255,0.12)',
+                        }}
+                      >
+                        {sp.icon}
+                      </div>
+                      <div style={{ fontSize: 10.5, fontWeight: 700, lineHeight: 1.2 }}>{sp.name}</div>
+                      <div style={{ fontSize: 9.2, color: '#8a94a6', lineHeight: 1.25 }}>{sp.subtitle}</div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             <div
               style={{
                 background: 'rgba(0, 212, 229, 0.08)',
                 border: '1px solid rgba(0, 212, 229, 0.26)',
                 borderRadius: 8,
-                padding: '7px 9px',
-                fontSize: 10.5,
-                lineHeight: 1.4,
+                padding: '6px 9px',
+                fontSize: 10,
+                lineHeight: 1.38,
                 color: '#bfeff4',
               }}
             >
-              <strong style={{ color: '#00d4e5' }}>İpucu:</strong> Birden fazla efekt ekleyebilirsiniz! Seçili klibe{' '}
-              <strong>tıklayın</strong> veya efekti <strong>sürükleyip timeline&apos;daki videonun üzerine</strong>{' '}
-              bırakın. Kaldırmak için klibin üzerindeki efekt simgesine <strong>sağ tıklayın</strong>.
+              <strong style={{ color: '#00d4e5' }}>Tekli Efekt Katmanları ({EFFECT_PRESETS.length}):</strong> Birden fazla efekt birleştirebilirsiniz — tıklayın veya <strong>timeline&apos;daki videonun üzerine sürükleyin</strong>.
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 7 }}>
               {EFFECT_PRESETS.map((ef) => {
                 const isActive = selectedClip?.effects.some((e) => e.id === ef.id);
                 return (
@@ -1154,7 +1241,7 @@ export const LeftSidebar: React.FC = () => {
                       background: isActive ? 'rgba(0,212,229,0.16)' : '#1b1e25',
                       border: isActive ? '1px solid #00d4e5' : '1px solid #282d38',
                       borderRadius: 8,
-                      padding: 9,
+                      padding: 8,
                       cursor: 'grab',
                       textAlign: 'left',
                       position: 'relative',
@@ -1182,23 +1269,31 @@ export const LeftSidebar: React.FC = () => {
                         ✓
                       </span>
                     )}
+                    {!isActive && ef.badge && (
+                      <span
+                        className="badge-free-pro"
+                        style={{ position: 'absolute', top: 6, right: 6, fontSize: 8, padding: '1px 4px' }}
+                      >
+                        {ef.badge}
+                      </span>
+                    )}
                     <div
                       style={{
-                        height: 36,
+                        height: 34,
                         borderRadius: 6,
                         background: `linear-gradient(135deg, ${ef.previewColor}55, #12141a)`,
                         border: `1px solid ${ef.previewColor}77`,
-                        marginBottom: 6,
+                        marginBottom: 5,
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
-                        fontSize: 18,
+                        fontSize: 17,
                       }}
                     >
                       {ef.icon}
                     </div>
-                    <div style={{ fontSize: 11, fontWeight: 600 }}>{ef.name}</div>
-                    <div style={{ fontSize: 10, color: '#7a8394' }}>{ef.category}</div>
+                    <div style={{ fontSize: 10.5, fontWeight: 600 }}>{ef.name}</div>
+                    <div style={{ fontSize: 9.5, color: '#7a8394' }}>{ef.category}</div>
                   </button>
                 );
               })}
@@ -1206,7 +1301,7 @@ export const LeftSidebar: React.FC = () => {
           </div>
         )}
 
-        {/* TRANSITIONS STUDIO TAB (Drag-and-Drop to Seam + Fade In / Fade Out) */}
+        {/* TRANSITIONS STUDIO TAB (24 CapCut Pro Transitions — Drag-and-Drop to Seam + Fade In / Fade Out) */}
         {leftTab === 'transitions' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
             <div
@@ -1220,7 +1315,7 @@ export const LeftSidebar: React.FC = () => {
                 color: '#bfeff4',
               }}
             >
-              <strong style={{ color: '#00d4e5' }}>İpucu:</strong> Geçiş kartını{' '}
+              <strong style={{ color: '#00d4e5' }}>{TRANSITION_PRESETS.length} CapCut Pro Geçişi:</strong> Kartı{' '}
               <strong>sürükleyip timeline&apos;da 2 videonun arasına</strong> bırakabilir veya klipler arasındaki{' '}
               <strong>◫</strong> ikonuna tıklayabilirsiniz.
             </div>
@@ -1295,8 +1390,36 @@ export const LeftSidebar: React.FC = () => {
               </div>
             </div>
 
+            {/* Transition Category Pills */}
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+              {['Tümü', 'Sinema', 'CapCut Pro', 'Trend', 'Hareket', 'Dinamik', 'Klasik', 'Temel'].map((cat) => {
+                const active = transitionCategory === cat;
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setTransitionCategory(cat)}
+                    style={{
+                      padding: '3px 7px',
+                      borderRadius: 999,
+                      border: active ? '1px solid #00d4e5' : '1px solid #282e3c',
+                      background: active ? 'rgba(0, 212, 229, 0.16)' : '#191d26',
+                      color: active ? '#00d4e5' : '#9aa2b1',
+                      fontSize: 9.5,
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {cat}
+                  </button>
+                );
+              })}
+            </div>
+
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 7 }}>
-              {TRANSITION_PRESETS.map((tr) => {
+              {TRANSITION_PRESETS.filter(
+                (tr) => transitionCategory === 'Tümü' || tr.category === transitionCategory
+              ).map((tr) => {
                 const activeIn = selectedClip?.transitionIn?.id === tr.id;
                 const activeOut = selectedClip?.transitionOut?.id === tr.id;
                 const active =
@@ -1328,7 +1451,7 @@ export const LeftSidebar: React.FC = () => {
                       position: 'relative',
                     }}
                   >
-                    {(activeIn || activeOut) && (
+                    {(activeIn || activeOut) ? (
                       <span
                         style={{
                           position: 'absolute',
@@ -1341,10 +1464,17 @@ export const LeftSidebar: React.FC = () => {
                       >
                         {activeIn && activeOut ? 'IN+OUT' : activeIn ? 'IN' : 'OUT'}
                       </span>
-                    )}
+                    ) : tr.badge ? (
+                      <span
+                        className="badge-free-pro"
+                        style={{ position: 'absolute', top: 4, right: 4, fontSize: 7.5, padding: '1px 4px' }}
+                      >
+                        {tr.badge}
+                      </span>
+                    ) : null}
                     <div style={{ fontSize: 19, marginBottom: 3, color: '#00d4e5' }}>{tr.icon}</div>
-                    <div style={{ fontSize: 11, fontWeight: 600 }}>{tr.name}</div>
-                    <div style={{ fontSize: 10, color: '#7a8394' }}>{tr.category} • Sürükle</div>
+                    <div style={{ fontSize: 10.5, fontWeight: 600 }}>{tr.name}</div>
+                    <div style={{ fontSize: 9.5, color: '#7a8394' }}>{tr.category} • Sürükle</div>
                   </button>
                 );
               })}
@@ -1352,38 +1482,79 @@ export const LeftSidebar: React.FC = () => {
           </div>
         )}
 
-        {/* FILTERS TAB */}
+        {/* FILTERS TAB (20 Cinematic Filters + Auto Scene Color Match Shortcut) */}
         {leftTab === 'filters' && (
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-            {FILTER_PRESETS.map((flt) => {
-              const active = (selectedClip?.filterId || 'none') === flt.id;
-              return (
-                <button
-                  key={flt.id}
-                  onClick={() => applyFilterToSelected(flt.id)}
-                  style={{
-                    background: active ? 'rgba(0,212,229,0.16)' : '#1b1e25',
-                    border: active ? '1px solid #00d4e5' : '1px solid #282d38',
-                    borderRadius: 8,
-                    padding: 8,
-                    cursor: 'pointer',
-                    color: '#eef0f4',
-                    textAlign: 'left',
-                  }}
-                >
-                  <div
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
+            <button
+              type="button"
+              className="btn-ai"
+              style={{ width: '100%', fontSize: 11, padding: '8px 10px' }}
+              onClick={() => {
+                setInspectorTab('adjust');
+                notify('Sağdaki "Ayarla" panelinde Otomatik Sahne Renk Eşitleme açıldı.', 'info');
+              }}
+            >
+              <Wand2 size={13} /> Otomatik Sahne Renk Eşitleme (Sağ Panel →)
+            </button>
+
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+              {['Tümü', 'Sinema', 'Retro', 'Estetik', 'Pro', 'Renk', 'Mono'].map((cat) => {
+                const active = filterCategory === cat;
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setFilterCategory(cat)}
                     style={{
-                      height: 44,
-                      borderRadius: 6,
-                      background: flt.previewGradient,
-                      marginBottom: 6,
+                      padding: '3px 7px',
+                      borderRadius: 999,
+                      border: active ? '1px solid #00d4e5' : '1px solid #282e3c',
+                      background: active ? 'rgba(0, 212, 229, 0.16)' : '#191d26',
+                      color: active ? '#00d4e5' : '#9aa2b1',
+                      fontSize: 9.5,
+                      fontWeight: 600,
+                      cursor: 'pointer',
                     }}
-                  />
-                  <div style={{ fontSize: 11, fontWeight: 600 }}>{flt.name}</div>
-                  <div style={{ fontSize: 10, color: '#7a8394' }}>{flt.category}</div>
-                </button>
-              );
-            })}
+                  >
+                    {cat}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+              {FILTER_PRESETS.filter(
+                (flt) => filterCategory === 'Tümü' || flt.id === 'none' || flt.category === filterCategory
+              ).map((flt) => {
+                const active = (selectedClip?.filterId || 'none') === flt.id;
+                return (
+                  <button
+                    key={flt.id}
+                    onClick={() => applyFilterToSelected(flt.id)}
+                    style={{
+                      background: active ? 'rgba(0,212,229,0.16)' : '#1b1e25',
+                      border: active ? '1px solid #00d4e5' : '1px solid #282d38',
+                      borderRadius: 8,
+                      padding: 8,
+                      cursor: 'pointer',
+                      color: '#eef0f4',
+                      textAlign: 'left',
+                    }}
+                  >
+                    <div
+                      style={{
+                        height: 40,
+                        borderRadius: 6,
+                        background: flt.previewGradient,
+                        marginBottom: 6,
+                      }}
+                    />
+                    <div style={{ fontSize: 10.5, fontWeight: 600 }}>{flt.name}</div>
+                    <div style={{ fontSize: 9.5, color: '#7a8394' }}>{flt.category}</div>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         )}
 

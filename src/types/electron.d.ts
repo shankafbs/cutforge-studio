@@ -67,6 +67,25 @@ export interface CutForgeAPI {
   saveExportDialog: (defaultName: string, format: string) => Promise<string | null>;
   getPathForFile?: (file: File) => string;
   probeMedia: (filePath: string) => Promise<ProbedMedia>;
+  analyzeClipColor?: (req: {
+    filePath: string;
+    sourceStart?: number;
+    duration?: number;
+    isImage?: boolean;
+  }) => Promise<{
+    meanR: number;
+    meanG: number;
+    meanB: number;
+    meanLuma: number;
+    lumaStd: number;
+    p10Luma: number;
+    p90Luma: number;
+    meanSat: number;
+    warmth: number;
+    greenTint: number;
+    dominantHex: string;
+    sampleCount: number;
+  }>;
   extractFilmstrip: (filePath: string, duration: number, count?: number) => Promise<string[]>;
   createPreviewProxy: (filePath: string, hasAudio?: boolean) => Promise<string>;
   materializeSfx: (sfxId: string) => Promise<ProbedMedia>;

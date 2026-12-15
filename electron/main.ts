@@ -2,6 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, net, protocol, shell } from 'elect
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  analyzeClipColorStats,
   cancelActiveExport,
   checkFfmpegAvailable,
   createPreviewProxy,
@@ -265,6 +266,7 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('media:probe', (_e, filePath: string) => probeMediaFile(filePath));
+  ipcMain.handle('media:analyzeColor', (_e, req: any) => analyzeClipColorStats(req));
   ipcMain.handle('media:filmstrip', (_e, filePath: string, duration: number, count = 8) =>
     extractVideoFilmstrip(filePath, duration, count)
   );
