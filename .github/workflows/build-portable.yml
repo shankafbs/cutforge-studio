@@ -35,14 +35,31 @@ jobs:
 
       - name: Download FFmpeg & FFprobe (Windows x64 GPL)
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           New-Item -ItemType Directory -Force -Path resources/bin | Out-Null
           $zipPath = "$env:RUNNER_TEMP\ffmpeg-win64.zip"
           $extractDir = "$env:RUNNER_TEMP\ffmpeg-extract"
-          Invoke-WebRequest -Uri "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip" -OutFile $zipPath
+          $url = $null
+          try {
+            $rels = gh api "repos/FFmpeg-Builds/FFmpeg-Builds/releases?per_page=6" | ConvertFrom-Json
+            foreach ($r in $rels) {
+              $asset = $r.assets | Where-Object { $_.name -match 'win64-gpl\.zip$' -and $_.name -notmatch 'shared' } | Select-Object -First 1
+              if ($asset) { $url = $asset.browser_download_url; break }
+            }
+          } catch {
+            Write-Host "GitHub API lookup warning: $_"
+          }
+          if (-not $url) {
+            $url = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip"
+          }
+          Write-Host "Downloading FFmpeg from: $url"
+          Invoke-WebRequest -Uri $url -OutFile $zipPath
           Expand-Archive -Path $zipPath -DestinationPath $extractDir -Force
           $ffmpeg = Get-ChildItem -Path $extractDir -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1
           $ffprobe = Get-ChildItem -Path $extractDir -Recurse -Filter "ffprobe.exe" | Select-Object -First 1
+          if (-not $ffmpeg -or -not $ffprobe) { throw "ffmpeg.exe or ffprobe.exe not found in archive" }
           Copy-Item $ffmpeg.FullName -Destination "resources/bin/ffmpeg.exe" -Force
           Copy-Item $ffprobe.FullName -Destination "resources/bin/ffprobe.exe" -Force
           Get-ChildItem resources/bin
