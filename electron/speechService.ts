@@ -5,6 +5,7 @@ import http from 'node:http';
 import https from 'node:https';
 import os from 'node:os';
 import path from 'node:path';
+import { detectFilterComplexFileFlag, escapeFfmpegPath } from './ffmpegService';
 
 const activeSpeechChildren = new Set<ChildProcess>();
 let activeSpeechAbort: AbortController | null = null;
@@ -1174,104 +1175,146 @@ function encodeWavToMp3(wavPath: string, mp3Path: string, durationSec: number): 
  * Mixes multiple timeline clips into ONE single 16kHz mono vocal-cleaned WAV stream aligned to `baseOffset`.
  * Eliminates duplicate/overlapping STT calls and makes full-timeline Groq transcription finish in ~2-3 seconds!
  */
-function extractMixedTimelineAudio(
+async function extractMixedTimelineAudio(
   clips: Array<TimelineSttClip & { audioStreamCount: number }>,
   baseOffset: number,
   outWavPath: string,
   opts?: { boost?: boolean; plainFallback?: boolean }
 ): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const ffmpeg = resolveFfmpegBin();
-    const args: string[] = ['-y'];
-    const filterParts: string[] = [];
-    const mixLabels: string[] = [];
+  const ffmpeg = resolveFfmpegBin();
+  const filterFileFlag = await detectFilterComplexFileFlag(ffmpeg);
+  const filterScriptPath = path.join(
+    os.tmpdir(),
+    `cutforge_speech_fc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.txt`
+  );
 
-    clips.forEach((c, idx) => {
-      const speed = Math.max(0.25, Math.min(4, Number(c.speed) || 1));
-      const clipDur = Math.max(0.25, Number(c.clipDuration) || 0.25);
-      const sourceDur = Math.max(0.25, clipDur * speed);
-      const sourceStart = Math.max(0, Number(c.sourceStart) || 0);
-      const delayMs = Math.max(0, Math.round((Math.max(0, c.clipStartTime) - baseOffset) * 1000));
-
-      args.push('-ss', sourceStart.toFixed(3), '-t', sourceDur.toFixed(3), '-i', c.filePath);
-
-      const chain: string[] = [];
-      let inputTag = `[${idx}:a:0]`;
-      if (!opts?.plainFallback && c.audioStreamCount > 1) {
-        const capped = Math.min(4, c.audioStreamCount);
-        const multiTags = Array.from({ length: capped }, (_, si) => `[${idx}:a:${si}]`).join('');
-        filterParts.push(`${multiTags}amix=inputs=${capped}:duration=longest:normalize=0[m${idx}]`);
-        inputTag = `[m${idx}]`;
-      }
-
-      chain.push('aformat=sample_rates=16000:channel_layouts=mono');
-      chain.push(...buildAtempoChain(speed));
-      if (c.reversed) chain.push('areverse');
-      chain.push(`atrim=0:${clipDur.toFixed(3)}`, 'asetpts=PTS-STARTPTS');
-      if (typeof c.volume === 'number' && Math.abs(c.volume - 1) > 0.02) {
-        chain.push(`volume=${Math.max(0.05, Math.min(3, c.volume)).toFixed(2)}`);
-      }
-      if (delayMs > 0) {
-        chain.push(`adelay=${delayMs}`);
-      }
-
-      filterParts.push(`${inputTag}${chain.join(',')}[a${idx}]`);
-      mixLabels.push(`[a${idx}]`);
-    });
-
-    // Pass 1 keeps natural dynamics (no dynaudnorm pumping silent clips into hiss that causes hallucinations!)
-    const speechFilter = opts?.plainFallback
-      ? 'aformat=sample_rates=16000:channel_layouts=mono'
-      : opts?.boost
-      ? 'highpass=f=100,lowpass=f=7200,dynaudnorm=f=100:g=11:p=0.96:m=20,volume=1.6'
-      : 'highpass=f=85,lowpass=f=7600';
-
-    if (mixLabels.length === 1) {
-      filterParts.push(`${mixLabels[0]}${speechFilter}[aout]`);
-    } else {
-      filterParts.push(
-        `${mixLabels.join('')}amix=inputs=${mixLabels.length}:duration=longest:dropout_transition=0:normalize=0,${speechFilter}[aout]`
-      );
+  const cleanupScript = () => {
+    try {
+      if (fs.existsSync(filterScriptPath)) fs.unlinkSync(filterScriptPath);
+    } catch {
+      // ignore
     }
+  };
 
-    args.push(
-      '-filter_complex',
-      filterParts.join(';'),
-      '-map',
-      '[aout]',
-      '-vn',
-      '-ar',
-      '16000',
-      '-ac',
-      '1',
-      '-c:a',
-      'pcm_s16le',
-      outWavPath
-    );
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const args: string[] = ['-y'];
+      const filterParts: string[] = [];
+      const mixLabels: string[] = [];
+      const MAX_CLI_INPUT_CHARS = 18000;
+      let estimatedCliChars = 1200 + ffmpeg.length + outWavPath.length;
+      let inputIdx = 0;
 
-    const proc = spawn(ffmpeg, args, { windowsHide: true });
-    registerSpeechChild(proc);
-    let errTail = '';
-    proc.stderr.on('data', (d: Buffer) => {
-      errTail = (errTail + d.toString()).slice(-700);
-    });
-    proc.on('error', reject);
-    proc.on('close', (code) => {
-      if (speechCancelRequested) {
-        reject(new Error('Altyazı oluşturma iptal edildi.'));
+      clips.forEach((c, idx) => {
+        const speed = Math.max(0.25, Math.min(4, Number(c.speed) || 1));
+        const clipDur = Math.max(0.25, Number(c.clipDuration) || 0.25);
+        const sourceDur = Math.max(0.25, clipDur * speed);
+        const sourceStart = Math.max(0, Number(c.sourceStart) || 0);
+        const delayMs = Math.max(0, Math.round((Math.max(0, c.clipStartTime) - baseOffset) * 1000));
+
+        const argCost = c.filePath.length + 34;
+        const chain: string[] = [];
+        let inputTag: string;
+
+        if (estimatedCliChars + argCost <= MAX_CLI_INPUT_CHARS) {
+          const curIn = inputIdx++;
+          args.push('-ss', sourceStart.toFixed(3), '-t', sourceDur.toFixed(3), '-i', c.filePath);
+          estimatedCliChars += argCost;
+          inputTag = `[${curIn}:a:0]`;
+          if (!opts?.plainFallback && c.audioStreamCount > 1) {
+            const capped = Math.min(4, c.audioStreamCount);
+            const multiTags = Array.from({ length: capped }, (_, si) => `[${curIn}:a:${si}]`).join('');
+            filterParts.push(`${multiTags}amix=inputs=${capped}:duration=longest:normalize=0[m${idx}]`);
+            inputTag = `[m${idx}]`;
+          }
+        } else {
+          filterParts.push(`amovie=filename='${escapeFfmpegPath(c.filePath)}'[amv${idx}]`);
+          inputTag = `[amv${idx}]`;
+          chain.push(
+            `atrim=start=${sourceStart.toFixed(3)}:end=${(sourceStart + sourceDur).toFixed(3)}`,
+            'asetpts=PTS-STARTPTS'
+          );
+        }
+
+        chain.push('aformat=sample_rates=16000:channel_layouts=mono');
+        chain.push(...buildAtempoChain(speed));
+        if (c.reversed) chain.push('areverse');
+        chain.push(`atrim=0:${clipDur.toFixed(3)}`, 'asetpts=PTS-STARTPTS');
+        if (typeof c.volume === 'number' && Math.abs(c.volume - 1) > 0.02) {
+          chain.push(`volume=${Math.max(0.05, Math.min(3, c.volume)).toFixed(2)}`);
+        }
+        if (delayMs > 0) {
+          chain.push(`adelay=${delayMs}`);
+        }
+
+        filterParts.push(`${inputTag}${chain.join(',')}[a${idx}]`);
+        mixLabels.push(`[a${idx}]`);
+      });
+
+      // Pass 1 keeps natural dynamics (no dynaudnorm pumping silent clips into hiss that causes hallucinations!)
+      const speechFilter = opts?.plainFallback
+        ? 'aformat=sample_rates=16000:channel_layouts=mono'
+        : opts?.boost
+        ? 'highpass=f=100,lowpass=f=7200,dynaudnorm=f=100:g=11:p=0.96:m=20,volume=1.6'
+        : 'highpass=f=85,lowpass=f=7600';
+
+      if (mixLabels.length === 1) {
+        filterParts.push(`${mixLabels[0]}${speechFilter}[aout]`);
+      } else {
+        filterParts.push(
+          `${mixLabels.join('')}amix=inputs=${mixLabels.length}:duration=longest:dropout_transition=0:normalize=0,${speechFilter}[aout]`
+        );
+      }
+
+      fs.writeFileSync(filterScriptPath, filterParts.join(';\n'), 'utf-8');
+
+      args.push(
+        filterFileFlag,
+        filterScriptPath,
+        '-map',
+        '[aout]',
+        '-vn',
+        '-ar',
+        '16000',
+        '-ac',
+        '1',
+        '-c:a',
+        'pcm_s16le',
+        outWavPath
+      );
+
+      let proc: ChildProcess;
+      try {
+        proc = spawn(ffmpeg, args, { windowsHide: true });
+      } catch (err) {
+        reject(err);
         return;
       }
-      if (code === 0 && fs.existsSync(outWavPath) && fs.statSync(outWavPath).size > 256) {
-        resolve();
-      } else if (!opts?.plainFallback) {
-        extractMixedTimelineAudio(clips, baseOffset, outWavPath, { ...opts, plainFallback: true })
-          .then(resolve)
-          .catch(() => reject(new Error(`Zaman çizelgesi sesi birleştirilemedi (kod ${code}): ${errTail.slice(-240)}`)));
-      } else {
-        reject(new Error(`Zaman çizelgesi sesi birleştirilemedi (kod ${code}): ${errTail.slice(-240)}`));
-      }
+      registerSpeechChild(proc);
+      let errTail = '';
+      proc.stderr?.on('data', (d: Buffer) => {
+        errTail = (errTail + d.toString()).slice(-700);
+      });
+      proc.on('error', reject);
+      proc.on('close', (code) => {
+        if (speechCancelRequested) {
+          reject(new Error('Altyazı oluşturma iptal edildi.'));
+          return;
+        }
+        if (code === 0 && fs.existsSync(outWavPath) && fs.statSync(outWavPath).size > 256) {
+          resolve();
+        } else if (!opts?.plainFallback) {
+          extractMixedTimelineAudio(clips, baseOffset, outWavPath, { ...opts, plainFallback: true })
+            .then(resolve)
+            .catch(() => reject(new Error(`Zaman çizelgesi sesi birleştirilemedi (kod ${code}): ${errTail.slice(-240)}`)));
+        } else {
+          reject(new Error(`Zaman çizelgesi sesi birleştirilemedi (kod ${code}): ${errTail.slice(-240)}`));
+        }
+      });
     });
-  });
+  } finally {
+    cleanupScript();
+  }
 }
 
 async function ensureLocalWhisperModel(

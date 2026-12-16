@@ -63,6 +63,17 @@ jobs:
           Copy-Item $ffmpeg.FullName -Destination "resources/bin/ffmpeg.exe" -Force
           Copy-Item $ffprobe.FullName -Destination "resources/bin/ffprobe.exe" -Force
           Get-ChildItem resources/bin
+          $fcTest = "$env:RUNNER_TEMP\fc_smoke.txt"
+          Set-Content -Path $fcTest -Value "[0:v]null[out]" -Encoding utf8
+          & "resources/bin/ffmpeg.exe" -hide_banner -loglevel error -f lavfi -i "color=c=black:s=16x16:d=0.05" -/filter_complex $fcTest -map "[out]" -f null -
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "Windows FFmpeg verified: -/filter_complex supported!"
+          } else {
+            & "resources/bin/ffmpeg.exe" -hide_banner -loglevel error -f lavfi -i "color=c=black:s=16x16:d=0.05" -filter_complex_script $fcTest -map "[out]" -f null -
+            if ($LASTEXITCODE -ne 0) { throw "Neither -/filter_complex nor -filter_complex_script worked on bundled ffmpeg.exe!" }
+            Write-Host "Windows FFmpeg verified: -filter_complex_script supported!"
+          }
+          Remove-Item $fcTest -Force -ErrorAction SilentlyContinue
 
       - name: Download Whisper.cpp CLI (Windows x64 for Turkish Auto-Captions)
         shell: pwsh
@@ -107,5 +118,5 @@ jobs:
           } else {
             gh release create $tag $exe `
               --title "CutForge Studio $tag (Portable Free Pro)" `
-              --notes "CutForge Studio $tag — 115 gerçek stüdyo kaydı CC0 film/sinema ses efekti & müzik (Flashback, Flashforward, Hayal/Rüya, Araç, Kapı, Yürüme/Koşma Foley, Silah, Geçiş, Korku/Atmosfer), 10 tek tıkla Hazır Sinematik Sahne Paketi (Flashback, Hayal Görme, Eski Zaman, Modern 4K, VHS, Gerilim, Aksiyon, Noir), 24 CapCut Pro geçişi, 20 sahne filtresi, 16 görsel efekt ve Otomatik Sahne Renk Eşitleme (Color Match)."
+              --notes "CutForge Studio $tag — Uzun/çok klipli/çok altyazılı projelerde Windows 32.767 karakter komut satırı sınırına takılan \`spawn ENAMETOOLONG\` dışa aktarma hatası kalıcı olarak çözüldü (FFmpeg 6/7/8/9+ uyumlu dosya tabanlı filtergraph, ortak klip video/ses giriş paylaşımı ve aşırı büyük projeler için otomatik movie/amovie taşma koruması). Ayrıca 115 gerçek CC0 ses efekti, 10 tek tıkla Hazır Sinematik Sahne Paketi, 24 geçiş, 20 filtre, 16 görsel efekt, Otomatik Renk Eşitleme ve kusursuz MP3 içe aktarma dahildir."
           }

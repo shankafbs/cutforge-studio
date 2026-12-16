@@ -161,6 +161,67 @@ export function checkFfmpegAvailable(): Promise<{ available: boolean; path: stri
   });
 }
 
+export type FilterComplexFileFlag = '-/filter_complex' | '-filter_complex_script';
+const filterComplexFileFlagCache = new Map<string, FilterComplexFileFlag>();
+
+/**
+ * Detects whether the active FFmpeg binary supports `-/filter_complex <file>`
+ * (FFmpeg 7.1 / 8 / 9+ master, where `-filter_complex_script` was removed in 9.0)
+ * or falls back to `-filter_complex_script <file>` (FFmpeg 5 / 6).
+ */
+export async function detectFilterComplexFileFlag(ffmpegBin?: string): Promise<FilterComplexFileFlag> {
+  const ffmpeg = ffmpegBin || resolveBinary('ffmpeg');
+  const cached = filterComplexFileFlagCache.get(ffmpeg);
+  if (cached) return cached;
+
+  const probeFile = path.join(
+    os.tmpdir(),
+    `cf_fc_probe_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.txt`
+  );
+  try {
+    fs.writeFileSync(probeFile, '[0:v]null[out]\n', 'utf-8');
+    const supportsSlash = await new Promise<boolean>((resolve) => {
+      try {
+        const proc = spawn(
+          ffmpeg,
+          [
+            '-hide_banner',
+            '-loglevel',
+            'error',
+            '-f',
+            'lavfi',
+            '-i',
+            'color=c=black:s=16x16:d=0.05',
+            '-/filter_complex',
+            probeFile,
+            '-map',
+            '[out]',
+            '-f',
+            'null',
+            '-',
+          ],
+          { windowsHide: true }
+        );
+        proc.on('error', () => resolve(false));
+        proc.on('close', (code) => resolve(code === 0));
+      } catch {
+        resolve(false);
+      }
+    });
+    const flag: FilterComplexFileFlag = supportsSlash ? '-/filter_complex' : '-filter_complex_script';
+    filterComplexFileFlagCache.set(ffmpeg, flag);
+    return flag;
+  } catch {
+    return '-filter_complex_script';
+  } finally {
+    try {
+      if (fs.existsSync(probeFile)) fs.unlinkSync(probeFile);
+    } catch {
+      // ignore
+    }
+  }
+}
+
 export function makeMediaUrl(filePath: string): string {
   return buildLocalMediaUrl(filePath);
 }
@@ -1170,30 +1231,57 @@ export function exportProjectWithFfmpeg(
   args.push('-f', 'lavfi', '-i', `color=c=${bgColorHex}:s=${outW}x${outH}:r=${fps}:d=${totalDuration.toFixed(3)}`);
 
   let nextInputIdx = 1;
-
-  // Allocate a dedicated FFmpeg input per clip consumer to prevent stream-reuse deadlocks on split clips & blur backgrounds
-  const ensureInput = (filePath: string, isImage: boolean): number => {
-    if (isImage) {
-      args.push('-loop', '1', '-i', filePath);
-    } else {
-      args.push('-i', filePath);
-    }
-    return nextInputIdx++;
-  };
+  let nextMovieIdx = 0;
+  // Keep total CLI args well below Windows CreateProcessW's 32,767-char limit (ENAMETOOLONG)
+  const MAX_CLI_INPUT_CHARS = 18000;
+  let estimatedCliChars = 1500 + (ffmpeg.length || 40) + String(settings.outputPath || '').length;
+  const clipVideoInputIdx = new Map<string, number>();
 
   const filterParts: string[] = [];
   let currentVideoLabel = '0:v';
+
+  // Allocate an FFmpeg input per clip consumer (reusing a clip's own video input for its audio to halve CLI args/handles,
+  // and spilling to movie=/amovie= inside the filtergraph script file if hundreds of clips would ever exceed Windows' CLI limit)
+  const allocateMediaStream = (
+    filePath: string,
+    isImage: boolean,
+    kind: 'v' | 'a',
+    reuseInputIdx?: number
+  ): { streamTag: string; inputIdx?: number; viaMovieFilter: boolean } => {
+    if (reuseInputIdx !== undefined) {
+      return { streamTag: `[${reuseInputIdx}:${kind}]`, inputIdx: reuseInputIdx, viaMovieFilter: false };
+    }
+    const argCost = filePath.length + (isImage ? 18 : 8);
+    if (estimatedCliChars + argCost <= MAX_CLI_INPUT_CHARS) {
+      if (isImage) {
+        args.push('-loop', '1', '-i', filePath);
+      } else {
+        args.push('-i', filePath);
+      }
+      estimatedCliChars += argCost;
+      const idx = nextInputIdx++;
+      return { streamTag: `[${idx}:${kind}]`, inputIdx: idx, viaMovieFilter: false };
+    }
+    const mvId = nextMovieIdx++;
+    const label = kind === 'v' ? `mv${mvId}` : `amv${mvId}`;
+    const filterName = kind === 'v' ? 'movie' : 'amovie';
+    filterParts.push(`${filterName}=filename='${escapeFfmpegPath(filePath)}'[${label}]`);
+    return { streamTag: `[${label}]`, viaMovieFilter: true };
+  };
 
   // Auto-Blurred Fill Background behind video clips (CapCut/OpenCut signature Reels feature!)
   if (project.backgroundMode === 'blur') {
     visualClips.forEach((item, idx) => {
       const { clip, asset } = item;
       const isImg = clip.type === 'image';
-      const inIdx = ensureInput(asset.filePath, isImg);
+      const src = allocateMediaStream(asset.filePath, isImg, 'v');
       const bgLabel = `bg${idx}`;
       const speed = Math.max(0.25, Math.min(8, Number(clip.speed || 1)));
       const bgChain: string[] = [];
       if (isImg) {
+        if (src.viaMovieFilter) {
+          bgChain.push(`fps=${fps}`, `tpad=stop_mode=clone:stop_duration=${clip.duration.toFixed(3)}`);
+        }
         bgChain.push(`trim=duration=${clip.duration.toFixed(3)}`, 'setpts=PTS-STARTPTS');
       } else if (clip.frozen) {
         bgChain.push(
@@ -1215,7 +1303,7 @@ export function exportProjectWithFfmpeg(
         'eq=brightness=-0.06',
         `setpts=PTS+${clip.startTime.toFixed(3)}/TB`
       );
-      filterParts.push(`[${inIdx}:v]${bgChain.join(',')}[${bgLabel}]`);
+      filterParts.push(`${src.streamTag}${bgChain.join(',')}[${bgLabel}]`);
       const nextLabel = `bgov${idx}`;
       const startT = clip.startTime.toFixed(3);
       const endT = (clip.startTime + clip.duration).toFixed(3);
@@ -1262,7 +1350,10 @@ export function exportProjectWithFfmpeg(
   visualClips.forEach((item, idx) => {
     const { clip, asset } = item;
     const isImg = clip.type === 'image';
-    const inIdx = ensureInput(asset.filePath, isImg);
+    const src = allocateMediaStream(asset.filePath, isImg, 'v');
+    if (!isImg && !clip.frozen && src.inputIdx !== undefined) {
+      clipVideoInputIdx.set(clip.id, src.inputIdx);
+    }
     const vLabel = `vc${idx}`;
 
     const seamIn = seamInMap.get(clip.id);
@@ -1277,6 +1368,9 @@ export function exportProjectWithFfmpeg(
     const speed = Math.max(0.25, Math.min(8, Number(clip.speed || 1)));
 
     if (isImg) {
+      if (src.viaMovieFilter) {
+        chain.push(`fps=${fps}`, `tpad=stop_mode=clone:stop_duration=${paddedTotalDur.toFixed(3)}`);
+      }
       chain.push(`trim=duration=${paddedTotalDur.toFixed(3)}`, 'setpts=PTS-STARTPTS');
     } else if (clip.frozen) {
       chain.push(
@@ -1300,7 +1394,7 @@ export function exportProjectWithFfmpeg(
       }
     }
 
-    let streamIn = `[${inIdx}:v]`;
+    let streamIn = src.streamTag;
     const scaleMult = Math.max(0.1, Number(clip.transform?.scale || 1));
     const sw = Math.max(2, Math.round(outW * scaleMult));
     const sh = Math.max(2, Math.round(outH * scaleMult));
@@ -1729,10 +1823,12 @@ export function exportProjectWithFfmpeg(
     audioClips.forEach((item, idx) => {
       const { clip, asset } = item;
       if (clip.frozen) return; // frozen frames are silent
-      const inIdx = ensureInput(asset.filePath, false);
+      const canReuseVideoInput = Boolean(clip.reversed) === Boolean(clip.audio?.reverse);
+      const reuseIdx = canReuseVideoInput ? clipVideoInputIdx.get(clip.id) : undefined;
+      const src = allocateMediaStream(asset.filePath, false, 'a', reuseIdx);
       const aLabel = `ac${idx}`;
       const aChain = buildClipAudioFilterChain(clip);
-      filterParts.push(`[${inIdx}:a]${aChain.join(',')}[${aLabel}]`);
+      filterParts.push(`${src.streamTag}${aChain.join(',')}[${aLabel}]`);
       audioLabels.push(`[${aLabel}]`);
     });
   }
@@ -1745,20 +1841,7 @@ export function exportProjectWithFfmpeg(
     finalAudioLabel = '[aout]';
   }
 
-  // Base arguments shared between GPU attempt and automatic CPU fallback
-  const baseArgs = [...args];
-  baseArgs.push('-threads', '0', '-filter_threads', '0', '-filter_complex_threads', '0');
-
-  if (filterParts.length > 0) {
-    baseArgs.push('-filter_complex', filterParts.join(';'));
-  }
-
   const mappedVideo = currentVideoLabel === '0:v' ? '0:v' : `[${currentVideoLabel}]`;
-  baseArgs.push('-map', mappedVideo);
-  if (finalAudioLabel) {
-    baseArgs.push('-map', finalAudioLabel);
-  }
-  baseArgs.push('-t', totalDuration.toFixed(3), '-r', String(fps));
 
   const buildCodecArgs = (encoderName: string): string[] => {
     const cArgs: string[] = [];
@@ -1810,75 +1893,105 @@ export function exportProjectWithFfmpeg(
     return cArgs;
   };
 
-  const runEncode = (
-    encoderName: string,
-    encoderDisplay: string
-  ): Promise<{ success: boolean; code: number | null; detail: string }> =>
-    new Promise((resolve) => {
-      const fullArgs = [...baseArgs, ...buildCodecArgs(encoderName)];
-      const proc = spawn(ffmpeg, fullArgs, { windowsHide: true });
-      activeExportProcess = proc;
-      let stderrTail = '';
-      const errorLines: string[] = [];
-
-      proc.stderr.on('data', (chunk: Buffer) => {
-        const txt = chunk.toString();
-        stderrTail = (stderrTail + txt).slice(-1400);
-        for (const line of txt.split(/\r?\n/)) {
-          if (/error|invalid|failed|unable|no such|cannot/i.test(line)) {
-            errorLines.push(line.trim());
-          }
-        }
-        const match = txt.match(/time=(\d+):(\d+):(\d+\.\d+)/);
-        if (match) {
-          const secs = parseInt(match[1], 10) * 3600 + parseInt(match[2], 10) * 60 + parseFloat(match[3]);
-          const pct = Math.min(99, Math.max(2, (secs / totalDuration) * 100));
-          onProgress({
-            percent: pct,
-            timeText: `${secs.toFixed(1)}s / ${totalDuration.toFixed(1)}s`,
-            status: `${encoderDisplay} • Render (${secs.toFixed(1)}s / ${totalDuration.toFixed(1)}s)...`,
-          });
-        }
-      });
-
-      proc.on('error', (err) => {
-        activeExportProcess = null;
-        resolve({ success: false, code: -1, detail: err.message });
-      });
-
-      proc.on('close', (code) => {
-        activeExportProcess = null;
-        if (code === 0) {
-          resolve({ success: true, code: 0, detail: '' });
-        } else {
-          const detail = errorLines.slice(-6).join(' | ') || stderrTail.slice(-400);
-          resolve({ success: false, code, detail });
-        }
-      });
-    });
-
   return (async () => {
-    const startTs = Date.now();
-    const wantsHevc = settings.codec === 'libx265';
-    const cpuEncoder = wantsHevc ? 'libx265' : 'libx264';
-    const useHw = settings.useHardwareAccel !== false;
-
-    let hwEncoder: string | null = null;
-    let hwLabel = 'CPU';
-    if (useHw) {
-      const hw = await detectHardwareEncoders();
-      hwEncoder = wantsHevc ? hw.hevc : hw.h264;
-      hwLabel =
-        hw.vendor === 'nvidia'
-          ? '⚡ NVIDIA NVENC'
-          : hw.vendor === 'intel'
-          ? '⚡ Intel QSV'
-          : hw.vendor === 'amd'
-          ? '⚡ AMD AMF'
-          : 'CPU';
-    }
-
     try {
+      const startTs = Date.now();
+      const wantsHevc = settings.codec === 'libx265';
+      const cpuEncoder = wantsHevc ? 'libx265' : 'libx264';
+      const useHw = settings.useHardwareAccel !== false;
+
+      // Base arguments shared between GPU attempt and automatic CPU fallback.
+      // Always pass the complex filtergraph via a temp UTF-8 script file so Windows NEVER hits
+      // CreateProcessW's 32,767-char CLI limit (ENAMETOOLONG) on multi-minute/multi-caption projects!
+      const baseArgs = [...args];
+      baseArgs.push('-threads', '0', '-filter_threads', '0', '-filter_complex_threads', '0');
+
+      if (filterParts.length > 0) {
+        const filterFileFlag = await detectFilterComplexFileFlag(ffmpeg);
+        const filterScriptPath = path.join(
+          tmpDir,
+          `cutforge_fc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.txt`
+        );
+        fs.writeFileSync(filterScriptPath, filterParts.join(';\n'), 'utf-8');
+        tempTextFiles.push(filterScriptPath);
+        baseArgs.push(filterFileFlag, filterScriptPath);
+      }
+
+      baseArgs.push('-map', mappedVideo);
+      if (finalAudioLabel) {
+        baseArgs.push('-map', finalAudioLabel);
+      }
+      baseArgs.push('-t', totalDuration.toFixed(3), '-r', String(fps));
+
+      const runEncode = (
+        encoderName: string,
+        encoderDisplay: string
+      ): Promise<{ success: boolean; code: number | null; detail: string }> =>
+        new Promise((resolve) => {
+          const fullArgs = [...baseArgs, ...buildCodecArgs(encoderName)];
+          let proc: ChildProcess;
+          try {
+            proc = spawn(ffmpeg, fullArgs, { windowsHide: true });
+          } catch (err: any) {
+            activeExportProcess = null;
+            resolve({ success: false, code: -1, detail: err?.message || String(err) });
+            return;
+          }
+          activeExportProcess = proc;
+          let stderrTail = '';
+          const errorLines: string[] = [];
+
+          proc.stderr?.on('data', (chunk: Buffer) => {
+            const txt = chunk.toString();
+            stderrTail = (stderrTail + txt).slice(-1400);
+            for (const line of txt.split(/\r?\n/)) {
+              if (/error|invalid|failed|unable|no such|cannot/i.test(line)) {
+                errorLines.push(line.trim());
+              }
+            }
+            const match = txt.match(/time=(\d+):(\d+):(\d+\.\d+)/);
+            if (match) {
+              const secs = parseInt(match[1], 10) * 3600 + parseInt(match[2], 10) * 60 + parseFloat(match[3]);
+              const pct = Math.min(99, Math.max(2, (secs / totalDuration) * 100));
+              onProgress({
+                percent: pct,
+                timeText: `${secs.toFixed(1)}s / ${totalDuration.toFixed(1)}s`,
+                status: `${encoderDisplay} • Render (${secs.toFixed(1)}s / ${totalDuration.toFixed(1)}s)...`,
+              });
+            }
+          });
+
+          proc.on('error', (err) => {
+            activeExportProcess = null;
+            resolve({ success: false, code: -1, detail: err.message });
+          });
+
+          proc.on('close', (code) => {
+            activeExportProcess = null;
+            if (code === 0) {
+              resolve({ success: true, code: 0, detail: '' });
+            } else {
+              const detail = errorLines.slice(-6).join(' | ') || stderrTail.slice(-400);
+              resolve({ success: false, code, detail });
+            }
+          });
+        });
+
+      let hwEncoder: string | null = null;
+      let hwLabel = 'CPU';
+      if (useHw) {
+        const hw = await detectHardwareEncoders();
+        hwEncoder = wantsHevc ? hw.hevc : hw.h264;
+        hwLabel =
+          hw.vendor === 'nvidia'
+            ? '⚡ NVIDIA NVENC'
+            : hw.vendor === 'intel'
+            ? '⚡ Intel QSV'
+            : hw.vendor === 'amd'
+            ? '⚡ AMD AMF'
+            : 'CPU';
+      }
+
       if (hwEncoder) {
         onProgress({ percent: 3, timeText: '0.0s', status: `${hwLabel} donanım hızlandırma başlatılıyor...` });
         const gpuAttempt = await runEncode(hwEncoder, hwLabel);
