@@ -293,7 +293,14 @@ export const App: React.FC = () => {
     };
 
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    const clearDrag = () => setIsDraggingFiles(false);
+    window.addEventListener('drop', clearDrag, true);
+    window.addEventListener('dragend', clearDrag, true);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('drop', clearDrag, true);
+      window.removeEventListener('dragend', clearDrag, true);
+    };
   }, []);
 
   // Global Drag & Drop from Windows Explorer
@@ -314,12 +321,14 @@ export const App: React.FC = () => {
             const info = await window.cutforge.probeMedia(fullPath);
             loaded.push({ id: createId('media'), ...info });
           }
-        } catch {
-          state.notify(`Dosya okunamadı: ${file.name}`, 'error');
+        } catch (err) {
+          state.notify(`Dosya okunamadı (${file.name}): ${err instanceof Error ? err.message : String(err)}`, 'error');
         }
       } else {
         const url = URL.createObjectURL(file);
-        const type = file.type.startsWith('video') ? 'video' : file.type.startsWith('audio') ? 'audio' : 'image';
+        const ext = file.name.toLowerCase();
+        const isAudio = file.type.startsWith('audio') || /\.(mp3|wav|m4a|aac|ogg|flac|opus|wma)$/.test(ext);
+        const type = isAudio ? 'audio' : file.type.startsWith('video') ? 'video' : 'image';
         loaded.push({
           id: createId('media'),
           name: file.name,
@@ -344,7 +353,7 @@ export const App: React.FC = () => {
         }
         state.notify(`${loaded.length} dosya içe aktarıldı ve zaman çizelgesine eklendi!`, 'success');
       } else {
-        state.notify(`${loaded.length} dosya medya kütüphanesine eklendi!`, 'success');
+        state.notify(`${loaded.length} dosya medya kütüphanesine eklendi! (Doğrudan zaman çizelgesine bırakarak anında yerleştirebilirsiniz)`, 'success');
       }
       for (const asset of loaded) {
         if (asset.type === 'video' && window.cutforge?.extractFilmstrip) {

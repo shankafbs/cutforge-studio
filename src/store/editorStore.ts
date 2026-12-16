@@ -835,12 +835,12 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       createdNewAudioTrackName = targetTrack.name;
     } else {
       targetTrack = trackId
-        ? state.tracks.find((t) => t.id === trackId)
-        : state.tracks.find((t) => t.id === (targetTrackType === 'audio' ? 'track_audio_1' : 'track_video_1')) ||
-          state.tracks.find((t) => t.type === targetTrackType);
+        ? state.tracks.find((t) => t.id === trackId && !t.locked)
+        : state.tracks.find((t) => t.id === (targetTrackType === 'audio' ? 'track_audio_1' : 'track_video_1') && !t.locked) ||
+          state.tracks.find((t) => t.type === targetTrackType && !t.locked);
 
       if (!targetTrack) {
-        targetTrack = createTrackWithoutHistory(targetTrackType);
+        targetTrack = state.tracks.find((t) => t.type === targetTrackType && !t.locked) || createTrackWithoutHistory(targetTrackType);
       }
     }
 

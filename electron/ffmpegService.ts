@@ -263,24 +263,51 @@ export function createPreviewProxy(filePath: string, hasAudio = true): Promise<s
 export async function extractWaveform(filePath: string, samples = 160): Promise<number[]> {
   const ffmpeg = resolveBinary('ffmpeg');
   return new Promise((resolve) => {
-    const proc = spawn(ffmpeg, [
-      '-i',
-      filePath,
-      '-ac',
-      '1',
-      '-ar',
-      '2000',
-      '-f',
-      's16le',
-      '-vn',
-      'pipe:1',
-    ]);
+    const proc = spawn(
+      ffmpeg,
+      [
+        '-hide_banner',
+        '-loglevel',
+        'error',
+        '-i',
+        filePath,
+        '-t',
+        '600',
+        '-ac',
+        '1',
+        '-ar',
+        '2000',
+        '-f',
+        's16le',
+        '-vn',
+        'pipe:1',
+      ],
+      { windowsHide: true }
+    );
     const chunks: Buffer[] = [];
+    let settled = false;
+    const finish = (res: number[]) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(res);
+    };
+    const timer = setTimeout(() => {
+      try {
+        proc.kill('SIGKILL');
+      } catch {
+        // ignore
+      }
+      finish([]);
+    }, 12000);
+
+    // Always drain stderr so Windows pipe buffers never deadlock on MP3 ID3/VBR warnings!
+    proc.stderr?.resume();
     proc.stdout.on('data', (d: Buffer) => chunks.push(d));
-    proc.on('error', () => resolve([]));
+    proc.on('error', () => finish([]));
     proc.on('close', () => {
       const buf = Buffer.concat(chunks);
-      if (buf.length < 4) return resolve([]);
+      if (buf.length < 4) return finish([]);
       const totalSamples = Math.floor(buf.length / 2);
       const step = Math.max(1, Math.floor(totalSamples / samples));
       const peaks: number[] = [];
@@ -296,7 +323,7 @@ export async function extractWaveform(filePath: string, samples = 160): Promise<
         peaks.push(peak);
         if (peak > maxPeak) maxPeak = peak;
       }
-      resolve(peaks.map((p) => Number((p / maxPeak).toFixed(3))));
+      finish(peaks.map((p) => Number((p / maxPeak).toFixed(3))));
     });
   });
 }
@@ -308,32 +335,56 @@ export function extractSingleThumbnail(
 ): Promise<string | undefined> {
   const ffmpeg = resolveBinary('ffmpeg');
   return new Promise((resolve) => {
-    const proc = spawn(ffmpeg, [
-      '-ss',
-      Math.max(0, atSeconds).toFixed(3),
-      '-i',
-      filePath,
-      '-vframes',
-      '1',
-      '-vf',
-      `scale=${width}:-2`,
-      '-q:v',
-      '6',
-      '-f',
-      'image2pipe',
-      '-vcodec',
-      'mjpeg',
-      'pipe:1',
-    ]);
+    const proc = spawn(
+      ffmpeg,
+      [
+        '-hide_banner',
+        '-loglevel',
+        'error',
+        '-ss',
+        Math.max(0, atSeconds).toFixed(3),
+        '-i',
+        filePath,
+        '-vframes',
+        '1',
+        '-vf',
+        `scale=${width}:-2`,
+        '-q:v',
+        '6',
+        '-f',
+        'image2pipe',
+        '-vcodec',
+        'mjpeg',
+        'pipe:1',
+      ],
+      { windowsHide: true }
+    );
     const chunks: Buffer[] = [];
+    let settled = false;
+    const finish = (res: string | undefined) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(res);
+    };
+    const timer = setTimeout(() => {
+      try {
+        proc.kill('SIGKILL');
+      } catch {
+        // ignore
+      }
+      finish(undefined);
+    }, 10000);
+
+    proc.stderr?.resume();
     proc.stdout.on('data', (d: Buffer) => chunks.push(d));
-    proc.on('error', () => resolve(undefined));
+    proc.on('error', () => finish(undefined));
     proc.on('close', (code) => {
       const buf = Buffer.concat(chunks);
       if (code === 0 && buf.length > 100) {
-        resolve(`data:image/jpeg;base64,${buf.toString('base64')}`);
+        finish(`data:image/jpeg;base64,${buf.toString('base64')}`);
       } else {
-        resolve(undefined);
+        finish(undefined);
       }
     });
   });
@@ -356,33 +407,102 @@ export async function extractVideoFilmstrip(
   return results.filter((u): u is string => Boolean(u));
 }
 
+const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.bmp', '.gif']);
+const AUDIO_EXTENSIONS = new Set(['.mp3', '.wav', '.aac', '.m4a', '.ogg', '.flac', '.opus', '.wma', '.aiff', '.aif']);
+
+function probeDurationWithFfmpegFallback(filePath: string): Promise<number> {
+  const ffmpeg = resolveBinary('ffmpeg');
+  return new Promise((resolve) => {
+    const proc = spawn(ffmpeg, ['-hide_banner', '-i', filePath, '-f', 'null', '-'], { windowsHide: true });
+    let stderr = '';
+    const timer = setTimeout(() => {
+      try {
+        proc.kill('SIGKILL');
+      } catch {
+        // ignore
+      }
+      resolve(0);
+    }, 10000);
+    proc.stdout?.resume();
+    proc.stderr?.on('data', (d: Buffer) => {
+      if (stderr.length < 32768) stderr += d.toString();
+    });
+    proc.on('error', () => {
+      clearTimeout(timer);
+      resolve(0);
+    });
+    proc.on('close', () => {
+      clearTimeout(timer);
+      // Match last "time=HH:MM:SS.xx" or header "Duration: HH:MM:SS.xx"
+      const timeMatches = [...stderr.matchAll(/time=(\d+):(\d+):(\d+(?:\.\d+)?)/g)];
+      const lastTime = timeMatches[timeMatches.length - 1];
+      if (lastTime) {
+        const sec = Number(lastTime[1]) * 3600 + Number(lastTime[2]) * 60 + Number(lastTime[3]);
+        if (Number.isFinite(sec) && sec > 0) return resolve(sec);
+      }
+      const durMatch = stderr.match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/);
+      if (durMatch) {
+        const sec = Number(durMatch[1]) * 3600 + Number(durMatch[2]) * 60 + Number(durMatch[3]);
+        if (Number.isFinite(sec) && sec > 0) return resolve(sec);
+      }
+      resolve(0);
+    });
+  });
+}
+
 export async function probeMediaFile(filePath: string) {
   const ffprobe = resolveBinary('ffprobe');
   const stat = fs.statSync(filePath);
   const ext = path.extname(filePath).toLowerCase();
-  const isImage = ['.png', '.jpg', '.jpeg', '.webp', '.bmp', '.gif'].includes(ext);
+  const isImage = IMAGE_EXTENSIONS.has(ext);
+  const isAudioExt = AUDIO_EXTENSIONS.has(ext);
 
-  const rawJson = await new Promise<string>((resolve, reject) => {
-    execFile(
-      ffprobe,
-      ['-v', 'quiet', '-print_format', 'json', '-show_format', '-show_streams', filePath],
-      (err, stdout) => {
-        if (err) reject(err);
-        else resolve(stdout);
-      }
-    );
-  });
+  let info: any = {};
+  try {
+    const rawJson = await new Promise<string>((resolve, reject) => {
+      execFile(
+        ffprobe,
+        ['-v', 'quiet', '-print_format', 'json', '-show_format', '-show_streams', filePath],
+        { maxBuffer: 10 * 1024 * 1024, timeout: 20000, windowsHide: true },
+        (err, stdout) => {
+          if (err) reject(err);
+          else resolve(stdout);
+        }
+      );
+    });
+    info = JSON.parse(rawJson || '{}');
+  } catch (err) {
+    // Some MP3s downloaded from the web have quirky ID3 headers or mismatched containers;
+    // try FFmpeg duration probe before failing so valid audio files still import reliably!
+    if (isAudioExt || isImage) {
+      info = { streams: [], format: {} };
+    } else {
+      throw err;
+    }
+  }
 
-  const info = JSON.parse(rawJson || '{}');
-  const streams: any[] = info.streams || [];
-  const videoStream = streams.find((s) => s.codec_type === 'video');
+  const streams: any[] = Array.isArray(info.streams) ? info.streams : [];
+  // Ignore embedded album cover art streams (attached_pic / mjpeg / png) so MP3/M4A/FLAC files are NEVER misclassified as video!
+  const videoStream = isAudioExt
+    ? undefined
+    : streams.find(
+        (s) =>
+          s.codec_type === 'video' &&
+          !s.disposition?.attached_pic &&
+          !['mjpeg', 'png', 'bmp', 'gif', 'webp'].includes(String(s.codec_name || '').toLowerCase())
+      );
   const audioStream = streams.find((s) => s.codec_type === 'audio');
 
   let type: 'video' | 'audio' | 'image' = 'video';
   if (isImage) type = 'image';
-  else if (!videoStream && audioStream) type = 'audio';
+  else if (isAudioExt || (!videoStream && audioStream)) type = 'audio';
 
-  const duration = isImage ? 5 : Number(info.format?.duration || videoStream?.duration || audioStream?.duration || 5);
+  let duration = isImage
+    ? 5
+    : Number(info.format?.duration || videoStream?.duration || audioStream?.duration || 0);
+  if (!isImage && (!Number.isFinite(duration) || duration <= 0)) {
+    duration = await probeDurationWithFfmpegFallback(filePath);
+  }
   const safeDuration = Number.isFinite(duration) && duration > 0 ? duration : 5;
 
   let fps = 30;
@@ -391,8 +511,9 @@ export async function probeMediaFile(filePath: string) {
     if (den > 0 && num > 0) fps = Math.round(num / den);
   }
 
+  const hasAudio = isAudioExt ? true : Boolean(audioStream);
   const [waveform, thumbnailUrl] = await Promise.all([
-    audioStream ? extractWaveform(filePath, 120) : Promise.resolve(undefined),
+    hasAudio ? extractWaveform(filePath, 120) : Promise.resolve(undefined),
     type === 'video' ? extractSingleThumbnail(filePath, Math.min(0.25, safeDuration * 0.1), 240) : Promise.resolve(undefined),
   ]);
 
@@ -406,7 +527,7 @@ export async function probeMediaFile(filePath: string) {
     height: videoStream?.height,
     fps,
     size: stat.size,
-    hasAudio: Boolean(audioStream),
+    hasAudio,
     waveform,
     thumbnailUrl,
   };

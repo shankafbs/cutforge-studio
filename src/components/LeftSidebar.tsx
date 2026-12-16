@@ -1012,8 +1012,16 @@ export const LeftSidebar: React.FC = () => {
                     .map((asset) => (
                       <div
                         key={asset.id}
+                        draggable
+                        onDragStart={(e) => {
+                          e.dataTransfer.setData('application/x-cutforge-asset', asset.id);
+                          e.dataTransfer.setData('application/x-cutforge-audio-asset', '1');
+                          e.dataTransfer.effectAllowed = 'copy';
+                        }}
+                        onDoubleClick={() => addAssetToTimeline(asset)}
+                        title="Zaman çizelgesine sürükleyin, çift tıklayın veya Ekle butonuna basın"
                         className="panel-card"
-                        style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}
+                        style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, cursor: 'grab' }}
                       >
                         <div style={{ minWidth: 0 }}>
                           <div style={{ fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>

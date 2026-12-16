@@ -34,10 +34,10 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { useEditorStore } from '../store/editorStore';
-import { clamp, formatShortTime, formatTimecode } from '../utils/format';
+import { clamp, createId, formatShortTime, formatTimecode } from '../utils/format';
 import { EFFECT_PRESETS, FILTER_PRESETS, TRANSITION_PRESETS } from '../utils/presets';
 import { SFX_LIBRARY, synthesizeSfxWav } from '../utils/sfxEngine';
-import { TimelineClip } from '../types/editor';
+import { MediaAsset, TimelineClip } from '../types/editor';
 import { ContextMenuState, TimelineContextMenu } from './TimelineContextMenu';
 
 const TRACK_HEADER_W = 188;
@@ -875,22 +875,86 @@ export const Timeline: React.FC = () => {
       return;
     }
 
+    const probeExternalFiles = async (fileList: FileList): Promise<MediaAsset[]> => {
+      const files = Array.from(fileList || []);
+      const loaded: MediaAsset[] = [];
+      for (const file of files) {
+        if (window.cutforge?.getPathForFile) {
+          try {
+            const fullPath = window.cutforge.getPathForFile(file);
+            if (fullPath) {
+              const info = await window.cutforge.probeMedia(fullPath);
+              loaded.push({ id: createId('media'), ...info });
+            }
+          } catch (err) {
+            notify(`Dosya okunamadı (${file.name}): ${err instanceof Error ? err.message : String(err)}`, 'error');
+          }
+        } else {
+          const url = URL.createObjectURL(file);
+          const ext = file.name.toLowerCase();
+          const isAudio = file.type.startsWith('audio') || /\.(mp3|wav|m4a|aac|ogg|flac|opus|wma)$/.test(ext);
+          const type = isAudio ? 'audio' : file.type.startsWith('video') ? 'video' : 'image';
+          loaded.push({
+            id: createId('media'),
+            name: file.name,
+            type,
+            filePath: file.name,
+            url,
+            duration: 5,
+            size: file.size,
+            hasAudio: type !== 'image',
+          });
+        }
+      }
+      return loaded;
+    };
+
     const assetId = e.dataTransfer.getData('application/x-cutforge-asset');
-    if (!assetId) return;
-    e.preventDefault();
-    e.stopPropagation();
-    const asset = mediaAssets.find((a) => a.id === assetId);
-    if (!asset || !scrollRef.current) return;
-    const compat =
-      (asset.type === 'audio' && trackType === 'audio') ||
-      ((asset.type === 'video' || asset.type === 'image') && trackType === 'video');
-    const rect = scrollRef.current.getBoundingClientRect();
-    const rawDropTime = Math.max(0, (e.clientX - rect.left + scrollRef.current.scrollLeft) / zoom);
-    const dropTime = getSnapTime(rawDropTime, new Set()).time;
-    addAssetToTimeline(asset, dropTime, compat ? trackId : undefined);
+    if (assetId) {
+      e.preventDefault();
+      e.stopPropagation();
+      const asset = mediaAssets.find((a) => a.id === assetId);
+      if (!asset || !scrollRef.current) return;
+      const compat =
+        (asset.type === 'audio' && trackType === 'audio') ||
+        ((asset.type === 'video' || asset.type === 'image') && trackType === 'video');
+      const rect = scrollRef.current.getBoundingClientRect();
+      const rawDropTime = Math.max(0, (e.clientX - rect.left + scrollRef.current.scrollLeft) / zoom);
+      const dropTime = getSnapTime(rawDropTime, new Set()).time;
+      addAssetToTimeline(asset, dropTime, compat ? trackId : undefined);
+      return;
+    }
+
+    // Direct drag-and-drop from Windows Explorer onto any timeline lane!
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0 && scrollRef.current) {
+      e.preventDefault();
+      e.stopPropagation();
+      const rect = scrollRef.current.getBoundingClientRect();
+      const rawDropTime = Math.max(0, (e.clientX - rect.left + scrollRef.current.scrollLeft) / zoom);
+      let cursor = getSnapTime(rawDropTime, new Set()).time;
+      const loaded = await probeExternalFiles(e.dataTransfer.files);
+      if (loaded.length > 0) {
+        addMediaAssets(loaded);
+        for (const asset of loaded) {
+          const compat =
+            (asset.type === 'audio' && trackType === 'audio') ||
+            ((asset.type === 'video' || asset.type === 'image') && trackType === 'video');
+          addAssetToTimeline(asset, cursor, compat ? trackId : undefined);
+          cursor += asset.type === 'image' ? 5 : Math.max(0.5, asset.duration || 5);
+          if (asset.type === 'video' && window.cutforge?.extractFilmstrip) {
+            window.cutforge.extractFilmstrip(asset.filePath, asset.duration, 8).then((thumbs) => {
+              if (thumbs.length > 0) {
+                useEditorStore.getState().updateMediaAssetThumbnails(asset.id, thumbs);
+              }
+            });
+          }
+        }
+        notify(`${loaded.length} dosya doğrudan zaman çizelgesine eklendi!`, 'success');
+      }
+    }
   };
 
-  // CapCut-style bottom drop lane: dropping an audio asset or SFX here ALWAYS creates a fresh audio track row below!
+  // CapCut-style bottom drop lane: dropping an audio asset, SFX, or external MP3/WAV here ALWAYS creates a fresh audio track row below!
   const handleNewAudioZoneDrop = async (e: React.DragEvent<HTMLDivElement>) => {
     setDragOverNewAudioZone(false);
     if (!scrollRef.current) return;
@@ -947,18 +1011,53 @@ export const Timeline: React.FC = () => {
     }
 
     const assetId = e.dataTransfer.getData('application/x-cutforge-asset');
-    if (!assetId) return;
-    e.preventDefault();
-    e.stopPropagation();
-    const asset = mediaAssets.find((a) => a.id === assetId);
-    if (!asset) return;
-    if (asset.type === 'audio') {
-      addAssetToTimeline(asset, dropTime, '__NEW_AUDIO_TRACK__');
-      requestAnimationFrame(() => {
-        if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-      });
-    } else {
-      addAssetToTimeline(asset, dropTime);
+    if (assetId) {
+      e.preventDefault();
+      e.stopPropagation();
+      const asset = mediaAssets.find((a) => a.id === assetId);
+      if (!asset) return;
+      if (asset.type === 'audio') {
+        addAssetToTimeline(asset, dropTime, '__NEW_AUDIO_TRACK__');
+        requestAnimationFrame(() => {
+          if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+        });
+      } else {
+        addAssetToTimeline(asset, dropTime);
+      }
+      return;
+    }
+
+    // External OS audio files dropped directly onto "+ Yeni Ses Katmanı" lane
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      e.preventDefault();
+      e.stopPropagation();
+      const files = Array.from(e.dataTransfer.files);
+      const loaded: MediaAsset[] = [];
+      for (const file of files) {
+        if (window.cutforge?.getPathForFile) {
+          try {
+            const fullPath = window.cutforge.getPathForFile(file);
+            if (fullPath) {
+              const info = await window.cutforge.probeMedia(fullPath);
+              loaded.push({ id: createId('media'), ...info });
+            }
+          } catch (err) {
+            notify(`Dosya okunamadı (${file.name}): ${err instanceof Error ? err.message : String(err)}`, 'error');
+          }
+        }
+      }
+      if (loaded.length > 0) {
+        addMediaAssets(loaded);
+        let cursor = dropTime;
+        for (const asset of loaded) {
+          addAssetToTimeline(asset, cursor, asset.type === 'audio' ? '__NEW_AUDIO_TRACK__' : undefined);
+          cursor += Math.max(0.5, asset.duration || 5);
+        }
+        requestAnimationFrame(() => {
+          if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+        });
+        notify(`${loaded.length} dosya yeni ses katmanına eklendi!`, 'success');
+      }
     }
   };
 
@@ -1629,7 +1728,8 @@ export const Timeline: React.FC = () => {
                     }
                     if (
                       types.includes('application/x-cutforge-asset') ||
-                      types.includes('application/x-cutforge-sfx')
+                      types.includes('application/x-cutforge-sfx') ||
+                      types.includes('Files')
                     ) {
                       e.preventDefault();
                     }
@@ -2616,7 +2716,8 @@ export const Timeline: React.FC = () => {
                 if (
                   types.includes('application/x-cutforge-audio-asset') ||
                   types.includes('application/x-cutforge-sfx') ||
-                  types.includes('application/x-cutforge-asset')
+                  types.includes('application/x-cutforge-asset') ||
+                  types.includes('Files')
                 ) {
                   e.preventDefault();
                   e.dataTransfer.dropEffect = 'copy';
