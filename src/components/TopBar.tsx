@@ -42,7 +42,7 @@ export const TopBar: React.FC = () => {
   const notify = useEditorStore((s) => s.notify);
 
   const [startupPref, setStartupPref] = useState<StartupBehavior>('ask');
-  const [appVersion, setAppVersion] = useState<string>('1.7.2');
+  const [appVersion, setAppVersion] = useState<string>('1.7.3');
 
   useEffect(() => {
     window.cutforge?.getPreferences?.().then((p) => {

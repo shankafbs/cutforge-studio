@@ -156,6 +156,12 @@ export interface CutForgeAPI {
   onExportProgress: (cb: (event: ExportProgressEvent) => void) => () => void;
   getAppInfo: () => Promise<{ version: string; ffmpegPath: string; ffmpegAvailable: boolean; isPortable: boolean }>;
   openPathInExplorer: (filePath: string) => Promise<void>;
+  saveSnapshot?: (req: {
+    dataUrl: string;
+    defaultName?: string;
+    alsoCopyToClipboard?: boolean;
+  }) => Promise<{ canceled: boolean; filePath?: string; copiedToClipboard?: boolean }>;
+  copySnapshot?: (req: { dataUrl: string }) => Promise<{ ok: boolean }>;
   windowControl: (action: 'minimize' | 'maximize' | 'close') => Promise<void>;
 }
 

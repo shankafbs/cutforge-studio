@@ -118,5 +118,5 @@ jobs:
           } else {
             gh release create $tag $exe `
               --title "CutForge Studio $tag (Portable Free Pro)" `
-              --notes "CutForge Studio $tag — Uzun/çok klipli/çok altyazılı projelerde Windows 32.767 karakter komut satırı sınırına takılan \`spawn ENAMETOOLONG\` dışa aktarma hatası kalıcı olarak çözüldü (FFmpeg 6/7/8/9+ uyumlu dosya tabanlı filtergraph, ortak klip video/ses giriş paylaşımı ve aşırı büyük projeler için otomatik movie/amovie taşma koruması). Ayrıca 115 gerçek CC0 ses efekti, 10 tek tıkla Hazır Sinematik Sahne Paketi, 24 geçiş, 20 filtre, 16 görsel efekt, Otomatik Renk Eşitleme ve kusursuz MP3 içe aktarma dahildir."
+              --notes "CutForge Studio $tag — Önizleme ekranında duraklatılan herhangi bir andan tek tıkla Full HD temiz ekran görüntüsü alma ve kaydetme (Kare Al / Ctrl+Shift+S, PNG veya JPEG + otomatik panoya kopyalama) ve tek tıkla Panoya Kopyala (Ctrl+Shift+C, ChatGPT/Gemini/Kling/Runway gibi yapay zekalara doğrudan Ctrl+V ile yapıştırma). Ayrıca ENAMETOOLONG-free dışa aktarma, 115 gerçek CC0 ses efekti, 10 tek tıkla Hazır Sinematik Sahne Paketi, 24 geçiş, 20 filtre, 16 görsel efekt, Otomatik Renk Eşitleme ve kusursuz MP3 içe aktarma dahildir."
           }

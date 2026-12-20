@@ -204,6 +204,10 @@ export const App: React.FC = () => {
         state.togglePlay();
       } else if ((e.ctrlKey || e.metaKey) && (e.code === 'KeyS' || e.key.toLowerCase() === 's')) {
         e.preventDefault();
+        if (e.shiftKey) {
+          window.dispatchEvent(new CustomEvent('cutforge:capture-frame', { detail: { mode: 'save' } }));
+          return;
+        }
         const json = state.serializeProject();
         if (window.cutforge) {
           const filePath = state.lastProjectFilePath || (await window.cutforge.saveProjectDialog(state.projectName));
@@ -227,8 +231,11 @@ export const App: React.FC = () => {
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
         e.preventDefault();
         state.duplicateClip();
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') {
-        if (state.selectedClipIds.length > 0) {
+      } else if ((e.ctrlKey || e.metaKey) && (e.code === 'KeyC' || e.key.toLowerCase() === 'c')) {
+        if (e.shiftKey) {
+          e.preventDefault();
+          window.dispatchEvent(new CustomEvent('cutforge:capture-frame', { detail: { mode: 'copy' } }));
+        } else if (state.selectedClipIds.length > 0) {
           e.preventDefault();
           state.copyClips();
         }

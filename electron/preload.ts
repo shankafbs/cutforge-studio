@@ -66,6 +66,9 @@ contextBridge.exposeInMainWorld('cutforge', {
 
   getAppInfo: () => ipcRenderer.invoke('app:info'),
   openPathInExplorer: (filePath: string) => ipcRenderer.invoke('shell:showItem', filePath),
+  saveSnapshot: (req: { dataUrl: string; defaultName?: string; alsoCopyToClipboard?: boolean }) =>
+    ipcRenderer.invoke('snapshot:save', req),
+  copySnapshot: (req: { dataUrl: string }) => ipcRenderer.invoke('snapshot:copy', req),
   windowControl: (action: 'minimize' | 'maximize' | 'close') =>
     ipcRenderer.invoke('window:control', action),
 });

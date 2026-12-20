@@ -1,7 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Camera,
+  Check,
   ChevronLeft,
   ChevronRight,
+  Copy,
   Grid,
   Maximize,
   Pause,
@@ -220,6 +223,8 @@ export const VideoPreview: React.FC = () => {
   });
   const [snapGuides, setSnapGuides] = useState<{ x: boolean; y: boolean }>({ x: false, y: false });
   const [proxyStatus, setProxyStatus] = useState<string | null>(null);
+  const [captureFlash, setCaptureFlash] = useState(false);
+  const [snapshotCopied, setSnapshotCopied] = useState(false);
   const [transformDrag, setTransformDrag] = useState<{
     mode: 'move' | 'scale-corner' | 'scale-x' | 'scale-y' | 'rotate';
     handle?: 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
@@ -347,8 +352,11 @@ export const VideoPreview: React.FC = () => {
    * and NEVER modifies video.currentTime (eliminating infinite seek loops and black flashes).
    */
   const drawCanvas = useCallback(
-    (overrideTime?: number) => {
-      const canvas = canvasRef.current;
+    (
+      overrideTime?: number,
+      captureOpts?: { targetCanvas?: HTMLCanvasElement; hideOverlays?: boolean; useNativeResolution?: boolean }
+    ) => {
+      const canvas = captureOpts?.targetCanvas ?? canvasRef.current;
       if (!canvas) return;
       const ctx = canvas.getContext('2d', { willReadFrequently: true });
       if (!ctx) return;
@@ -357,8 +365,16 @@ export const VideoPreview: React.FC = () => {
       const time = overrideTime ?? state.currentTime;
       const ar = state.aspectRatio;
 
-      const previewWidth = ar.width >= ar.height ? 960 : Math.round((960 * ar.width) / ar.height);
-      const previewHeight = ar.height > ar.width ? 960 : Math.round((960 * ar.height) / ar.width);
+      const previewWidth = captureOpts?.useNativeResolution
+        ? Math.max(2, Math.round(ar.width))
+        : ar.width >= ar.height
+        ? 960
+        : Math.round((960 * ar.width) / ar.height);
+      const previewHeight = captureOpts?.useNativeResolution
+        ? Math.max(2, Math.round(ar.height))
+        : ar.height > ar.width
+        ? 960
+        : Math.round((960 * ar.height) / ar.width);
 
       if (canvas.width !== previewWidth || canvas.height !== previewHeight) {
         canvas.width = previewWidth;
@@ -1517,7 +1533,7 @@ export const VideoPreview: React.FC = () => {
             ctx.shadowOffsetY = 0;
           }
 
-          if (clip.id === state.selectedClipId && !state.isPlaying) {
+          if (!captureOpts?.hideOverlays && clip.id === state.selectedClipId && !state.isPlaying) {
             ctx.strokeStyle = '#00d4e5';
             ctx.lineWidth = 2;
             ctx.setLineDash([6, 4]);
@@ -1540,7 +1556,7 @@ export const VideoPreview: React.FC = () => {
         }
       }
 
-      if (state.showSafeZones) {
+      if (!captureOpts?.hideOverlays && state.showSafeZones) {
         ctx.save();
         ctx.strokeStyle = 'rgba(0, 212, 229, 0.45)';
         ctx.lineWidth = 1.5;
@@ -2542,6 +2558,103 @@ export const VideoPreview: React.FC = () => {
     state.setCurrentTime(Math.max(0, state.currentTime + (dir * 1) / state.fps));
   };
 
+  const captureCurrentFrame = useCallback(
+    async (mode: 'save' | 'copy') => {
+      const state = useEditorStore.getState();
+      if (state.isPlaying) {
+        state.setIsPlaying(false);
+      }
+
+      const captureCanvas = document.createElement('canvas');
+      drawCanvas(state.currentTime, {
+        targetCanvas: captureCanvas,
+        hideOverlays: true,
+        useNativeResolution: true,
+      });
+
+      if (captureCanvas.width < 2 || captureCanvas.height < 2) {
+        state.notify('Ekran görüntüsü alınamadı: Tuval boş.', 'error');
+        return;
+      }
+
+      setCaptureFlash(true);
+      window.setTimeout(() => setCaptureFlash(false), 180);
+
+      let dataUrl = '';
+      try {
+        dataUrl = captureCanvas.toDataURL('image/png');
+      } catch (err) {
+        state.notify(`Ekran görüntüsü oluşturulamadı: ${String(err)}`, 'error');
+        return;
+      }
+
+      const safeProject = (state.projectName || 'CutForge')
+        .replace(/[^\p{L}\p{N}_-]+/gu, '_')
+        .replace(/^_+|_+$/g, '')
+        .slice(0, 32) || 'CutForge';
+      const tcLabel = formatTimecode(state.currentTime, state.fps).replace(/[:;]/g, '-');
+      const defaultName = `${safeProject}_Kare_${tcLabel}.png`;
+      const dimText = `${captureCanvas.width}×${captureCanvas.height}`;
+
+      if (mode === 'copy') {
+        try {
+          if (window.cutforge?.copySnapshot) {
+            await window.cutforge.copySnapshot({ dataUrl });
+          } else if (navigator.clipboard && 'ClipboardItem' in window) {
+            const blob = await new Promise<Blob | null>((res) => captureCanvas.toBlob(res, 'image/png'));
+            if (blob) {
+              await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+            }
+          }
+          setSnapshotCopied(true);
+          window.setTimeout(() => setSnapshotCopied(false), 1600);
+          state.notify(`📋 Kare panoya kopyalandı (${dimText}) — Yapay zekaya Ctrl+V ile yapıştırabilirsiniz!`, 'success');
+        } catch (err) {
+          state.notify(`Panoya kopyalanamadı: ${String(err)}`, 'error');
+        }
+        return;
+      }
+
+      try {
+        if (window.cutforge?.saveSnapshot) {
+          const res = await window.cutforge.saveSnapshot({
+            dataUrl,
+            defaultName,
+            alsoCopyToClipboard: true,
+          });
+          if (res.canceled) return;
+          const savedName = res.filePath ? res.filePath.split(/[\\/]/).pop() || defaultName : defaultName;
+          setSnapshotCopied(true);
+          window.setTimeout(() => setSnapshotCopied(false), 1600);
+          state.notify(
+            res.copiedToClipboard
+              ? `📸 Kare kaydedildi (${dimText}) ve panoya kopyalandı: ${savedName}`
+              : `📸 Kare kaydedildi (${dimText}): ${savedName}`,
+            'success'
+          );
+        } else {
+          const a = document.createElement('a');
+          a.href = dataUrl;
+          a.download = defaultName;
+          a.click();
+          state.notify(`📸 Kare indirildi (${dimText}): ${defaultName}`, 'success');
+        }
+      } catch (err) {
+        state.notify(`Ekran görüntüsü kaydedilemedi: ${String(err)}`, 'error');
+      }
+    },
+    [drawCanvas]
+  );
+
+  useEffect(() => {
+    const onCaptureEvent = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ mode?: 'save' | 'copy' }>).detail;
+      void captureCurrentFrame(detail?.mode === 'copy' ? 'copy' : 'save');
+    };
+    window.addEventListener('cutforge:capture-frame', onCaptureEvent);
+    return () => window.removeEventListener('cutforge:capture-frame', onCaptureEvent);
+  }, [captureCurrentFrame]);
+
   const activeSelectedClip =
     isSelectedVisibleAtPlayhead && selectedClipId
       ? clips.find((c) => c.id === selectedClipId) || null
@@ -2961,6 +3074,19 @@ export const VideoPreview: React.FC = () => {
             ⏳ {proxyStatus}
           </div>
         )}
+        {captureFlash && (
+          <div
+            aria-hidden="true"
+            style={{
+              position: 'absolute',
+              inset: 0,
+              background: 'rgba(255, 255, 255, 0.42)',
+              pointerEvents: 'none',
+              zIndex: 30,
+              transition: 'opacity 0.16s ease-out',
+            }}
+          />
+        )}
         <div
           ref={mediaHostRef}
           aria-hidden="true"
@@ -3039,8 +3165,44 @@ export const VideoPreview: React.FC = () => {
           </button>
         </div>
 
-        <div style={{ minWidth: 140, display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 6 }}>
-          <span style={{ fontSize: 11, color: '#7a8394' }}>{aspectRatio.ratioText}</span>
+        <div style={{ minWidth: 160, display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 6 }}>
+          <button
+            type="button"
+            onClick={() => void captureCurrentFrame('save')}
+            title="Bu karenin ekran görüntüsünü Full HD olarak kaydet & panoya kopyala (Ctrl+Shift+S)"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 5,
+              height: 26,
+              padding: '0 9px',
+              borderRadius: 6,
+              border: '1px solid rgba(0, 212, 229, 0.35)',
+              background: 'rgba(0, 212, 229, 0.1)',
+              color: '#00d4e5',
+              fontSize: 11,
+              fontWeight: 600,
+              cursor: 'pointer',
+            }}
+          >
+            <Camera size={13} />
+            <span>Kare Al</span>
+          </button>
+          <button
+            type="button"
+            className="btn-icon"
+            style={{
+              width: 26,
+              height: 26,
+              color: snapshotCopied ? '#22c55e' : undefined,
+              borderColor: snapshotCopied ? 'rgba(34, 197, 94, 0.45)' : undefined,
+            }}
+            title="Kareyi doğrudan panoya kopyala — Yapay zekaya Ctrl+V ile yapıştır (Ctrl+Shift+C)"
+            onClick={() => void captureCurrentFrame('copy')}
+          >
+            {snapshotCopied ? <Check size={13} /> : <Copy size={13} />}
+          </button>
+          <span style={{ fontSize: 11, color: '#7a8394', marginLeft: 2 }}>{aspectRatio.ratioText}</span>
           <button
             className="btn-icon"
             title="Tam Ekran Önizleme"

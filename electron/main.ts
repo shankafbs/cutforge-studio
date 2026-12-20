@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, net, protocol, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, net, protocol, shell } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -355,6 +355,69 @@ function registerIpcHandlers() {
 
   ipcMain.handle('shell:showItem', (_e, filePath: string) => {
     shell.showItemInFolder(filePath);
+  });
+
+  let lastSnapshotDir: string | null = null;
+
+  ipcMain.handle(
+    'snapshot:save',
+    async (
+      _e,
+      req: { dataUrl: string; defaultName?: string; alsoCopyToClipboard?: boolean }
+    ): Promise<{ canceled: boolean; filePath?: string; copiedToClipboard?: boolean }> => {
+      const base64 = String(req?.dataUrl || '').replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '');
+      if (!base64) {
+        throw new Error('Geçersiz görüntü verisi.');
+      }
+      const pngBuffer = Buffer.from(base64, 'base64');
+      const fallbackDir = lastSnapshotDir || app.getPath('pictures') || app.getPath('desktop');
+      const rawName = (req?.defaultName || `CutForge_Kare_${Date.now()}.png`).replace(/[<>:"/\\|?*]+/g, '_');
+      const defaultFile = /\.(png|jpe?g)$/i.test(rawName) ? rawName : `${rawName}.png`;
+
+      const res = await dialog.showSaveDialog({
+        title: 'Ekran Görüntüsünü Kaydet (Kare Yakala)',
+        defaultPath: path.join(fallbackDir, defaultFile),
+        filters: [
+          { name: 'PNG Görüntüsü (Kayıpsız)', extensions: ['png'] },
+          { name: 'JPEG Görüntüsü', extensions: ['jpg', 'jpeg'] },
+        ],
+      });
+
+      if (res.canceled || !res.filePath) {
+        return { canceled: true };
+      }
+
+      lastSnapshotDir = path.dirname(res.filePath);
+      const ext = path.extname(res.filePath).toLowerCase();
+      const img = nativeImage.createFromBuffer(pngBuffer);
+      if (ext === '.jpg' || ext === '.jpeg') {
+        fs.writeFileSync(res.filePath, img.toJPEG(95));
+      } else {
+        fs.writeFileSync(res.filePath, pngBuffer);
+      }
+
+      let copiedToClipboard = false;
+      if (req?.alsoCopyToClipboard) {
+        try {
+          clipboard.writeImage(img);
+          copiedToClipboard = true;
+        } catch {
+          // ignore clipboard failures
+        }
+      }
+
+      return { canceled: false, filePath: res.filePath, copiedToClipboard };
+    }
+  );
+
+  ipcMain.handle('snapshot:copy', async (_e, req: { dataUrl: string }): Promise<{ ok: boolean }> => {
+    const base64 = String(req?.dataUrl || '').replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '');
+    if (!base64) {
+      throw new Error('Geçersiz görüntü verisi.');
+    }
+    const img = nativeImage.createFromBuffer(Buffer.from(base64, 'base64'));
+    clipboard.writeImage(img);
+    return { ok: true };
   });
 
   ipcMain.handle('window:control', (_e, action: 'minimize' | 'maximize' | 'close') => {
