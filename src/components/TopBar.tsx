@@ -47,7 +47,7 @@ export const TopBar: React.FC = () => {
   const [startupPref, setStartupPref] = useState<StartupBehavior>('ask');
   const [currentTheme, setCurrentTheme] = useState<ThemeId>(() => getStoredThemeId());
   const [showSettings, setShowSettings] = useState(false);
-  const [appVersion, setAppVersion] = useState<string>('1.8.1');
+  const [appVersion, setAppVersion] = useState<string>('1.8.2');
 
   useEffect(() => {
     window.cutforge?.getPreferences?.().then((p) => {

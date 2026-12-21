@@ -118,5 +118,5 @@ jobs:
           } else {
             gh release create $tag $exe `
               --title "CutForge Studio $tag (Portable Free Pro)" `
-              --notes "CutForge Studio $tag — Altyazı ve metinler artık videonun çözünürlüğüne (9:16 Reels, 16:9 YouTube, 1:1 Kare, 4K) göre otomatik uyarlanır! Uzun cümleler ve büyütülen altyazılar ekran dışına taşmak yerine otomatik alt satıra sarılır ve güvenli alan içine sığdırılır (hem önizlemede hem FFmpeg dışa aktarmada, çok satırlı Karaoke dahil). Ayrıca 6 profesyonel editör teması, Full HD Kare Al / Panoya Kopyala ve ENAMETOOLONG-free dışa aktarma dahildir."
+              --notes "CutForge Studio $tag — Microsoft Clipchamp tarzı Klip Bazlı + 28 sn Parçalı Otomatik Altyazı Motoru! Artık her sesli klip bağımsız taranır; videonun ortasındaki silah/patlama/müzik veya sessizlik boşlukları 2. yarıdaki konuşmaların altyazısını KESİNLİKLE düşürmez. Uzun klipler 28 sn parçalara bölünür, sessiz kalan ama ses içeren klipler otomatik ses güçlendirme ile tekrar taranır. Ayrıca çözünürlüğe duyarlı altyazı sığdırma, 6 profesyonel tema, Full HD Kare Al ve ENAMETOOLONG-free dışa aktarma dahildir."
           }

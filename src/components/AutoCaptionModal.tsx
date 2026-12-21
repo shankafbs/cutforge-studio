@@ -474,7 +474,7 @@ export const AutoCaptionModal: React.FC = () => {
     cancelBatchRef.current = false;
     const initMsg =
       queue.length > 1
-        ? `${queue.length} klip tek ses akışında birleştiriliyor...`
+        ? `${queue.length} klip bağımsız olarak taranıyor (Clipchamp modu)...`
         : 'Başlatılıyor...';
     setProgress({
       stage: 'extracting',
@@ -504,7 +504,7 @@ export const AutoCaptionModal: React.FC = () => {
       activeEngine === 'whisper_turbo' ? 'turbo' : activeEngine === 'whisper_small' ? 'small' : 'base';
 
     try {
-      // Fast 1-Pass Unified Timeline Transcription (1 FFmpeg mix + 1 Groq/Whisper pass -> ~2-3s total, zero overlap!)
+      // Clipchamp-style Independent Per-Clip + 28s Chunked Transcription (zero cross-clip drop-off!)
       if (activeScope !== 'single' && window.cutforge?.transcribeTimeline) {
         batchCtxRef.current = null;
         const res = await window.cutforge.transcribeTimeline({
@@ -546,7 +546,7 @@ export const AutoCaptionModal: React.FC = () => {
         }
 
         const summaryLabel =
-          queue.length > 1 ? `${queue.length} klip tek geçiş • ${res.engine}` : res.engine;
+          queue.length > 1 ? `Klip bazlı • ${res.engine}` : res.engine;
         applySegmentsToTimeline(res.segments, summaryLabel);
         return;
       }
