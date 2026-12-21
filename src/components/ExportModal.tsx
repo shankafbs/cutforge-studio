@@ -250,7 +250,7 @@ export const ExportModal: React.FC = () => {
           width: 650,
           maxWidth: '94vw',
           maxHeight: 'calc(100vh - 68px)',
-          background: '#151820',
+          background: 'var(--bg-panel)',
           border: '1px solid #2c3242',
           borderRadius: 14,
           overflow: 'hidden',
@@ -263,15 +263,15 @@ export const ExportModal: React.FC = () => {
         <div
           style={{
             padding: '13px 18px',
-            borderBottom: '1px solid #232836',
+            borderBottom: '1px solid var(--border-subtle)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            background: '#11141b',
+            background: 'var(--bg-topbar)',
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
-            <Download size={17} color="#00d4e5" />
+            <Download size={17} color="var(--accent)" />
             <span style={{ fontWeight: 700, fontSize: 15 }}>Pro Dışa Aktar</span>
             <span className="badge-free-pro">
               <Sparkles size={9} /> FİLİGRANSIZ • BT.709 • 4K 60FPS
@@ -286,9 +286,9 @@ export const ExportModal: React.FC = () => {
                 style={{
                   padding: '4px 10px',
                   fontSize: 11,
-                  borderColor: 'rgba(0, 212, 229, 0.45)',
-                  color: '#00d4e5',
-                  background: 'rgba(0, 212, 229, 0.1)',
+                  borderColor: 'var(--accent-border)',
+                  color: 'var(--accent)',
+                  background: 'var(--accent-soft)',
                 }}
                 onClick={handleCloseOrMinimize}
               >
@@ -309,7 +309,7 @@ export const ExportModal: React.FC = () => {
         <div style={{ padding: 16, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
           {/* Platform Presets Grid */}
           <div>
-            <div style={{ fontSize: 11, fontWeight: 700, color: '#9aa2b1', marginBottom: 8, letterSpacing: '0.3px' }}>
+            <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-secondary)', marginBottom: 8, letterSpacing: '0.3px' }}>
               PLATFORM UYUMLU HAZIR AYARLAR (YÜKSEK KALİTE)
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
@@ -327,7 +327,7 @@ export const ExportModal: React.FC = () => {
                       borderRadius: 9,
                       border: isSelected ? `1.5px solid ${preset.accentColor}` : '1px solid #272d3a',
                       background: isSelected
-                        ? `linear-gradient(135deg, ${preset.accentColor}22, #181c26)`
+                        ? `linear-gradient(135deg, ${preset.accentColor}22, var(--bg-panel-elevated))`
                         : '#1a1e27',
                       cursor: exporting ? 'not-allowed' : 'pointer',
                       display: 'flex',
@@ -352,7 +352,7 @@ export const ExportModal: React.FC = () => {
                         {preset.badge}
                       </span>
                     </div>
-                    <div style={{ fontSize: 10, color: '#8f98a8', lineHeight: 1.3 }}>{preset.subtitle}</div>
+                    <div style={{ fontSize: 10, color: 'var(--text-secondary)', lineHeight: 1.3 }}>{preset.subtitle}</div>
                   </button>
                 );
               })}
@@ -362,7 +362,7 @@ export const ExportModal: React.FC = () => {
           {/* Fine-tune Pro Settings (No low-quality options) */}
           <div className="panel-card" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10 }}>
             <div>
-              <label style={{ fontSize: 11, color: '#9aa2b1', display: 'block', marginBottom: 4 }}>Çözünürlük</label>
+              <label style={{ fontSize: 11, color: 'var(--text-secondary)', display: 'block', marginBottom: 4 }}>Çözünürlük</label>
               <select
                 className="input-dark"
                 value={resolution}
@@ -376,7 +376,7 @@ export const ExportModal: React.FC = () => {
             </div>
 
             <div>
-              <label style={{ fontSize: 11, color: '#9aa2b1', display: 'block', marginBottom: 4 }}>Kare Hızı (FPS)</label>
+              <label style={{ fontSize: 11, color: 'var(--text-secondary)', display: 'block', marginBottom: 4 }}>Kare Hızı (FPS)</label>
               <select
                 className="input-dark"
                 value={fps}
@@ -390,7 +390,7 @@ export const ExportModal: React.FC = () => {
             </div>
 
             <div>
-              <label style={{ fontSize: 11, color: '#9aa2b1', display: 'block', marginBottom: 4 }}>Kalite Profili</label>
+              <label style={{ fontSize: 11, color: 'var(--text-secondary)', display: 'block', marginBottom: 4 }}>Kalite Profili</label>
               <select
                 className="input-dark"
                 value={quality}
@@ -404,7 +404,7 @@ export const ExportModal: React.FC = () => {
             </div>
 
             <div>
-              <label style={{ fontSize: 11, color: '#9aa2b1', display: 'block', marginBottom: 4 }}>Format</label>
+              <label style={{ fontSize: 11, color: 'var(--text-secondary)', display: 'block', marginBottom: 4 }}>Format</label>
               <select
                 className="input-dark"
                 value={format}
@@ -417,7 +417,7 @@ export const ExportModal: React.FC = () => {
             </div>
 
             <div>
-              <label style={{ fontSize: 11, color: '#9aa2b1', display: 'block', marginBottom: 4 }}>Video Kodek</label>
+              <label style={{ fontSize: 11, color: 'var(--text-secondary)', display: 'block', marginBottom: 4 }}>Video Kodek</label>
               <select
                 className="input-dark"
                 value={codec}
@@ -430,7 +430,7 @@ export const ExportModal: React.FC = () => {
             </div>
 
             <div>
-              <label style={{ fontSize: 11, color: '#9aa2b1', display: 'block', marginBottom: 4 }}>Ses Kalitesi</label>
+              <label style={{ fontSize: 11, color: 'var(--text-secondary)', display: 'block', marginBottom: 4 }}>Ses Kalitesi</label>
               <select
                 className="input-dark"
                 value={audioBitrate}
@@ -453,8 +453,8 @@ export const ExportModal: React.FC = () => {
               borderRadius: 9,
               background:
                 hwInfo && hwInfo.vendor !== 'cpu' && useHardwareAccel
-                  ? 'linear-gradient(90deg, rgba(16, 185, 129, 0.14), rgba(0, 212, 229, 0.12))'
-                  : '#141822',
+                  ? 'linear-gradient(90deg, rgba(16, 185, 129, 0.14), var(--accent-soft))'
+                  : 'var(--bg-timeline-header)',
               border:
                 hwInfo && hwInfo.vendor !== 'cpu' && useHardwareAccel
                   ? '1px solid rgba(16, 185, 129, 0.45)'
@@ -466,10 +466,10 @@ export const ExportModal: React.FC = () => {
               {hwInfo && hwInfo.vendor !== 'cpu' ? (
                 <Zap size={15} color="#34d399" />
               ) : (
-                <Cpu size={15} color="#00d4e5" />
+                <Cpu size={15} color="var(--accent)" />
               )}
               <div>
-                <div style={{ fontSize: 11.5, fontWeight: 700, color: '#eef1f6' }}>
+                <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--text-primary)' }}>
                   {hwInfo
                     ? hwInfo.vendor !== 'cpu'
                       ? `GPU Hızlandırma: ${hwInfo.label}`
@@ -513,7 +513,7 @@ export const ExportModal: React.FC = () => {
               justifyContent: 'space-between',
               padding: '9px 12px',
               borderRadius: 8,
-              background: '#11141b',
+              background: 'var(--bg-topbar)',
               border: '1px solid #242a38',
               fontSize: 11,
               color: '#a9b2c2',
@@ -522,11 +522,11 @@ export const ExportModal: React.FC = () => {
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Film size={14} color="#00d4e5" />
+              <Film size={14} color="var(--accent)" />
               <span>
-                Çıktı: <strong style={{ color: '#eef0f4' }}>{customWidth}×{customHeight}</strong> •{' '}
-                <strong style={{ color: '#eef0f4' }}>{fps} FPS</strong> •{' '}
-                <strong style={{ color: '#00d4e5' }}>{codec === 'libx265' ? 'HEVC' : 'H.264 High'}</strong> • BT.709
+                Çıktı: <strong style={{ color: 'var(--text-primary)' }}>{customWidth}×{customHeight}</strong> •{' '}
+                <strong style={{ color: 'var(--text-primary)' }}>{fps} FPS</strong> •{' '}
+                <strong style={{ color: 'var(--accent)' }}>{codec === 'libx265' ? 'HEVC' : 'H.264 High'}</strong> • BT.709
               </span>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
@@ -540,10 +540,10 @@ export const ExportModal: React.FC = () => {
                 <span>Ses Dahil</span>
               </label>
               <span>
-                Süre: <strong style={{ color: '#eef0f4' }}>{totalDur.toFixed(1)}s</strong>
+                Süre: <strong style={{ color: 'var(--text-primary)' }}>{totalDur.toFixed(1)}s</strong>
               </span>
               <span>
-                ~<strong style={{ color: '#eef0f4' }}>{estSizeMb.toFixed(1)} MB</strong>
+                ~<strong style={{ color: 'var(--text-primary)' }}>{estSizeMb.toFixed(1)} MB</strong>
               </span>
             </div>
           </div>
@@ -553,14 +553,14 @@ export const ExportModal: React.FC = () => {
             <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11 }}>
                 <span style={{ color: '#c4cbd6' }}>{statusText}</span>
-                <span style={{ color: '#00d4e5', fontWeight: 700 }}>{Math.round(progress)}%</span>
+                <span style={{ color: 'var(--accent)', fontWeight: 700 }}>{Math.round(progress)}%</span>
               </div>
-              <div style={{ height: 7, background: '#111317', borderRadius: 999, overflow: 'hidden' }}>
+              <div style={{ height: 7, background: 'var(--bg-topbar)', borderRadius: 999, overflow: 'hidden' }}>
                 <div
                   style={{
                     width: `${Math.min(100, progress)}%`,
                     height: '100%',
-                    background: 'linear-gradient(90deg, #00d4e5, #9b5de5)',
+                    background: 'linear-gradient(90deg, var(--accent), #9b5de5)',
                     transition: 'width 0.2s ease',
                   }}
                 />
@@ -598,15 +598,15 @@ export const ExportModal: React.FC = () => {
         <div
           style={{
             padding: '12px 18px',
-            borderTop: '1px solid #232836',
+            borderTop: '1px solid var(--border-subtle)',
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'center',
             gap: 8,
-            background: '#11141b',
+            background: 'var(--bg-topbar)',
           }}
         >
-          <div style={{ fontSize: 10.5, color: '#8f98a8' }}>
+          <div style={{ fontSize: 10.5, color: 'var(--text-secondary)' }}>
             {exporting ? 'Üst çubuktan pencereyi küçültebilir veya arka plana alabilirsiniz.' : ''}
           </div>
           <div style={{ display: 'flex', gap: 8 }}>
@@ -624,9 +624,9 @@ export const ExportModal: React.FC = () => {
                   type="button"
                   className="btn-secondary"
                   style={{
-                    borderColor: 'rgba(0, 212, 229, 0.5)',
-                    color: '#00d4e5',
-                    background: 'rgba(0, 212, 229, 0.12)',
+                    borderColor: 'var(--accent-border)',
+                    color: 'var(--accent)',
+                    background: 'var(--accent-soft)',
                   }}
                   onClick={handleCloseOrMinimize}
                 >

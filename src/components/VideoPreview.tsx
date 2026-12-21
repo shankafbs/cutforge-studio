@@ -134,9 +134,9 @@ const PreviewTimecode: React.FC = () => {
   const totalDuration = useEditorStore((s) => s.getTotalDuration());
 
   return (
-    <div style={{ fontFamily: 'monospace', fontSize: 12, color: '#00d4e5', fontWeight: 600, minWidth: 155 }}>
+    <div style={{ fontFamily: 'monospace', fontSize: 12, color: 'var(--accent)', fontWeight: 600, minWidth: 155 }}>
       {formatTimecode(currentTime, fps)}{' '}
-      <span style={{ color: '#616a7a' }}>/ {formatTimecode(totalDuration, fps)}</span>
+      <span style={{ color: 'var(--text-muted)' }}>/ {formatTimecode(totalDuration, fps)}</span>
     </div>
   );
 };
@@ -2674,7 +2674,7 @@ export const VideoPreview: React.FC = () => {
         flex: 1,
         display: 'flex',
         flexDirection: 'column',
-        background: '#0b0c0f',
+        background: 'var(--bg-stage)',
         minWidth: 320,
         position: 'relative',
       }}
@@ -2687,9 +2687,9 @@ export const VideoPreview: React.FC = () => {
           alignItems: 'center',
           justifyContent: 'space-between',
           borderBottom: '1px solid #1b1e26',
-          background: '#111317',
+          background: 'var(--bg-topbar)',
           fontSize: 11,
-          color: '#8f98a8',
+          color: 'var(--text-secondary)',
           gap: 8,
         }}
       >
@@ -2702,9 +2702,9 @@ export const VideoPreview: React.FC = () => {
               style={{
                 fontSize: 10,
                 fontFamily: 'monospace',
-                color: '#00d4e5',
-                background: 'rgba(0, 212, 229, 0.1)',
-                border: '1px solid rgba(0, 212, 229, 0.25)',
+                color: 'var(--accent)',
+                background: 'var(--accent-soft)',
+                border: '1px solid var(--accent-soft)',
                 borderRadius: 4,
                 padding: '1px 6px',
               }}
@@ -2728,8 +2728,8 @@ export const VideoPreview: React.FC = () => {
             style={{
               display: 'flex',
               alignItems: 'center',
-              background: '#181c24',
-              border: '1px solid #262c3a',
+              background: 'var(--bg-panel-elevated)',
+              border: '1px solid var(--border-subtle)',
               borderRadius: 5,
               padding: 1,
             }}
@@ -2751,8 +2751,8 @@ export const VideoPreview: React.FC = () => {
                   fontSize: 9.5,
                   fontWeight: 700,
                   cursor: 'pointer',
-                  background: previewZoom === opt.v ? '#00d4e5' : 'transparent',
-                  color: previewZoom === opt.v ? '#071318' : '#8f98a8',
+                  background: previewZoom === opt.v ? 'var(--accent)' : 'transparent',
+                  color: previewZoom === opt.v ? 'var(--accent-text)' : 'var(--text-secondary)',
                 }}
               >
                 {opt.label}
@@ -2813,7 +2813,7 @@ export const VideoPreview: React.FC = () => {
             aspectRatio: `${aspectRatio.width} / ${aspectRatio.height}`,
             borderRadius: 6,
             boxShadow: '0 10px 40px rgba(0,0,0,0.65)',
-            border: '1px solid #2b3242',
+            border: '1px solid var(--border-strong)',
             cursor: transformDrag?.mode === 'move' ? 'grabbing' : clips.length > 0 ? 'grab' : 'default',
           }}
         />
@@ -2834,7 +2834,7 @@ export const VideoPreview: React.FC = () => {
             height: 11,
             borderRadius: '50%',
             background: '#ffffff',
-            border: '2px solid #00d4e5',
+            border: '2px solid var(--accent)',
             boxShadow: '0 1px 5px rgba(0, 0, 0, 0.85)',
             pointerEvents: 'auto',
           };
@@ -2845,7 +2845,7 @@ export const VideoPreview: React.FC = () => {
             height: 6,
             borderRadius: 3,
             background: '#ffffff',
-            border: '1.5px solid #00d4e5',
+            border: '1.5px solid var(--accent)',
             boxShadow: '0 1px 5px rgba(0, 0, 0, 0.85)',
             pointerEvents: 'auto',
           };
@@ -2856,7 +2856,7 @@ export const VideoPreview: React.FC = () => {
             height: 22,
             borderRadius: 3,
             background: '#ffffff',
-            border: '1.5px solid #00d4e5',
+            border: '1.5px solid var(--accent)',
             boxShadow: '0 1px 5px rgba(0, 0, 0, 0.85)',
             pointerEvents: 'auto',
           };
@@ -2912,7 +2912,7 @@ export const VideoPreview: React.FC = () => {
                   height: boxH,
                   transform: `rotate(${rot}deg)`,
                   transformOrigin: 'center center',
-                  border: '1.5px solid #00d4e5',
+                  border: '1.5px solid var(--accent)',
                   boxShadow: '0 0 0 1px rgba(0,0,0,0.65), inset 0 0 0 1px rgba(0,0,0,0.45)',
                   pointerEvents: 'none',
                 }}
@@ -2969,7 +2969,7 @@ export const VideoPreview: React.FC = () => {
                     top: -22,
                     width: 1.5,
                     height: 18,
-                    background: '#00d4e5',
+                    background: 'var(--accent)',
                     transform: 'translateX(-50%)',
                     pointerEvents: 'none',
                   }}
@@ -2986,8 +2986,8 @@ export const VideoPreview: React.FC = () => {
                     height: 16,
                     borderRadius: '50%',
                     background: '#131720',
-                    border: '1.5px solid #00d4e5',
-                    color: '#00d4e5',
+                    border: '1.5px solid var(--accent)',
+                    color: 'var(--accent)',
                     fontSize: 10,
                     fontWeight: 800,
                     display: 'flex',
@@ -3014,7 +3014,7 @@ export const VideoPreview: React.FC = () => {
               left: '50%',
               transform: 'translateX(-50%)',
               background: 'rgba(12, 15, 22, 0.94)',
-              border: '1px solid #00d4e5',
+              border: '1px solid var(--accent)',
               color: '#e8fbff',
               padding: '4px 11px',
               borderRadius: 999,
@@ -3041,7 +3041,7 @@ export const VideoPreview: React.FC = () => {
               position: 'absolute',
               pointerEvents: 'none',
               textAlign: 'center',
-              color: '#6e7787',
+              color: 'var(--text-muted)',
             }}
           >
             <div style={{ fontSize: 14, fontWeight: 600, color: '#a5aebd', marginBottom: 4 }}>
@@ -3060,8 +3060,8 @@ export const VideoPreview: React.FC = () => {
               left: '50%',
               transform: 'translateX(-50%)',
               background: 'rgba(13, 15, 20, 0.92)',
-              border: '1px solid #00d4e5',
-              color: '#00d4e5',
+              border: '1px solid var(--accent)',
+              color: 'var(--accent)',
               padding: '6px 14px',
               borderRadius: 999,
               fontSize: 11,
@@ -3107,7 +3107,7 @@ export const VideoPreview: React.FC = () => {
         style={{
           height: 40,
           borderTop: '1px solid #1b1e26',
-          background: '#111317',
+          background: 'var(--bg-topbar)',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
@@ -3138,8 +3138,8 @@ export const VideoPreview: React.FC = () => {
               height: 30,
               borderRadius: '50%',
               border: 'none',
-              background: '#eef0f4',
-              color: '#0e1015',
+              background: 'var(--text-primary)',
+              color: 'var(--bg-root)',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
@@ -3147,7 +3147,7 @@ export const VideoPreview: React.FC = () => {
               margin: '0 2px',
             }}
           >
-            {isPlaying ? <Pause size={15} fill="#0e1015" /> : <Play size={15} fill="#0e1015" style={{ marginLeft: 2 }} />}
+            {isPlaying ? <Pause size={15} fill="var(--bg-root)" /> : <Play size={15} fill="var(--bg-root)" style={{ marginLeft: 2 }} />}
           </button>
           <button className="btn-icon" title="1 Kare İleri (→)" onClick={() => stepFrame(1)}>
             <ChevronRight size={15} />
@@ -3177,9 +3177,9 @@ export const VideoPreview: React.FC = () => {
               height: 26,
               padding: '0 9px',
               borderRadius: 6,
-              border: '1px solid rgba(0, 212, 229, 0.35)',
-              background: 'rgba(0, 212, 229, 0.1)',
-              color: '#00d4e5',
+              border: '1px solid var(--accent-border)',
+              background: 'var(--accent-soft)',
+              color: 'var(--accent)',
               fontSize: 11,
               fontWeight: 600,
               cursor: 'pointer',
@@ -3202,7 +3202,7 @@ export const VideoPreview: React.FC = () => {
           >
             {snapshotCopied ? <Check size={13} /> : <Copy size={13} />}
           </button>
-          <span style={{ fontSize: 11, color: '#7a8394', marginLeft: 2 }}>{aspectRatio.ratioText}</span>
+          <span style={{ fontSize: 11, color: 'var(--text-muted)', marginLeft: 2 }}>{aspectRatio.ratioText}</span>
           <button
             className="btn-icon"
             title="Tam Ekran Önizleme"

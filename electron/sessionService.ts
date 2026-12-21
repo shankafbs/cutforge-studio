@@ -4,9 +4,13 @@ import path from 'node:path';
 import { buildLocalMediaUrl } from './mediaServer';
 
 export type StartupBehavior = 'ask' | 'auto_resume' | 'new';
+export type AppThemeId = 'standart' | 'gece' | 'gunduz' | 'premiere' | 'capcut' | 'davinci';
+
+const VALID_THEMES: AppThemeId[] = ['standart', 'gece', 'gunduz', 'premiere', 'capcut', 'davinci'];
 
 export interface AppPreferences {
   startupBehavior: StartupBehavior;
+  theme?: AppThemeId;
 }
 
 export interface AutoSessionMeta {
@@ -34,14 +38,17 @@ export function getAppPreferences(): AppPreferences {
   try {
     if (fs.existsSync(prefPath)) {
       const parsed = JSON.parse(fs.readFileSync(prefPath, 'utf-8'));
-      if (parsed?.startupBehavior === 'auto_resume' || parsed?.startupBehavior === 'new' || parsed?.startupBehavior === 'ask') {
-        return { startupBehavior: parsed.startupBehavior };
-      }
+      const startupBehavior: StartupBehavior =
+        parsed?.startupBehavior === 'auto_resume' || parsed?.startupBehavior === 'new' || parsed?.startupBehavior === 'ask'
+          ? parsed.startupBehavior
+          : 'ask';
+      const theme: AppThemeId = VALID_THEMES.includes(parsed?.theme) ? parsed.theme : 'standart';
+      return { startupBehavior, theme };
     }
   } catch {
     // ignore malformed preferences
   }
-  return { startupBehavior: 'ask' };
+  return { startupBehavior: 'ask', theme: 'standart' };
 }
 
 export function saveAppPreferences(partial: Partial<AppPreferences>): AppPreferences {

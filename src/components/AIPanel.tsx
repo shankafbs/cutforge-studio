@@ -315,9 +315,9 @@ export const AIPanel: React.FC = () => {
                 gap: 3,
                 padding: '6px 2px',
                 borderRadius: 7,
-                border: active ? '1px solid #00d4e5' : '1px solid #262b36',
-                background: active ? 'rgba(0,212,229,0.14)' : '#1a1d24',
-                color: active ? '#00d4e5' : '#9aa2b1',
+                border: active ? '1px solid var(--accent)' : '1px solid var(--border-subtle)',
+                background: active ? 'var(--accent-soft)' : 'var(--bg-panel-elevated)',
+                color: active ? 'var(--accent)' : 'var(--text-secondary)',
                 cursor: 'pointer',
                 fontSize: 10,
                 fontWeight: 600,
@@ -339,8 +339,8 @@ export const AIPanel: React.FC = () => {
               display: 'flex',
               flexDirection: 'column',
               gap: 8,
-              background: 'linear-gradient(145deg, rgba(0,212,229,0.12), rgba(255,214,10,0.08))',
-              border: '1px solid rgba(0,212,229,0.38)',
+              background: 'linear-gradient(145deg, var(--accent-soft), rgba(255,214,10,0.08))',
+              border: '1px solid var(--accent-border)',
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
@@ -373,10 +373,10 @@ export const AIPanel: React.FC = () => {
           <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
               <span style={{ fontWeight: 700, fontSize: 11.5, display: 'flex', alignItems: 'center', gap: 5 }}>
-                <Captions size={13} color="#00d4e5" /> Manuel Metin / .SRT Altyazı
+                <Captions size={13} color="var(--accent)" /> Manuel Metin / .SRT Altyazı
               </span>
               <button className="btn-secondary" style={{ padding: '3px 8px', fontSize: 11 }} onClick={handleVoiceDictate}>
-                <Mic size={12} color={dictating ? '#ff4d6d' : '#00d4e5'} />
+                <Mic size={12} color={dictating ? '#ff4d6d' : 'var(--accent)'} />
                 {dictating ? 'Dinliyor...' : 'Dikte Et'}
               </button>
             </div>
@@ -390,7 +390,7 @@ export const AIPanel: React.FC = () => {
             />
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
             <div style={{ flex: 1 }}>
-              <label style={{ fontSize: 10, color: '#8f98a8', display: 'block', marginBottom: 3 }}>
+              <label style={{ fontSize: 10, color: 'var(--text-secondary)', display: 'block', marginBottom: 3 }}>
                 Satır Başı Kelime ({captionWordsPerLine})
               </label>
               <input
@@ -403,7 +403,7 @@ export const AIPanel: React.FC = () => {
               />
             </div>
             <div style={{ flex: 1 }}>
-              <label style={{ fontSize: 10, color: '#8f98a8', display: 'block', marginBottom: 3 }}>Stil</label>
+              <label style={{ fontSize: 10, color: 'var(--text-secondary)', display: 'block', marginBottom: 3 }}>Stil</label>
               <select
                 className="input-dark"
                 value={captionStyle}
@@ -431,23 +431,23 @@ export const AIPanel: React.FC = () => {
       {subTab === 'silence' && (
         <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <div style={{ fontWeight: 700, fontSize: 12, display: 'flex', alignItems: 'center', gap: 6 }}>
-            <Scissors size={14} color="#00d4e5" /> Akıllı Sessizlik Kesici (FFmpeg)
+            <Scissors size={14} color="var(--accent)" /> Akıllı Sessizlik Kesici (FFmpeg)
           </div>
-          <p style={{ color: '#8f98a8', fontSize: 11, lineHeight: 1.45 }}>
+          <p style={{ color: 'var(--text-secondary)', fontSize: 11, lineHeight: 1.45 }}>
             Konuşma aralarındaki boşlukları ve nefes duraklamalarını otomatik analiz edip tek tıkla keser. YouTube ve Reels kurgusunu 10 kat hızlandırır!
           </p>
 
-          <div style={{ fontSize: 11, padding: '6px 8px', borderRadius: 6, background: '#111317', border: '1px solid #252a34' }}>
+          <div style={{ fontSize: 11, padding: '6px 8px', borderRadius: 6, background: 'var(--bg-topbar)', border: '1px solid #252a34' }}>
             Seçili Klip:{' '}
-            <strong style={{ color: selectedClip ? '#00d4e5' : '#ff6b6b' }}>
+            <strong style={{ color: selectedClip ? 'var(--accent)' : '#ff6b6b' }}>
               {selectedClip ? selectedClip.name : 'Seçili klip yok'}
             </strong>
           </div>
 
           <div>
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, marginBottom: 4 }}>
-              <span style={{ color: '#9aa2b1' }}>Sessizlik Eşiği</span>
-              <span style={{ color: '#00d4e5', fontWeight: 600 }}>{noiseDb} dB</span>
+              <span style={{ color: 'var(--text-secondary)' }}>Sessizlik Eşiği</span>
+              <span style={{ color: 'var(--accent)', fontWeight: 600 }}>{noiseDb} dB</span>
             </div>
             <input
               type="range"
@@ -461,8 +461,8 @@ export const AIPanel: React.FC = () => {
 
           <div>
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, marginBottom: 4 }}>
-              <span style={{ color: '#9aa2b1' }}>Min. Sessizlik Süresi</span>
-              <span style={{ color: '#00d4e5', fontWeight: 600 }}>{minSilenceSec.toFixed(2)} sn</span>
+              <span style={{ color: 'var(--text-secondary)' }}>Min. Sessizlik Süresi</span>
+              <span style={{ color: 'var(--accent)', fontWeight: 600 }}>{minSilenceSec.toFixed(2)} sn</span>
             </div>
             <input
               type="range"
@@ -486,10 +486,10 @@ export const AIPanel: React.FC = () => {
       {subTab === 'bg' && (
         <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <div style={{ fontWeight: 700, fontSize: 12, display: 'flex', alignItems: 'center', gap: 6 }}>
-            <Eraser size={14} color="#00d4e5" /> Arka Plan Silme & Green Screen
+            <Eraser size={14} color="var(--accent)" /> Arka Plan Silme & Green Screen
           </div>
           {!selectedClip || (selectedClip.type !== 'video' && selectedClip.type !== 'image') ? (
-            <p style={{ color: '#8f98a8', fontSize: 11 }}>
+            <p style={{ color: 'var(--text-secondary)', fontSize: 11 }}>
               Arka plan kaldırmak için zaman çizelgesinden bir video veya görsel klibi seçin.
             </p>
           ) : (
@@ -512,7 +512,7 @@ export const AIPanel: React.FC = () => {
                 <>
                   <div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, marginBottom: 3 }}>
-                      <span style={{ color: '#9aa2b1' }}>Hassasiyet</span>
+                      <span style={{ color: 'var(--text-secondary)' }}>Hassasiyet</span>
                       <span>{selectedClip.aiBackground.threshold}%</span>
                     </div>
                     <input
@@ -546,7 +546,7 @@ export const AIPanel: React.FC = () => {
                 </>
               )}
 
-              <div style={{ height: 1, background: '#262b36' }} />
+              <div style={{ height: 1, background: 'var(--border-subtle)' }} />
 
               <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: 'pointer' }}>
                 <span>Chroma Key (Yeşil Perde)</span>
@@ -565,7 +565,7 @@ export const AIPanel: React.FC = () => {
               {selectedClip.chromaKey.enabled && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                    <span style={{ color: '#9aa2b1' }}>Anahtar Renk</span>
+                    <span style={{ color: 'var(--text-secondary)' }}>Anahtar Renk</span>
                     <input
                       type="color"
                       value={selectedClip.chromaKey.color}
@@ -579,7 +579,7 @@ export const AIPanel: React.FC = () => {
                   </div>
                   <div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11 }}>
-                      <span style={{ color: '#9aa2b1' }}>Benzerlik</span>
+                      <span style={{ color: 'var(--text-secondary)' }}>Benzerlik</span>
                       <span>{selectedClip.chromaKey.similarity}%</span>
                     </div>
                     <input
@@ -607,7 +607,7 @@ export const AIPanel: React.FC = () => {
       {subTab === 'tts' && (
         <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
           <div style={{ fontWeight: 700, fontSize: 12, display: 'flex', alignItems: 'center', gap: 6 }}>
-            <Volume2 size={14} color="#00d4e5" /> Metinden Sese (Çevrimdışı TTS)
+            <Volume2 size={14} color="var(--accent)" /> Metinden Sese (Çevrimdışı TTS)
           </div>
           <textarea
             className="input-dark"
@@ -618,7 +618,7 @@ export const AIPanel: React.FC = () => {
           />
           {ttsVoices.length > 0 && (
             <div>
-              <label style={{ fontSize: 10, color: '#8f98a8', display: 'block', marginBottom: 3 }}>Ses Seçimi</label>
+              <label style={{ fontSize: 10, color: 'var(--text-secondary)', display: 'block', marginBottom: 3 }}>Ses Seçimi</label>
               <select className="input-dark" value={ttsVoice} onChange={(e) => setTtsVoice(e.target.value)}>
                 {ttsVoices.map((v) => (
                   <option key={v} value={v}>
@@ -630,7 +630,7 @@ export const AIPanel: React.FC = () => {
           )}
           <div>
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, marginBottom: 3 }}>
-              <span style={{ color: '#9aa2b1' }}>Konuşma Hızı</span>
+              <span style={{ color: 'var(--text-secondary)' }}>Konuşma Hızı</span>
               <span>{ttsRate >= 0 ? `+${ttsRate}` : ttsRate}</span>
             </div>
             <input
@@ -670,7 +670,7 @@ export const AIPanel: React.FC = () => {
               style={{
                 padding: 8,
                 borderRadius: 7,
-                background: '#111317',
+                background: 'var(--bg-topbar)',
                 border: '1px solid #2a303d',
                 display: 'flex',
                 flexDirection: 'column',
@@ -753,7 +753,7 @@ export const AIPanel: React.FC = () => {
             </button>
           </div>
 
-          {aiLoading && <div style={{ color: '#00d4e5', fontSize: 11 }}>Yapay zeka düşünüyor...</div>}
+          {aiLoading && <div style={{ color: 'var(--accent)', fontSize: 11 }}>Yapay zeka düşünüyor...</div>}
 
           {aiResponse && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6, flex: 1, minHeight: 0 }}>
@@ -761,8 +761,8 @@ export const AIPanel: React.FC = () => {
                 style={{
                   flex: 1,
                   overflowY: 'auto',
-                  background: '#101216',
-                  border: '1px solid #262b36',
+                  background: 'var(--bg-input)',
+                  border: '1px solid var(--border-subtle)',
                   borderRadius: 6,
                   padding: 8,
                   fontSize: 11,

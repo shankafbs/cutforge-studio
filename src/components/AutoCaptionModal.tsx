@@ -703,8 +703,8 @@ export const AutoCaptionModal: React.FC = () => {
           width: 575,
           maxWidth: '94vw',
           maxHeight: 'calc(100vh - 68px)',
-          background: '#14171f',
-          border: '1px solid #2b3242',
+          background: 'var(--bg-timeline-header)',
+          border: '1px solid var(--border-strong)',
           borderRadius: 14,
           boxShadow: '0 24px 64px rgba(0, 0, 0, 0.78)',
           display: 'flex',
@@ -717,7 +717,7 @@ export const AutoCaptionModal: React.FC = () => {
           style={{
             padding: '13px 16px',
             borderBottom: '1px solid #222734',
-            background: '#181c26',
+            background: 'var(--bg-panel-elevated)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
@@ -729,7 +729,7 @@ export const AutoCaptionModal: React.FC = () => {
                 width: 30,
                 height: 30,
                 borderRadius: 8,
-                background: 'linear-gradient(135deg, #ffd60a, #00d4e5)',
+                background: 'linear-gradient(135deg, #ffd60a, var(--accent))',
                 color: '#081116',
                 display: 'flex',
                 alignItems: 'center',
@@ -739,7 +739,7 @@ export const AutoCaptionModal: React.FC = () => {
               <Captions size={17} />
             </div>
             <div>
-              <div style={{ fontSize: 14, fontWeight: 700, color: '#eef1f6' }}>
+              <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-primary)' }}>
                 Otomatik Altyazı Oluştur (Türkçe AI)
               </div>
               <div style={{ fontSize: 11, color: '#8d96a8' }}>
@@ -804,7 +804,7 @@ export const AutoCaptionModal: React.FC = () => {
                     onClick={() => handleSelectPreset(sp.id)}
                     style={{
                       background: sp.swatchBg,
-                      border: active ? '2px solid #00d4e5' : '1px solid #2b3140',
+                      border: active ? '2px solid var(--accent)' : '1px solid var(--border-strong)',
                       borderRadius: 9,
                       padding: '10px 8px',
                       cursor: 'pointer',
@@ -821,8 +821,8 @@ export const AutoCaptionModal: React.FC = () => {
                           width: 16,
                           height: 16,
                           borderRadius: '50%',
-                          background: '#00d4e5',
-                          color: '#071318',
+                          background: 'var(--accent)',
+                          color: 'var(--accent-text)',
                           display: 'flex',
                           alignItems: 'center',
                           justifyContent: 'center',
@@ -843,7 +843,7 @@ export const AutoCaptionModal: React.FC = () => {
                       Örnek Altyazı
                     </div>
                     <div style={{ fontSize: 10.5, fontWeight: 700, color: '#e2e6ee' }}>{sp.name}</div>
-                    <div style={{ fontSize: 9.5, color: '#8f98a8', marginTop: 1 }}>{sp.description}</div>
+                    <div style={{ fontSize: 9.5, color: 'var(--text-secondary)', marginTop: 1 }}>{sp.description}</div>
                   </button>
                 );
               })}
@@ -856,7 +856,7 @@ export const AutoCaptionModal: React.FC = () => {
             style={{ display: 'grid', gridTemplateColumns: '88px 1fr 1fr', gap: 12, alignItems: 'center' }}
           >
             <div>
-              <label style={{ fontSize: 10.5, color: '#9aa2b1', display: 'block', marginBottom: 4 }}>Altyazı Rengi</label>
+              <label style={{ fontSize: 10.5, color: 'var(--text-secondary)', display: 'block', marginBottom: 4 }}>Altyazı Rengi</label>
               <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                 <input
                   type="color"
@@ -865,13 +865,13 @@ export const AutoCaptionModal: React.FC = () => {
                   onChange={(e) => setCustomColor(e.target.value)}
                   style={{ width: 36, height: 26, border: 'none', background: 'transparent', cursor: 'pointer' }}
                 />
-                <span style={{ fontSize: 10, fontFamily: 'monospace', color: '#c4ccd9' }}>{customColor}</span>
+                <span style={{ fontSize: 10, fontFamily: 'monospace', color: 'var(--text-secondary)' }}>{customColor}</span>
               </div>
             </div>
             <div>
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10.5, marginBottom: 4 }}>
-                <span style={{ color: '#9aa2b1' }}>Yazı Boyutu</span>
-                <span style={{ color: '#00d4e5', fontFamily: 'monospace', fontWeight: 700 }}>{customFontSize}px</span>
+                <span style={{ color: 'var(--text-secondary)' }}>Yazı Boyutu</span>
+                <span style={{ color: 'var(--accent)', fontFamily: 'monospace', fontWeight: 700 }}>{customFontSize}px</span>
               </div>
               <input
                 type="range"
@@ -885,8 +885,8 @@ export const AutoCaptionModal: React.FC = () => {
             </div>
             <div>
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10.5, marginBottom: 4 }}>
-                <span style={{ color: '#9aa2b1' }}>Opaklık</span>
-                <span style={{ color: '#00d4e5', fontFamily: 'monospace', fontWeight: 700 }}>{customOpacity}%</span>
+                <span style={{ color: 'var(--text-secondary)' }}>Opaklık</span>
+                <span style={{ color: 'var(--accent)', fontFamily: 'monospace', fontWeight: 700 }}>{customOpacity}%</span>
               </div>
               <input
                 type="range"
@@ -904,7 +904,7 @@ export const AutoCaptionModal: React.FC = () => {
           <div>
             <div style={{ fontSize: 11, fontWeight: 700, color: '#d4dae6', marginBottom: 6, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
               <span style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                <Layers size={12} color="#00d4e5" /> Taranacak Kapsam (Tek Geçiş • Üst Üste Binmez)
+                <Layers size={12} color="var(--accent)" /> Taranacak Kapsam (Tek Geçiş • Üst Üste Binmez)
               </span>
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 6 }}>
@@ -946,9 +946,9 @@ export const AutoCaptionModal: React.FC = () => {
                     style={{
                       padding: '7px 9px',
                       borderRadius: 8,
-                      border: active ? '1.5px solid #00d4e5' : '1px solid #2b3140',
-                      background: active ? 'rgba(0, 212, 229, 0.14)' : '#181c24',
-                      color: active ? '#e9feff' : '#9aa2b1',
+                      border: active ? '1.5px solid var(--accent)' : '1px solid var(--border-strong)',
+                      background: active ? 'var(--accent-soft)' : 'var(--bg-panel-elevated)',
+                      color: active ? '#e9feff' : 'var(--text-secondary)',
                       textAlign: 'left',
                       cursor: 'pointer',
                     }}
@@ -974,7 +974,7 @@ export const AutoCaptionModal: React.FC = () => {
                   gap: 5,
                 }}
               >
-                <div style={{ fontSize: 10, color: '#8f98a8', fontWeight: 600 }}>
+                <div style={{ fontSize: 10, color: 'var(--text-secondary)', fontWeight: 600 }}>
                   Katman Filtresi (müzik katmanının tikini kaldırıp sadece konuşma katmanlarını seçebilirsiniz):
                 </div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
@@ -997,9 +997,9 @@ export const AutoCaptionModal: React.FC = () => {
                           borderRadius: 999,
                           fontSize: 10.5,
                           fontWeight: 600,
-                          border: checked ? '1px solid rgba(0, 212, 229, 0.6)' : '1px solid #2b3242',
-                          background: checked ? 'rgba(0, 212, 229, 0.16)' : '#181c25',
-                          color: checked ? '#dffcff' : '#7f899b',
+                          border: checked ? '1px solid var(--accent-border)' : '1px solid var(--border-strong)',
+                          background: checked ? 'var(--accent-soft)' : '#181c25',
+                          color: checked ? '#dffcff' : 'var(--text-secondary)',
                           cursor: running ? 'not-allowed' : 'pointer',
                           display: 'inline-flex',
                           alignItems: 'center',
@@ -1024,7 +1024,7 @@ export const AutoCaptionModal: React.FC = () => {
                 gap: 7,
                 marginTop: 7,
                 fontSize: 11,
-                color: '#c4ccd9',
+                color: 'var(--text-secondary)',
                 cursor: 'pointer',
                 userSelect: 'none',
               }}
@@ -1034,7 +1034,7 @@ export const AutoCaptionModal: React.FC = () => {
                 checked={replaceOldCaptions}
                 disabled={running}
                 onChange={(e) => setReplaceOldCaptions(e.target.checked)}
-                style={{ accentColor: '#00d4e5' }}
+                style={{ accentColor: 'var(--accent)' }}
               />
               <span>
                 Önceki otomatik altyazıları temizle (üst üste binmeyi önler)
@@ -1046,7 +1046,7 @@ export const AutoCaptionModal: React.FC = () => {
           {/* Single Clip Selector (shown when Tek Klip mode is active) */}
           {scopeMode === 'single' && audioCapableClips.length > 0 && clip && (
             <div>
-              <label style={{ fontSize: 11, color: '#9aa2b1', display: 'block', marginBottom: 4 }}>
+              <label style={{ fontSize: 11, color: 'var(--text-secondary)', display: 'block', marginBottom: 4 }}>
                 Konuşmanın Alınacağı Ses / Video Klibi
               </label>
               <select
@@ -1117,7 +1117,7 @@ export const AutoCaptionModal: React.FC = () => {
           {/* Language & AI Engine */}
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.65fr', gap: 10 }}>
             <div>
-              <label style={{ fontSize: 11, color: '#9aa2b1', display: 'block', marginBottom: 4 }}>Konuşma Dili</label>
+              <label style={{ fontSize: 11, color: 'var(--text-secondary)', display: 'block', marginBottom: 4 }}>Konuşma Dili</label>
               <select
                 className="input-dark"
                 value={language}
@@ -1133,7 +1133,7 @@ export const AutoCaptionModal: React.FC = () => {
               </select>
             </div>
             <div>
-              <label style={{ fontSize: 11, color: '#9aa2b1', display: 'block', marginBottom: 4 }}>Konuşma Algılama Motoru</label>
+              <label style={{ fontSize: 11, color: 'var(--text-secondary)', display: 'block', marginBottom: 4 }}>Konuşma Algılama Motoru</label>
               <select
                 className="input-dark"
                 value={engineMode}
@@ -1228,14 +1228,14 @@ export const AutoCaptionModal: React.FC = () => {
                   {running && <Loader2 size={13} className="spin" />}
                   {progress.message}
                 </span>
-                <span style={{ color: '#00d4e5', fontFamily: 'monospace', fontWeight: 700 }}>{progress.percent}%</span>
+                <span style={{ color: 'var(--accent)', fontFamily: 'monospace', fontWeight: 700 }}>{progress.percent}%</span>
               </div>
               <div style={{ height: 6, background: '#1d2433', borderRadius: 99, overflow: 'hidden' }}>
                 <div
                   style={{
                     width: `${progress.percent}%`,
                     height: '100%',
-                    background: 'linear-gradient(90deg, #00d4e5, #ffd60a)',
+                    background: 'linear-gradient(90deg, var(--accent), #ffd60a)',
                     transition: 'width 0.2s ease',
                   }}
                 />
@@ -1267,9 +1267,9 @@ export const AutoCaptionModal: React.FC = () => {
                       style={{
                         fontSize: 11,
                         padding: '5px 10px',
-                        borderColor: '#00d4e5',
+                        borderColor: 'var(--accent)',
                         color: '#67e8f9',
-                        background: 'rgba(0, 212, 229, 0.14)',
+                        background: 'var(--accent-soft)',
                       }}
                       onClick={handleRelinkAndGenerate}
                     >
@@ -1283,9 +1283,9 @@ export const AutoCaptionModal: React.FC = () => {
                       style={{
                         fontSize: 11,
                         padding: '5px 10px',
-                        borderColor: '#00d4e5',
+                        borderColor: 'var(--accent)',
                         color: '#67e8f9',
-                        background: 'rgba(0, 212, 229, 0.14)',
+                        background: 'var(--accent-soft)',
                       }}
                       onClick={() => {
                         setScopeMode('audio_only');
@@ -1322,7 +1322,7 @@ export const AutoCaptionModal: React.FC = () => {
           style={{
             padding: '12px 16px',
             borderTop: '1px solid #222734',
-            background: '#181c26',
+            background: 'var(--bg-panel-elevated)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',

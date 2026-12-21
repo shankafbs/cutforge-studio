@@ -74,7 +74,7 @@ const SliderRow: React.FC<SliderRowProps> = ({
 }) => (
   <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11 }}>
-      <span style={{ color: '#9aa2b1' }}>{label}</span>
+      <span style={{ color: 'var(--text-secondary)' }}>{label}</span>
       <span style={{ color: '#e2e6ee', fontFamily: 'monospace', fontSize: 11 }}>
         {Number.isInteger(step) ? Math.round(value) : value.toFixed(2)}
         {suffix}
@@ -111,7 +111,7 @@ const CanvasBackgroundCard: React.FC = () => {
     <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
         <span style={{ fontWeight: 700, fontSize: 12, display: 'flex', alignItems: 'center', gap: 5 }}>
-          <Layers size={13} color="#00d4e5" /> Tuval Arka Planı
+          <Layers size={13} color="var(--accent)" /> Tuval Arka Planı
         </span>
         {backgroundMode === 'blur' && <span className="badge-free-pro">REELS PRO</span>}
       </div>
@@ -124,9 +124,9 @@ const CanvasBackgroundCard: React.FC = () => {
             style={{
               padding: '5px 4px',
               fontSize: 10.5,
-              borderColor: backgroundMode === m.id ? '#00d4e5' : undefined,
-              color: backgroundMode === m.id ? '#00d4e5' : undefined,
-              background: backgroundMode === m.id ? 'rgba(0,212,229,0.14)' : undefined,
+              borderColor: backgroundMode === m.id ? 'var(--accent)' : undefined,
+              color: backgroundMode === m.id ? 'var(--accent)' : undefined,
+              background: backgroundMode === m.id ? 'var(--accent-soft)' : undefined,
             }}
             onClick={() => setBackgroundMode(m.id)}
           >
@@ -136,7 +136,7 @@ const CanvasBackgroundCard: React.FC = () => {
       </div>
       {backgroundMode === 'color' && (
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <span style={{ fontSize: 11, color: '#9aa2b1' }}>Arka Plan Rengi</span>
+          <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>Arka Plan Rengi</span>
           <input
             type="color"
             value={backgroundColor}
@@ -157,7 +157,7 @@ const CanvasBackgroundCard: React.FC = () => {
                 height: 24,
                 borderRadius: 6,
                 background: g.css,
-                border: backgroundGradient === g.id ? '2px solid #00d4e5' : '1px solid #323846',
+                border: backgroundGradient === g.id ? '2px solid var(--accent)' : '1px solid var(--border-strong)',
                 cursor: 'pointer',
               }}
             />
@@ -499,8 +499,8 @@ export const InspectorPanel: React.FC = () => {
         width: 316,
         display: 'flex',
         flexDirection: 'column',
-        background: '#14161a',
-        borderLeft: '1px solid #222630',
+        background: 'var(--bg-panel)',
+        borderLeft: '1px solid var(--border-subtle)',
         flexShrink: 0,
         minHeight: 0,
       }}
@@ -511,8 +511,8 @@ export const InspectorPanel: React.FC = () => {
           display: 'flex',
           gap: 2,
           padding: '6px 8px',
-          borderBottom: '1px solid #222630',
-          background: '#111317',
+          borderBottom: '1px solid var(--border-subtle)',
+          background: 'var(--bg-topbar)',
         }}
       >
         {tabs
@@ -533,8 +533,8 @@ export const InspectorPanel: React.FC = () => {
                   padding: '6px 4px',
                   borderRadius: 6,
                   border: 'none',
-                  background: active ? 'rgba(0,212,229,0.14)' : 'transparent',
-                  color: active ? '#00d4e5' : '#8f98a8',
+                  background: active ? 'var(--accent-soft)' : 'transparent',
+                  color: active ? 'var(--accent)' : 'var(--text-secondary)',
                   fontWeight: 600,
                   fontSize: 11,
                   cursor: 'pointer',
@@ -552,9 +552,9 @@ export const InspectorPanel: React.FC = () => {
         {!clip ? (
           <>
             <CanvasBackgroundCard />
-            <div style={{ textAlign: 'center', color: '#6e7787', marginTop: 14, padding: '0 10px' }}>
+            <div style={{ textAlign: 'center', color: 'var(--text-muted)', marginTop: 14, padding: '0 10px' }}>
               <Sliders size={22} style={{ margin: '0 auto 6px', opacity: 0.45 }} />
-              <div style={{ fontWeight: 600, color: '#9aa2b1', marginBottom: 4 }}>Özellik Denetçisi</div>
+              <div style={{ fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 4 }}>Özellik Denetçisi</div>
               <div style={{ fontSize: 11, lineHeight: 1.45 }}>
                 Dönüştürme, anahtar kare (keyframe), kırpma, maske, geçiş, hız, ses, metin animasyonu ve renk/LUT ayarları için zaman çizelgesinden bir klip seçin.
               </div>
@@ -563,7 +563,7 @@ export const InspectorPanel: React.FC = () => {
             {/* Compact Keyboard Shortcuts Card */}
             <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 7, marginTop: 4 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: 11, color: '#c4ccda' }}>
-                <Keyboard size={13} color="#00d4e5" />
+                <Keyboard size={13} color="var(--accent)" />
                 <span>Klavye Kısayolları</span>
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
@@ -596,7 +596,7 @@ export const InspectorPanel: React.FC = () => {
                         fontWeight: 700,
                         color: '#d4dce8',
                         background: '#11141a',
-                        border: '1px solid #2b3242',
+                        border: '1px solid var(--border-strong)',
                         borderRadius: 4,
                         padding: '1px 5px',
                         whiteSpace: 'nowrap',
@@ -634,7 +634,7 @@ export const InspectorPanel: React.FC = () => {
               >
                 {clip.name}
               </span>
-              <span style={{ fontSize: 10, color: '#00d4e5', textTransform: 'uppercase', fontWeight: 700 }}>
+              <span style={{ fontSize: 10, color: 'var(--accent)', textTransform: 'uppercase', fontWeight: 700 }}>
                 {clip.type}
               </span>
             </div>
@@ -648,7 +648,7 @@ export const InspectorPanel: React.FC = () => {
                     <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                       <button
                         className="btn-secondary"
-                        style={{ padding: '3px 7px', fontSize: 10, color: '#00d4e5', borderColor: 'rgba(0,212,229,0.45)' }}
+                        style={{ padding: '3px 7px', fontSize: 10, color: 'var(--accent)', borderColor: 'var(--accent-border)' }}
                         title="Oynatma çubuğunun bulunduğu ana anahtar kare (Keyframe) ekle"
                         onClick={() => addOrUpdateKeyframe(clip.id)}
                       >
@@ -716,8 +716,8 @@ export const InspectorPanel: React.FC = () => {
                       className="btn-secondary"
                       style={{
                         flex: 1,
-                        borderColor: clip.transform.flipH ? '#00d4e5' : undefined,
-                        color: clip.transform.flipH ? '#00d4e5' : undefined,
+                        borderColor: clip.transform.flipH ? 'var(--accent)' : undefined,
+                        color: clip.transform.flipH ? 'var(--accent)' : undefined,
                       }}
                       onClick={() =>
                         updateClip(clip.id, (c) => ({ ...c, transform: { ...c.transform, flipH: !c.transform.flipH } }), true)
@@ -729,8 +729,8 @@ export const InspectorPanel: React.FC = () => {
                       className="btn-secondary"
                       style={{
                         flex: 1,
-                        borderColor: clip.transform.flipV ? '#00d4e5' : undefined,
-                        color: clip.transform.flipV ? '#00d4e5' : undefined,
+                        borderColor: clip.transform.flipV ? 'var(--accent)' : undefined,
+                        color: clip.transform.flipV ? 'var(--accent)' : undefined,
                       }}
                       onClick={() =>
                         updateClip(clip.id, (c) => ({ ...c, transform: { ...c.transform, flipV: !c.transform.flipV } }), true)
@@ -741,7 +741,7 @@ export const InspectorPanel: React.FC = () => {
                   </div>
 
                   <div>
-                    <label style={{ fontSize: 11, color: '#9aa2b1', display: 'block', marginBottom: 4 }}>
+                    <label style={{ fontSize: 11, color: 'var(--text-secondary)', display: 'block', marginBottom: 4 }}>
                       Karışım Modu (Blend)
                     </label>
                     <select
@@ -769,7 +769,7 @@ export const InspectorPanel: React.FC = () => {
                   <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                       <span style={{ fontWeight: 700, fontSize: 12, display: 'flex', alignItems: 'center', gap: 5 }}>
-                        <Crop size={13} color="#00d4e5" /> Kırpma (Crop)
+                        <Crop size={13} color="var(--accent)" /> Kırpma (Crop)
                       </span>
                       {(crop.top > 0 || crop.bottom > 0 || crop.left > 0 || crop.right > 0) && (
                         <button
@@ -847,7 +847,7 @@ export const InspectorPanel: React.FC = () => {
                 <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                     <span style={{ fontWeight: 700, fontSize: 12, display: 'flex', alignItems: 'center', gap: 5 }}>
-                      <Sparkles size={13} color="#00d4e5" /> Anahtar Kare & Hareket
+                      <Sparkles size={13} color="var(--accent)" /> Anahtar Kare & Hareket
                     </span>
                     {keyframes.length > 0 && (
                       <button
@@ -872,10 +872,10 @@ export const InspectorPanel: React.FC = () => {
                             gap: 4,
                             padding: '2px 6px',
                             borderRadius: 5,
-                            background: 'rgba(0,212,229,0.14)',
-                            border: '1px solid rgba(0,212,229,0.4)',
+                            background: 'var(--accent-soft)',
+                            border: '1px solid var(--accent-border)',
                             fontSize: 10,
-                            color: '#00d4e5',
+                            color: 'var(--accent)',
                           }}
                         >
                           <button
@@ -925,8 +925,8 @@ export const InspectorPanel: React.FC = () => {
                           flex: 1,
                           fontSize: 10.5,
                           padding: '5px 6px',
-                          borderColor: clip.transitionIn ? '#00d4e5' : undefined,
-                          color: clip.transitionIn ? '#00d4e5' : undefined,
+                          borderColor: clip.transitionIn ? 'var(--accent)' : undefined,
+                          color: clip.transitionIn ? 'var(--accent)' : undefined,
                         }}
                         onClick={() =>
                           updateClip(
@@ -1004,7 +1004,7 @@ export const InspectorPanel: React.FC = () => {
                 {(clip.type === 'video' || clip.type === 'image') && (
                   <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                     <div style={{ fontWeight: 700, fontSize: 12, display: 'flex', alignItems: 'center', gap: 5 }}>
-                      <Scissors size={13} color="#00d4e5" /> Maske & Sinema Çerçevesi
+                      <Scissors size={13} color="var(--accent)" /> Maske & Sinema Çerçevesi
                     </div>
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 4 }}>
                       {(
@@ -1024,9 +1024,9 @@ export const InspectorPanel: React.FC = () => {
                           style={{
                             padding: '4px 3px',
                             fontSize: 10,
-                            borderColor: mask.shape === opt.id ? '#00d4e5' : undefined,
-                            color: mask.shape === opt.id ? '#00d4e5' : undefined,
-                            background: mask.shape === opt.id ? 'rgba(0,212,229,0.14)' : undefined,
+                            borderColor: mask.shape === opt.id ? 'var(--accent)' : undefined,
+                            color: mask.shape === opt.id ? 'var(--accent)' : undefined,
+                            background: mask.shape === opt.id ? 'var(--accent-soft)' : undefined,
                           }}
                           onClick={() =>
                             updateClip(clip.id, (c) => ({ ...c, mask: { ...DEFAULT_MASK, ...c.mask, shape: opt.id } }), true)
@@ -1079,7 +1079,7 @@ export const InspectorPanel: React.FC = () => {
                       <button
                         type="button"
                         className="btn-secondary"
-                        style={{ padding: '3px 7px', fontSize: 10, color: '#00d4e5', borderColor: 'rgba(0,212,229,0.45)' }}
+                        style={{ padding: '3px 7px', fontSize: 10, color: 'var(--accent)', borderColor: 'var(--accent-border)' }}
                         title="Bu altyazının renk, boyut, opaklık ve efektlerini tüm altyazılara uygular"
                         onClick={() => useEditorStore.getState().applyTextStyleToAllCaptions(clip.id)}
                       >
@@ -1089,7 +1089,7 @@ export const InspectorPanel: React.FC = () => {
                       <button
                         type="button"
                         className="btn-secondary"
-                        style={{ padding: '3px 8px', fontSize: 10, color: '#00d4e5', borderColor: 'rgba(0,212,229,0.45)' }}
+                        style={{ padding: '3px 8px', fontSize: 10, color: 'var(--accent)', borderColor: 'var(--accent-border)' }}
                         title="Aynı zaman aralığında hemen altına yeni bağımsız metin katmanı ekle (farklı renk/font verilebilir)"
                         onClick={() =>
                           useEditorStore.getState().addTextClip(
@@ -1125,7 +1125,7 @@ export const InspectorPanel: React.FC = () => {
 
                   {/* Popular Cinema & Social Subtitle Presets */}
                   <div>
-                    <div style={{ fontSize: 10.5, fontWeight: 700, color: '#9aa2b1', marginBottom: 5 }}>
+                    <div style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--text-secondary)', marginBottom: 5 }}>
                       Popüler Altyazı Stilleri (Tek Tık)
                     </div>
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 4 }}>
@@ -1147,7 +1147,7 @@ export const InspectorPanel: React.FC = () => {
                           }
                           style={{
                             background: sp.swatchBg,
-                            border: clip.text?.effectPreset === sp.settings.effectPreset ? '1.5px solid #00d4e5' : '1px solid #2c3240',
+                            border: clip.text?.effectPreset === sp.settings.effectPreset ? '1.5px solid var(--accent)' : '1px solid #2c3240',
                             borderRadius: 6,
                             padding: '5px 3px',
                             cursor: 'pointer',
@@ -1188,15 +1188,15 @@ export const InspectorPanel: React.FC = () => {
 
                   <div>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
-                      <label style={{ fontSize: 11, color: '#9aa2b1' }}>Yazı Tipi</label>
+                      <label style={{ fontSize: 11, color: 'var(--text-secondary)' }}>Yazı Tipi</label>
                       <button
                         type="button"
                         className="btn-secondary"
                         style={{
                           padding: '2px 7px',
                           fontSize: 10,
-                          color: '#00d4e5',
-                          borderColor: 'rgba(0,212,229,0.4)',
+                          color: 'var(--accent)',
+                          borderColor: 'var(--accent-border)',
                         }}
                         title="Bilgisayarınızdan özel .TTF veya .OTF yazı tipi yükleyin (dışa aktarmada birebir kullanılır)"
                         onClick={handleImportCustomFont}
@@ -1264,8 +1264,8 @@ export const InspectorPanel: React.FC = () => {
                           style={{
                             flex: 1,
                             padding: '5px 0',
-                            borderColor: active ? '#00d4e5' : undefined,
-                            color: active ? '#00d4e5' : undefined,
+                            borderColor: active ? 'var(--accent)' : undefined,
+                            color: active ? 'var(--accent)' : undefined,
                           }}
                           onClick={() =>
                             updateClip(clip.id, (c) => ({ ...c, text: c.text ? { ...c.text, align: al.id } : undefined }))
@@ -1283,8 +1283,8 @@ export const InspectorPanel: React.FC = () => {
                         width: 30,
                         padding: '5px 0',
                         fontWeight: 900,
-                        borderColor: clip.text.fontWeight !== 'normal' ? '#00d4e5' : undefined,
-                        color: clip.text.fontWeight !== 'normal' ? '#00d4e5' : undefined,
+                        borderColor: clip.text.fontWeight !== 'normal' ? 'var(--accent)' : undefined,
+                        color: clip.text.fontWeight !== 'normal' ? 'var(--accent)' : undefined,
                       }}
                       onClick={() =>
                         updateClip(clip.id, (c) => ({
@@ -1303,8 +1303,8 @@ export const InspectorPanel: React.FC = () => {
                         width: 30,
                         padding: '5px 0',
                         fontStyle: 'italic',
-                        borderColor: clip.text.italic ? '#00d4e5' : undefined,
-                        color: clip.text.italic ? '#00d4e5' : undefined,
+                        borderColor: clip.text.italic ? 'var(--accent)' : undefined,
+                        color: clip.text.italic ? 'var(--accent)' : undefined,
                       }}
                       onClick={() =>
                         updateClip(clip.id, (c) => ({
@@ -1324,8 +1324,8 @@ export const InspectorPanel: React.FC = () => {
                         padding: '5px 0',
                         fontSize: 10,
                         fontWeight: 700,
-                        borderColor: clip.text.uppercase ? '#00d4e5' : undefined,
-                        color: clip.text.uppercase ? '#00d4e5' : undefined,
+                        borderColor: clip.text.uppercase ? 'var(--accent)' : undefined,
+                        color: clip.text.uppercase ? 'var(--accent)' : undefined,
                       }}
                       onClick={() =>
                         updateClip(clip.id, (c) => ({
@@ -1351,7 +1351,7 @@ export const InspectorPanel: React.FC = () => {
 
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 5 }}>
                     <div>
-                      <label style={{ fontSize: 10, color: '#8f98a8', display: 'block', marginBottom: 3 }}>Metin</label>
+                      <label style={{ fontSize: 10, color: 'var(--text-secondary)', display: 'block', marginBottom: 3 }}>Metin</label>
                       <input
                         type="color"
                         value={clip.text.color}
@@ -1365,7 +1365,7 @@ export const InspectorPanel: React.FC = () => {
                       />
                     </div>
                     <div>
-                      <label style={{ fontSize: 10, color: '#8f98a8', display: 'block', marginBottom: 3 }}>Kontur</label>
+                      <label style={{ fontSize: 10, color: 'var(--text-secondary)', display: 'block', marginBottom: 3 }}>Kontur</label>
                       <input
                         type="color"
                         value={clip.text.strokeColor}
@@ -1379,7 +1379,7 @@ export const InspectorPanel: React.FC = () => {
                       />
                     </div>
                     <div>
-                      <label style={{ fontSize: 10, color: '#8f98a8', display: 'block', marginBottom: 3 }}>Parlama</label>
+                      <label style={{ fontSize: 10, color: 'var(--text-secondary)', display: 'block', marginBottom: 3 }}>Parlama</label>
                       <input
                         type="color"
                         value={clip.text.glowColor || '#00f5d4'}
@@ -1395,7 +1395,7 @@ export const InspectorPanel: React.FC = () => {
                       />
                     </div>
                     <div>
-                      <label style={{ fontSize: 10, color: '#8f98a8', display: 'block', marginBottom: 3 }}>Kutu</label>
+                      <label style={{ fontSize: 10, color: 'var(--text-secondary)', display: 'block', marginBottom: 3 }}>Kutu</label>
                       <input
                         type="color"
                         value={clip.text.backgroundColor}
@@ -1415,7 +1415,7 @@ export const InspectorPanel: React.FC = () => {
                 <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                     <span style={{ fontWeight: 700, fontSize: 12, display: 'flex', alignItems: 'center', gap: 5 }}>
-                      <Sparkles size={13} color="#00d4e5" /> CapCut Pro Yazı Efektleri
+                      <Sparkles size={13} color="var(--accent)" /> CapCut Pro Yazı Efektleri
                     </span>
                     <span className="badge-free-pro">PRO</span>
                   </div>
@@ -1438,7 +1438,7 @@ export const InspectorPanel: React.FC = () => {
                           }
                           style={{
                             background: ef.previewBg,
-                            border: active ? '1.5px solid #00d4e5' : '1px solid #2c3344',
+                            border: active ? '1.5px solid var(--accent)' : '1px solid #2c3344',
                             borderRadius: 7,
                             padding: '6px 4px',
                             cursor: 'pointer',
@@ -1551,10 +1551,10 @@ export const InspectorPanel: React.FC = () => {
                 <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                     <span style={{ fontWeight: 700, fontSize: 12 }}>CapCut Pro Yazı Animasyonları</span>
-                    <span style={{ fontSize: 9.5, color: '#00d4e5', fontWeight: 700 }}>42 EFEKT</span>
+                    <span style={{ fontSize: 9.5, color: 'var(--accent)', fontWeight: 700 }}>42 EFEKT</span>
                   </div>
                   <div>
-                    <label style={{ fontSize: 11, color: '#9aa2b1', display: 'block', marginBottom: 4 }}>Giriş Animasyonu (In)</label>
+                    <label style={{ fontSize: 11, color: 'var(--text-secondary)', display: 'block', marginBottom: 4 }}>Giriş Animasyonu (In)</label>
                     <select
                       className="input-dark"
                       value={clip.text.animation}
@@ -1589,7 +1589,7 @@ export const InspectorPanel: React.FC = () => {
                   </div>
 
                   <div>
-                    <label style={{ fontSize: 11, color: '#9aa2b1', display: 'block', marginBottom: 4 }}>Çıkış Animasyonu (Out)</label>
+                    <label style={{ fontSize: 11, color: 'var(--text-secondary)', display: 'block', marginBottom: 4 }}>Çıkış Animasyonu (Out)</label>
                     <select
                       className="input-dark"
                       value={clip.text.exitAnimation || 'none'}
@@ -1620,7 +1620,7 @@ export const InspectorPanel: React.FC = () => {
                   </div>
 
                   <div>
-                    <label style={{ fontSize: 11, color: '#9aa2b1', display: 'block', marginBottom: 4 }}>Sürekli Döngü (Loop)</label>
+                    <label style={{ fontSize: 11, color: 'var(--text-secondary)', display: 'block', marginBottom: 4 }}>Sürekli Döngü (Loop)</label>
                     <select
                       className="input-dark"
                       value={clip.text.loopAnimation || 'none'}
@@ -1658,7 +1658,7 @@ export const InspectorPanel: React.FC = () => {
 
                   {clip.text.animation === 'karaoke' && (
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                      <span style={{ fontSize: 11, color: '#9aa2b1' }}>Karaoke Vurgu Rengi</span>
+                      <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>Karaoke Vurgu Rengi</span>
                       <input
                         type="color"
                         value={clip.text.karaokeHighlightColor || '#ffe600'}
@@ -1779,8 +1779,8 @@ export const InspectorPanel: React.FC = () => {
                         style={{
                           padding: '3px 0',
                           fontSize: 10,
-                          borderColor: Math.abs(clip.speed - sp) < 0.01 ? '#00d4e5' : undefined,
-                          color: Math.abs(clip.speed - sp) < 0.01 ? '#00d4e5' : undefined,
+                          borderColor: Math.abs(clip.speed - sp) < 0.01 ? 'var(--accent)' : undefined,
+                          color: Math.abs(clip.speed - sp) < 0.01 ? 'var(--accent)' : undefined,
                         }}
                         onClick={() =>
                           updateClip(
@@ -1868,8 +1868,8 @@ export const InspectorPanel: React.FC = () => {
                           style={{
                             padding: '6px 7px',
                             borderRadius: 7,
-                            border: active ? '1.5px solid #00d4e5' : '1px solid #282e3c',
-                            background: active ? 'rgba(0, 212, 229, 0.16)' : '#171a22',
+                            border: active ? '1.5px solid var(--accent)' : '1px solid var(--border-subtle)',
+                            background: active ? 'var(--accent-soft)' : '#171a22',
                             color: active ? '#e9feff' : '#b7c0d0',
                             fontSize: 10.5,
                             fontWeight: active ? 700 : 600,
@@ -1983,7 +1983,7 @@ export const InspectorPanel: React.FC = () => {
                       className="btn-secondary"
                       style={{
                         padding: '4px 0',
-                        borderColor: Math.abs(clip.speed - sp) < 0.01 ? '#00d4e5' : undefined,
+                        borderColor: Math.abs(clip.speed - sp) < 0.01 ? 'var(--accent)' : undefined,
                       }}
                       onClick={() =>
                         updateClip(
@@ -2037,7 +2037,7 @@ export const InspectorPanel: React.FC = () => {
                 <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
                     <span style={{ fontWeight: 700, fontSize: 12, display: 'flex', alignItems: 'center', gap: 5 }}>
-                      <Wand2 size={13} color="#00d4e5" /> Otomatik Sahne Renk Eşitleme
+                      <Wand2 size={13} color="var(--accent)" /> Otomatik Sahne Renk Eşitleme
                     </span>
                     <span className="badge-free-pro">PRO</span>
                   </div>
@@ -2046,7 +2046,7 @@ export const InspectorPanel: React.FC = () => {
                   </div>
 
                   <div>
-                    <label style={{ fontSize: 10.5, color: '#9aa2b1', display: 'block', marginBottom: 4 }}>
+                    <label style={{ fontSize: 10.5, color: 'var(--text-secondary)', display: 'block', marginBottom: 4 }}>
                       Referans Sahne (Hedef Renk Tonu)
                     </label>
                     <select
@@ -2105,8 +2105,8 @@ export const InspectorPanel: React.FC = () => {
                   {colorMatchResult && (
                     <div
                       style={{
-                        background: 'rgba(0, 212, 229, 0.08)',
-                        border: '1px solid rgba(0, 212, 229, 0.3)',
+                        background: 'var(--accent-soft)',
+                        border: '1px solid var(--accent-border)',
                         borderRadius: 7,
                         padding: '6px 8px',
                         display: 'flex',
@@ -2129,7 +2129,7 @@ export const InspectorPanel: React.FC = () => {
                               border: '1px solid rgba(255,255,255,0.35)',
                             }}
                           />
-                          <span style={{ fontSize: 10, color: '#9aa2b1' }}>→</span>
+                          <span style={{ fontSize: 10, color: 'var(--text-secondary)' }}>→</span>
                           <span
                             title={`Referans ton: ${colorMatchResult.refHex}`}
                             style={{
@@ -2137,7 +2137,7 @@ export const InspectorPanel: React.FC = () => {
                               height: 14,
                               borderRadius: 4,
                               background: colorMatchResult.refHex,
-                              border: '1px solid rgba(0,212,229,0.7)',
+                              border: '1px solid var(--accent-border)',
                             }}
                           />
                         </div>
@@ -2167,7 +2167,7 @@ export const InspectorPanel: React.FC = () => {
                 <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
                     <span style={{ fontWeight: 700, fontSize: 12, display: 'flex', alignItems: 'center', gap: 5 }}>
-                      <Palette size={13} color="#00d4e5" /> Sinematik LUT (.cube)
+                      <Palette size={13} color="var(--accent)" /> Sinematik LUT (.cube)
                     </span>
                     <button
                       type="button"
@@ -2175,8 +2175,8 @@ export const InspectorPanel: React.FC = () => {
                       style={{
                         padding: '3px 8px',
                         fontSize: 10,
-                        color: '#00d4e5',
-                        borderColor: 'rgba(0,212,229,0.45)',
+                        color: 'var(--accent)',
+                        borderColor: 'var(--accent-border)',
                       }}
                       title="Bilgisayarınızdan herhangi bir .cube 3D/1D LUT renk profilini yükleyin"
                       onClick={handleImportCustomLut}
@@ -2189,8 +2189,8 @@ export const InspectorPanel: React.FC = () => {
                   {clip.lut && (
                     <div
                       style={{
-                        background: 'rgba(0, 212, 229, 0.08)',
-                        border: '1px solid rgba(0, 212, 229, 0.35)',
+                        background: 'var(--accent-soft)',
+                        border: '1px solid var(--accent-border)',
                         borderRadius: 7,
                         padding: '7px 9px',
                         display: 'flex',
@@ -2250,7 +2250,7 @@ export const InspectorPanel: React.FC = () => {
                           style={{
                             padding: '6px 5px',
                             borderRadius: 7,
-                            border: active ? '1.5px solid #00d4e5' : '1px solid #2b3140',
+                            border: active ? '1.5px solid var(--accent)' : '1px solid var(--border-strong)',
                             background: '#171b24',
                             cursor: 'pointer',
                             display: 'flex',
@@ -2375,7 +2375,7 @@ export const InspectorPanel: React.FC = () => {
 
                 <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                   <div style={{ fontWeight: 700, fontSize: 12, display: 'flex', alignItems: 'center', gap: 5 }}>
-                    <Sparkles size={13} color="#00d4e5" /> Gelişmiş Sinema Efektleri
+                    <Sparkles size={13} color="var(--accent)" /> Gelişmiş Sinema Efektleri
                   </div>
                   <SliderRow
                     label="Vinyet (Vignette)"

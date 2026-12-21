@@ -419,7 +419,7 @@ export const App: React.FC = () => {
             style={{
               width: 430,
               maxWidth: '92vw',
-              background: '#14171f',
+              background: 'var(--bg-timeline-header)',
               border: '1px solid #2b3244',
               borderRadius: 14,
               padding: 18,
@@ -435,9 +435,9 @@ export const App: React.FC = () => {
                   width: 34,
                   height: 34,
                   borderRadius: 9,
-                  background: 'rgba(0, 212, 229, 0.16)',
-                  border: '1px solid rgba(0, 212, 229, 0.45)',
-                  color: '#00d4e5',
+                  background: 'var(--accent-soft)',
+                  border: '1px solid var(--accent-border)',
+                  color: 'var(--accent)',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
@@ -446,15 +446,15 @@ export const App: React.FC = () => {
                 <History size={18} />
               </div>
               <div>
-                <div style={{ fontSize: 15, fontWeight: 700, color: '#eef1f6' }}>Kaldığın Yerden Devam Et</div>
-                <div style={{ fontSize: 11, color: '#8f98a8' }}>Son çalıştığın proje hazır</div>
+                <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-primary)' }}>Kaldığın Yerden Devam Et</div>
+                <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>Son çalıştığın proje hazır</div>
               </div>
             </div>
 
             <div
               style={{
                 background: '#10131a',
-                border: '1px solid #232836',
+                border: '1px solid var(--border-subtle)',
                 borderRadius: 9,
                 padding: '10px 12px',
                 display: 'flex',
@@ -462,11 +462,11 @@ export const App: React.FC = () => {
                 gap: 4,
               }}
             >
-              <div style={{ fontSize: 13, fontWeight: 700, color: '#00d4e5' }}>{resumePrompt.meta.projectName}</div>
-              <div style={{ fontSize: 11, color: '#9aa2b1' }}>
+              <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--accent)' }}>{resumePrompt.meta.projectName}</div>
+              <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
                 {resumePrompt.meta.clipCount} klip • {resumePrompt.meta.assetCount} medya dosyası
               </div>
-              <div style={{ fontSize: 10, color: '#6e7787' }}>
+              <div style={{ fontSize: 10, color: 'var(--text-muted)' }}>
                 Son kayıt: {new Date(resumePrompt.meta.savedAt).toLocaleString('tr-TR')}
               </div>
             </div>
@@ -477,7 +477,7 @@ export const App: React.FC = () => {
                 alignItems: 'center',
                 gap: 8,
                 fontSize: 11.5,
-                color: '#c4ccd9',
+                color: 'var(--text-secondary)',
                 cursor: 'pointer',
               }}
             >
@@ -543,7 +543,7 @@ export const App: React.FC = () => {
             style={{
               width: 440,
               maxWidth: '92vw',
-              background: '#14171f',
+              background: 'var(--bg-timeline-header)',
               border: '1px solid #2c3345',
               borderRadius: 14,
               padding: 18,
@@ -555,8 +555,8 @@ export const App: React.FC = () => {
           >
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
-                <Save size={18} color="#00d4e5" />
-                <span style={{ fontSize: 15, fontWeight: 700, color: '#eef1f6' }}>Projeyi Kaydetmek İster misin?</span>
+                <Save size={18} color="var(--accent)" />
+                <span style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-primary)' }}>Projeyi Kaydetmek İster misin?</span>
               </div>
               <button type="button" className="btn-icon" onClick={() => setShowCloseModal(false)}>
                 <X size={14} />
@@ -611,8 +611,8 @@ export const App: React.FC = () => {
                   width: '100%',
                   padding: '8px 12px',
                   justifyContent: 'center',
-                  borderColor: 'rgba(0, 212, 229, 0.4)',
-                  color: '#00d4e5',
+                  borderColor: 'var(--accent-border)',
+                  color: 'var(--accent)',
                 }}
                 onClick={handleCloseRememberAndExit}
               >
@@ -648,8 +648,8 @@ export const App: React.FC = () => {
           style={{
             position: 'fixed',
             inset: 0,
-            background: 'rgba(0, 212, 229, 0.12)',
-            border: '3px dashed #00d4e5',
+            background: 'var(--accent-soft)',
+            border: '3px dashed var(--accent)',
             zIndex: 1500,
             display: 'flex',
             alignItems: 'center',
@@ -659,13 +659,13 @@ export const App: React.FC = () => {
         >
           <div
             style={{
-              background: '#111317',
-              border: '1px solid #00d4e5',
+              background: 'var(--bg-topbar)',
+              border: '1px solid var(--accent)',
               padding: '16px 28px',
               borderRadius: 12,
               fontSize: 15,
               fontWeight: 700,
-              color: '#00d4e5',
+              color: 'var(--accent)',
               boxShadow: '0 12px 36px rgba(0,0,0,0.65)',
             }}
           >
@@ -699,13 +699,13 @@ export const App: React.FC = () => {
               ((bgExport.status === 'done' || bgExport.status === 'error') && bgExport.minimized)) && (
               <div
                 style={{
-                  background: '#141822',
+                  background: 'var(--bg-timeline-header)',
                   border:
                     bgExport.status === 'done'
                       ? '1px solid rgba(46, 196, 182, 0.65)'
                       : bgExport.status === 'error'
                       ? '1px solid rgba(255, 77, 109, 0.65)'
-                      : '1px solid rgba(0, 212, 229, 0.55)',
+                      : '1px solid var(--accent-border)',
                   borderRadius: 11,
                   padding: '10px 12px',
                   boxShadow: '0 14px 36px rgba(0,0,0,0.65)',
@@ -717,7 +717,7 @@ export const App: React.FC = () => {
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
                     {bgExport.status === 'running' ? (
-                      <Loader2 size={14} color="#00d4e5" className="spin" />
+                      <Loader2 size={14} color="var(--accent)" className="spin" />
                     ) : bgExport.status === 'done' ? (
                       <CheckCircle2 size={14} color="#2ec4b6" />
                     ) : (
@@ -727,7 +727,7 @@ export const App: React.FC = () => {
                       style={{
                         fontSize: 11.5,
                         fontWeight: 700,
-                        color: '#eef1f6',
+                        color: 'var(--text-primary)',
                         overflow: 'hidden',
                         textOverflow: 'ellipsis',
                         whiteSpace: 'nowrap',
@@ -783,7 +783,7 @@ export const App: React.FC = () => {
                         style={{
                           width: `${Math.min(100, bgExport.percent)}%`,
                           height: '100%',
-                          background: 'linear-gradient(90deg, #00d4e5, #9b5de5)',
+                          background: 'linear-gradient(90deg, var(--accent), #9b5de5)',
                           transition: 'width 0.2s ease',
                         }}
                       />
@@ -800,7 +800,7 @@ export const App: React.FC = () => {
                       <button
                         type="button"
                         className="btn-secondary"
-                        style={{ padding: '3px 8px', fontSize: 10.5, color: '#67e8f9', borderColor: 'rgba(0,212,229,0.4)' }}
+                        style={{ padding: '3px 8px', fontSize: 10.5, color: '#67e8f9', borderColor: 'var(--accent-border)' }}
                         onClick={restoreExportModal}
                       >
                         Göster
@@ -829,7 +829,7 @@ export const App: React.FC = () => {
             ((bgCaption.status === 'done' || bgCaption.status === 'error') && bgCaption.minimized)) && (
             <div
               style={{
-                background: '#141822',
+                background: 'var(--bg-timeline-header)',
                 border:
                   bgCaption.status === 'done'
                     ? '1px solid rgba(46, 196, 182, 0.65)'
@@ -857,7 +857,7 @@ export const App: React.FC = () => {
                     style={{
                       fontSize: 11.5,
                       fontWeight: 700,
-                      color: '#eef1f6',
+                      color: 'var(--text-primary)',
                       overflow: 'hidden',
                       textOverflow: 'ellipsis',
                       whiteSpace: 'nowrap',
@@ -915,7 +915,7 @@ export const App: React.FC = () => {
                       style={{
                         width: `${Math.min(100, bgCaption.percent)}%`,
                         height: '100%',
-                        background: 'linear-gradient(90deg, #ffd60a, #00d4e5)',
+                        background: 'linear-gradient(90deg, #ffd60a, var(--accent))',
                         transition: 'width 0.2s ease',
                       }}
                     />
@@ -1001,15 +1001,15 @@ export const App: React.FC = () => {
                   ? '#112d2a'
                   : t.type === 'error'
                   ? '#36161d'
-                  : '#1b202b',
+                  : 'var(--toast-info-bg)',
               border:
                 t.type === 'success'
                   ? '1px solid #2ec4b6'
                   : t.type === 'error'
                   ? '1px solid #ff4d6d'
-                  : '1px solid #00d4e5',
-              color: '#eef0f4',
-              boxShadow: '0 8px 24px rgba(0,0,0,0.5)',
+                  : '1px solid var(--accent)',
+              color: t.type === 'info' ? 'var(--text-primary)' : '#eef0f4',
+              boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
             }}
           >
             {t.text}

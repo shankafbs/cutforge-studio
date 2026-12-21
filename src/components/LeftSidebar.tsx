@@ -335,8 +335,8 @@ export const LeftSidebar: React.FC = () => {
         width: 344,
         display: 'flex',
         flexDirection: 'column',
-        background: '#14161a',
-        borderRight: '1px solid #222630',
+        background: 'var(--bg-panel)',
+        borderRight: '1px solid var(--border-subtle)',
         flexShrink: 0,
         minHeight: 0,
       }}
@@ -348,8 +348,8 @@ export const LeftSidebar: React.FC = () => {
           gridTemplateColumns: 'repeat(4, 1fr)',
           gap: 2,
           padding: 6,
-          borderBottom: '1px solid #222630',
-          background: '#111317',
+          borderBottom: '1px solid var(--border-subtle)',
+          background: 'var(--bg-topbar)',
         }}
       >
         {NAV_ITEMS.map((item) => {
@@ -369,14 +369,14 @@ export const LeftSidebar: React.FC = () => {
                 padding: '6px 4px',
                 borderRadius: 7,
                 border: active
-                  ? `1px solid ${isAI ? '#9b5de5' : '#00d4e5'}`
+                  ? `1px solid ${isAI ? '#9b5de5' : 'var(--accent)'}`
                   : '1px solid transparent',
                 background: active
                   ? isAI
                     ? 'rgba(155, 93, 229, 0.18)'
-                    : 'rgba(0, 212, 229, 0.12)'
+                    : 'var(--accent-soft)'
                   : 'transparent',
-                color: active ? (isAI ? '#d6b4ff' : '#00d4e5') : '#9aa2b1',
+                color: active ? (isAI ? '#d6b4ff' : 'var(--accent)') : 'var(--text-secondary)',
                 cursor: 'pointer',
                 fontSize: 10,
                 fontWeight: 600,
@@ -430,8 +430,8 @@ export const LeftSidebar: React.FC = () => {
                 {/* Category Filter Pills (Tümü / Video / Ses / Görsel) */}
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 4 }}>
                   {[
-                    { id: 'all' as const, label: 'Tümü', count: mediaAssets.length, color: '#00d4e5', Icon: null },
-                    { id: 'video' as const, label: 'Video', count: videoCount, color: '#00d4e5', Icon: Film },
+                    { id: 'all' as const, label: 'Tümü', count: mediaAssets.length, color: 'var(--accent)', Icon: null },
+                    { id: 'video' as const, label: 'Video', count: videoCount, color: 'var(--accent)', Icon: Film },
                     { id: 'audio' as const, label: 'Ses', count: audioCount, color: '#14b89a', Icon: Music },
                     { id: 'image' as const, label: 'Resim', count: imageCount, color: '#a855f7', Icon: ImageIcon },
                   ].map((cat) => {
@@ -445,9 +445,9 @@ export const LeftSidebar: React.FC = () => {
                         style={{
                           padding: '5px 3px',
                           borderRadius: 6,
-                          border: active ? `1px solid ${cat.color}` : '1px solid #262b36',
-                          background: active ? `${cat.color}22` : '#171a21',
-                          color: active ? '#ffffff' : '#9aa2b1',
+                          border: active ? `1px solid ${cat.color}` : '1px solid var(--border-subtle)',
+                          background: active ? `${cat.color}22` : 'var(--bg-panel)',
+                          color: active ? '#ffffff' : 'var(--text-secondary)',
                           fontSize: 10,
                           fontWeight: active ? 700 : 600,
                           cursor: 'pointer',
@@ -466,7 +466,7 @@ export const LeftSidebar: React.FC = () => {
                             padding: '0 4px',
                             borderRadius: 99,
                             background: active ? cat.color : '#252a35',
-                            color: active ? '#071318' : '#8b94a6',
+                            color: active ? 'var(--accent-text)' : '#8b94a6',
                             fontWeight: 800,
                           }}
                         >
@@ -487,7 +487,7 @@ export const LeftSidebar: React.FC = () => {
                         left: 9,
                         top: '50%',
                         transform: 'translateY(-50%)',
-                        color: '#6e7787',
+                        color: 'var(--text-muted)',
                         pointerEvents: 'none',
                       }}
                     />
@@ -501,8 +501,8 @@ export const LeftSidebar: React.FC = () => {
                         padding: '5px 8px 5px 26px',
                         fontSize: 11,
                         borderRadius: 6,
-                        background: '#111317',
-                        border: '1px solid #262b36',
+                        background: 'var(--bg-topbar)',
+                        border: '1px solid var(--border-subtle)',
                         color: '#e8eaed',
                       }}
                     />
@@ -519,7 +519,7 @@ export const LeftSidebar: React.FC = () => {
                       textAlign: 'center',
                       color: '#7d8697',
                       cursor: 'pointer',
-                      background: '#111317',
+                      background: 'var(--bg-topbar)',
                     }}
                   >
                     <Film size={28} style={{ margin: '0 auto 8px', opacity: 0.6 }} />
@@ -529,7 +529,7 @@ export const LeftSidebar: React.FC = () => {
                 ) : filteredAssets.length === 0 ? (
                   <div
                     style={{
-                      border: '1px dashed #2b3140',
+                      border: '1px dashed var(--border-strong)',
                       borderRadius: 8,
                       padding: '20px 12px',
                       textAlign: 'center',
@@ -582,8 +582,8 @@ export const LeftSidebar: React.FC = () => {
                               : 'Zaman çizelgesine sürükleyin veya çift tıklayın'
                           }
                           style={{
-                            background: '#1b1e25',
-                            border: isAddedToTimeline ? '1.5px solid #10b981' : '1px solid #282d38',
+                            background: 'var(--bg-panel-elevated)',
+                            border: isAddedToTimeline ? '1.5px solid #10b981' : '1px solid var(--border-subtle)',
                             boxShadow: isAddedToTimeline ? '0 0 0 1px rgba(16, 185, 129, 0.22)' : 'none',
                             borderRadius: 8,
                             overflow: 'hidden',
@@ -655,7 +655,7 @@ export const LeftSidebar: React.FC = () => {
                                     height: 28,
                                     borderRadius: '50%',
                                     border: '1px solid rgba(255,255,255,0.45)',
-                                    background: isPlayingThis ? '#00d4e5' : 'rgba(6, 22, 19, 0.72)',
+                                    background: isPlayingThis ? 'var(--accent)' : 'rgba(6, 22, 19, 0.72)',
                                     color: isPlayingThis ? '#061316' : '#ffffff',
                                     display: 'flex',
                                     alignItems: 'center',
@@ -674,7 +674,7 @@ export const LeftSidebar: React.FC = () => {
                                 left: 4,
                                 background:
                                   asset.type === 'video'
-                                    ? 'rgba(0, 212, 229, 0.85)'
+                                    ? 'var(--accent-border)'
                                     : asset.type === 'audio'
                                     ? 'rgba(20, 184, 154, 0.9)'
                                     : 'rgba(168, 85, 247, 0.88)',
@@ -736,8 +736,8 @@ export const LeftSidebar: React.FC = () => {
                                 height: 22,
                                 borderRadius: 5,
                                 border: 'none',
-                                background: '#00d4e5',
-                                color: '#071318',
+                                background: 'var(--accent)',
+                                color: 'var(--accent-text)',
                                 display: 'flex',
                                 alignItems: 'center',
                                 justifyContent: 'center',
@@ -805,7 +805,7 @@ export const LeftSidebar: React.FC = () => {
                               )}
                               <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{asset.name}</span>
                             </div>
-                            <div style={{ fontSize: 10, color: isAddedToTimeline ? '#34d399' : '#7a8394' }}>
+                            <div style={{ fontSize: 10, color: isAddedToTimeline ? '#34d399' : 'var(--text-muted)' }}>
                               {asset.type === 'video' ? 'Video' : asset.type === 'audio' ? 'Ses' : 'Resim'} • {formatFileSize(asset.size)}
                             </div>
                           </div>
@@ -828,9 +828,9 @@ export const LeftSidebar: React.FC = () => {
                 style={{
                   padding: '6px 4px',
                   fontSize: 11,
-                  borderColor: audioSubTab === 'sfx' ? '#00d4e5' : undefined,
-                  color: audioSubTab === 'sfx' ? '#00d4e5' : undefined,
-                  background: audioSubTab === 'sfx' ? 'rgba(0,212,229,0.12)' : undefined,
+                  borderColor: audioSubTab === 'sfx' ? 'var(--accent)' : undefined,
+                  color: audioSubTab === 'sfx' ? 'var(--accent)' : undefined,
+                  background: audioSubTab === 'sfx' ? 'var(--accent-soft)' : undefined,
                 }}
                 onClick={() => setAudioSubTab('sfx')}
               >
@@ -841,9 +841,9 @@ export const LeftSidebar: React.FC = () => {
                 style={{
                   padding: '6px 4px',
                   fontSize: 11,
-                  borderColor: audioSubTab === 'user' ? '#00d4e5' : undefined,
-                  color: audioSubTab === 'user' ? '#00d4e5' : undefined,
-                  background: audioSubTab === 'user' ? 'rgba(0,212,229,0.12)' : undefined,
+                  borderColor: audioSubTab === 'user' ? 'var(--accent)' : undefined,
+                  color: audioSubTab === 'user' ? 'var(--accent)' : undefined,
+                  background: audioSubTab === 'user' ? 'var(--accent-soft)' : undefined,
                 }}
                 onClick={() => setAudioSubTab('user')}
               >
@@ -871,7 +871,7 @@ export const LeftSidebar: React.FC = () => {
                 <div style={{ position: 'relative' }}>
                   <Search
                     size={13}
-                    color="#7a8394"
+                    color="var(--text-muted)"
                     style={{ position: 'absolute', left: 9, top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }}
                   />
                   <input
@@ -895,9 +895,9 @@ export const LeftSidebar: React.FC = () => {
                         style={{
                           padding: '3px 8px',
                           borderRadius: 999,
-                          border: active ? '1px solid #00d4e5' : '1px solid #282e3c',
-                          background: active ? 'rgba(0, 212, 229, 0.16)' : '#191d26',
-                          color: active ? '#00d4e5' : '#9aa2b1',
+                          border: active ? '1px solid var(--accent)' : '1px solid var(--border-subtle)',
+                          background: active ? 'var(--accent-soft)' : '#191d26',
+                          color: active ? 'var(--accent)' : 'var(--text-secondary)',
                           fontSize: 10,
                           fontWeight: 600,
                           cursor: 'pointer',
@@ -929,8 +929,8 @@ export const LeftSidebar: React.FC = () => {
                           gap: 8,
                           padding: '7px 8px',
                           borderRadius: 8,
-                          background: isPlayingThis ? 'rgba(0, 212, 229, 0.12)' : '#1a1e26',
-                          border: isPlayingThis ? '1px solid #00d4e5' : '1px solid #272d3a',
+                          background: isPlayingThis ? 'var(--accent-soft)' : '#1a1e26',
+                          border: isPlayingThis ? '1px solid var(--accent)' : '1px solid #272d3a',
                           cursor: 'grab',
                         }}
                       >
@@ -943,8 +943,8 @@ export const LeftSidebar: React.FC = () => {
                             height: 28,
                             borderRadius: '50%',
                             border: 'none',
-                            background: isPlayingThis ? '#00d4e5' : '#262c3a',
-                            color: isPlayingThis ? '#071318' : '#eef0f4',
+                            background: isPlayingThis ? 'var(--accent)' : 'var(--border-subtle)',
+                            color: isPlayingThis ? 'var(--accent-text)' : 'var(--text-primary)',
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'center',
@@ -952,7 +952,7 @@ export const LeftSidebar: React.FC = () => {
                             flexShrink: 0,
                           }}
                         >
-                          {isPlayingThis ? <Pause size={12} fill="#071318" /> : <Play size={12} fill="#eef0f4" style={{ marginLeft: 1 }} />}
+                          {isPlayingThis ? <Pause size={12} fill="var(--accent-text)" /> : <Play size={12} fill="var(--text-primary)" style={{ marginLeft: 1 }} />}
                         </button>
 
                         <div style={{ flex: 1, minWidth: 0 }}>
@@ -961,7 +961,7 @@ export const LeftSidebar: React.FC = () => {
                               style={{
                                 fontSize: 11.5,
                                 fontWeight: 600,
-                                color: '#eef0f4',
+                                color: 'var(--text-primary)',
                                 whiteSpace: 'nowrap',
                                 overflow: 'hidden',
                                 textOverflow: 'ellipsis',
@@ -1001,7 +1001,7 @@ export const LeftSidebar: React.FC = () => {
                 <button className="btn-secondary" style={{ width: '100%' }} onClick={handleImportMedia}>
                   <Upload size={14} /> Müzik veya Ses Dosyası İçe Aktar
                 </button>
-                <div style={{ fontSize: 11, color: '#8f98a8', fontWeight: 600 }}>İçe Aktarılan Sesler</div>
+                <div style={{ fontSize: 11, color: 'var(--text-secondary)', fontWeight: 600 }}>İçe Aktarılan Sesler</div>
                 {mediaAssets.filter((a) => a.type === 'audio').length === 0 ? (
                   <div className="panel-card" style={{ color: '#7e8798', fontSize: 11, textAlign: 'center', padding: 18 }}>
                     Henüz özel ses dosyası yok. MP3/WAV aktarabilir veya Yapay Zeka → Seslendir sekmesinden çevrimdışı TTS üretebilirsiniz.
@@ -1027,7 +1027,7 @@ export const LeftSidebar: React.FC = () => {
                           <div style={{ fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                             {asset.name}
                           </div>
-                          <div style={{ fontSize: 10, color: '#7a8394' }}>{formatShortTime(asset.duration)}</div>
+                          <div style={{ fontSize: 10, color: 'var(--text-muted)' }}>{formatShortTime(asset.duration)}</div>
                         </div>
                         <button className="btn-primary" style={{ padding: '4px 8px' }} onClick={() => addAssetToTimeline(asset)}>
                           <Plus size={13} /> Ekle
@@ -1060,7 +1060,7 @@ export const LeftSidebar: React.FC = () => {
                 <Download size={12} /> .SRT
               </button>
             </div>
-            <div style={{ fontSize: 11, color: '#8f98a8', fontWeight: 600, marginTop: 2 }}>
+            <div style={{ fontSize: 11, color: 'var(--text-secondary)', fontWeight: 600, marginTop: 2 }}>
               Pro Başlık, Alt Bant & Animasyonlu Yazı Şablonları
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
@@ -1069,14 +1069,14 @@ export const LeftSidebar: React.FC = () => {
                   key={preset.id}
                   onClick={() => addTextClip(preset.settings, undefined, 4, preset.name)}
                   style={{
-                    background: '#1b1e25',
+                    background: 'var(--bg-panel-elevated)',
                     border: '1px solid #2b303d',
                     borderRadius: 8,
                     padding: '12px 8px',
                     cursor: 'pointer',
                     textAlign: 'center',
                     position: 'relative',
-                    color: '#eef0f4',
+                    color: 'var(--text-primary)',
                   }}
                 >
                   {preset.badge && (
@@ -1111,8 +1111,8 @@ export const LeftSidebar: React.FC = () => {
                 key={st.id}
                 onClick={() => addStickerClip(st.emoji, st.name)}
                 style={{
-                  background: '#1b1e25',
-                  border: '1px solid #282d38',
+                  background: 'var(--bg-panel-elevated)',
+                  border: '1px solid var(--border-subtle)',
                   borderRadius: 8,
                   padding: '10px 4px',
                   cursor: 'pointer',
@@ -1136,8 +1136,8 @@ export const LeftSidebar: React.FC = () => {
             {/* One-Click Cinematic Scene Presets */}
             <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                <span style={{ fontWeight: 800, fontSize: 11.5, color: '#eef0f4', display: 'flex', alignItems: 'center', gap: 5 }}>
-                  <Sparkles size={13} color="#00d4e5" /> Hazır Sinematik Sahne Efektleri
+                <span style={{ fontWeight: 800, fontSize: 11.5, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: 5 }}>
+                  <Sparkles size={13} color="var(--accent)" /> Hazır Sinematik Sahne Efektleri
                 </span>
                 {selectedClip && (selectedClip.type === 'video' || selectedClip.type === 'image') && (
                   <button
@@ -1173,14 +1173,14 @@ export const LeftSidebar: React.FC = () => {
                       }}
                       title={`${sp.name}: ${sp.subtitle}`}
                       style={{
-                        background: isApplied ? 'rgba(0,212,229,0.16)' : '#171a22',
-                        border: isApplied ? '1.5px solid #00d4e5' : '1px solid #282e3c',
+                        background: isApplied ? 'var(--accent-soft)' : '#171a22',
+                        border: isApplied ? '1.5px solid var(--accent)' : '1px solid var(--border-subtle)',
                         borderRadius: 8,
                         padding: 7,
                         cursor: 'pointer',
                         textAlign: 'left',
                         position: 'relative',
-                        color: '#eef0f4',
+                        color: 'var(--text-primary)',
                         display: 'flex',
                         flexDirection: 'column',
                         gap: 4,
@@ -1218,8 +1218,8 @@ export const LeftSidebar: React.FC = () => {
 
             <div
               style={{
-                background: 'rgba(0, 212, 229, 0.08)',
-                border: '1px solid rgba(0, 212, 229, 0.26)',
+                background: 'var(--accent-soft)',
+                border: '1px solid var(--accent-soft)',
                 borderRadius: 8,
                 padding: '6px 9px',
                 fontSize: 10,
@@ -1227,7 +1227,7 @@ export const LeftSidebar: React.FC = () => {
                 color: '#bfeff4',
               }}
             >
-              <strong style={{ color: '#00d4e5' }}>Tekli Efekt Katmanları ({EFFECT_PRESETS.length}):</strong> Birden fazla efekt birleştirebilirsiniz — tıklayın veya <strong>timeline&apos;daki videonun üzerine sürükleyin</strong>.
+              <strong style={{ color: 'var(--accent)' }}>Tekli Efekt Katmanları ({EFFECT_PRESETS.length}):</strong> Birden fazla efekt birleştirebilirsiniz — tıklayın veya <strong>timeline&apos;daki videonun üzerine sürükleyin</strong>.
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 7 }}>
               {EFFECT_PRESETS.map((ef) => {
@@ -1246,14 +1246,14 @@ export const LeftSidebar: React.FC = () => {
                     onClick={() => toggleEffectOnSelected(ef.id, ef.name)}
                     title={`${ef.name} — Eklemek/kaldırmak için tıkla veya zaman çizelgesindeki videoya sürükle`}
                     style={{
-                      background: isActive ? 'rgba(0,212,229,0.16)' : '#1b1e25',
-                      border: isActive ? '1px solid #00d4e5' : '1px solid #282d38',
+                      background: isActive ? 'var(--accent-soft)' : 'var(--bg-panel-elevated)',
+                      border: isActive ? '1px solid var(--accent)' : '1px solid var(--border-subtle)',
                       borderRadius: 8,
                       padding: 8,
                       cursor: 'grab',
                       textAlign: 'left',
                       position: 'relative',
-                      color: '#eef0f4',
+                      color: 'var(--text-primary)',
                     }}
                   >
                     {isActive && (
@@ -1265,7 +1265,7 @@ export const LeftSidebar: React.FC = () => {
                           width: 16,
                           height: 16,
                           borderRadius: '50%',
-                          background: '#00d4e5',
+                          background: 'var(--accent)',
                           color: '#061217',
                           fontSize: 10,
                           fontWeight: 900,
@@ -1301,7 +1301,7 @@ export const LeftSidebar: React.FC = () => {
                       {ef.icon}
                     </div>
                     <div style={{ fontSize: 10.5, fontWeight: 600 }}>{ef.name}</div>
-                    <div style={{ fontSize: 9.5, color: '#7a8394' }}>{ef.category}</div>
+                    <div style={{ fontSize: 9.5, color: 'var(--text-muted)' }}>{ef.category}</div>
                   </button>
                 );
               })}
@@ -1314,8 +1314,8 @@ export const LeftSidebar: React.FC = () => {
           <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
             <div
               style={{
-                background: 'rgba(0, 212, 229, 0.08)',
-                border: '1px solid rgba(0, 212, 229, 0.28)',
+                background: 'var(--accent-soft)',
+                border: '1px solid var(--accent-border)',
                 borderRadius: 8,
                 padding: '7px 9px',
                 fontSize: 10.5,
@@ -1323,7 +1323,7 @@ export const LeftSidebar: React.FC = () => {
                 color: '#bfeff4',
               }}
             >
-              <strong style={{ color: '#00d4e5' }}>{TRANSITION_PRESETS.length} CapCut Pro Geçişi:</strong> Kartı{' '}
+              <strong style={{ color: 'var(--accent)' }}>{TRANSITION_PRESETS.length} CapCut Pro Geçişi:</strong> Kartı{' '}
               <strong>sürükleyip timeline&apos;da 2 videonun arasına</strong> bırakabilir veya klipler arasındaki{' '}
               <strong>◫</strong> ikonuna tıklayabilirsiniz.
             </div>
@@ -1343,9 +1343,9 @@ export const LeftSidebar: React.FC = () => {
                     style={{
                       padding: '5px 4px',
                       fontSize: 10.5,
-                      borderColor: transitionSide === opt.id ? '#00d4e5' : undefined,
-                      color: transitionSide === opt.id ? '#00d4e5' : undefined,
-                      background: transitionSide === opt.id ? 'rgba(0,212,229,0.14)' : undefined,
+                      borderColor: transitionSide === opt.id ? 'var(--accent)' : undefined,
+                      color: transitionSide === opt.id ? 'var(--accent)' : undefined,
+                      background: transitionSide === opt.id ? 'var(--accent-soft)' : undefined,
                     }}
                     onClick={() => setTransitionSide(opt.id as 'in' | 'out' | 'both')}
                   >
@@ -1356,8 +1356,8 @@ export const LeftSidebar: React.FC = () => {
 
               <div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, marginBottom: 3 }}>
-                  <span style={{ color: '#9aa2b1' }}>Geçiş Süresi</span>
-                  <span style={{ color: '#00d4e5', fontFamily: 'monospace', fontWeight: 700 }}>
+                  <span style={{ color: 'var(--text-secondary)' }}>Geçiş Süresi</span>
+                  <span style={{ color: 'var(--accent)', fontFamily: 'monospace', fontWeight: 700 }}>
                     {transitionDuration.toFixed(2)} sn
                   </span>
                 </div>
@@ -1410,9 +1410,9 @@ export const LeftSidebar: React.FC = () => {
                     style={{
                       padding: '3px 7px',
                       borderRadius: 999,
-                      border: active ? '1px solid #00d4e5' : '1px solid #282e3c',
-                      background: active ? 'rgba(0, 212, 229, 0.16)' : '#191d26',
-                      color: active ? '#00d4e5' : '#9aa2b1',
+                      border: active ? '1px solid var(--accent)' : '1px solid var(--border-subtle)',
+                      background: active ? 'var(--accent-soft)' : '#191d26',
+                      color: active ? 'var(--accent)' : 'var(--text-secondary)',
                       fontSize: 9.5,
                       fontWeight: 600,
                       cursor: 'pointer',
@@ -1449,12 +1449,12 @@ export const LeftSidebar: React.FC = () => {
                     onClick={() => applyTransitionToSelected(tr.id, tr.name)}
                     title={`Tıkla: seçili klibe uygula • Sürükle: timeline'da 2 klip arasına bırak`}
                     style={{
-                      background: active ? 'rgba(0,212,229,0.16)' : '#1b1e25',
-                      border: active ? '1px solid #00d4e5' : '1px solid #282d38',
+                      background: active ? 'var(--accent-soft)' : 'var(--bg-panel-elevated)',
+                      border: active ? '1px solid var(--accent)' : '1px solid var(--border-subtle)',
                       borderRadius: 8,
                       padding: '9px 7px',
                       cursor: 'grab',
-                      color: '#eef0f4',
+                      color: 'var(--text-primary)',
                       textAlign: 'center',
                       position: 'relative',
                     }}
@@ -1467,7 +1467,7 @@ export const LeftSidebar: React.FC = () => {
                           right: 5,
                           fontSize: 8.5,
                           fontWeight: 800,
-                          color: '#00d4e5',
+                          color: 'var(--accent)',
                         }}
                       >
                         {activeIn && activeOut ? 'IN+OUT' : activeIn ? 'IN' : 'OUT'}
@@ -1480,9 +1480,9 @@ export const LeftSidebar: React.FC = () => {
                         {tr.badge}
                       </span>
                     ) : null}
-                    <div style={{ fontSize: 19, marginBottom: 3, color: '#00d4e5' }}>{tr.icon}</div>
+                    <div style={{ fontSize: 19, marginBottom: 3, color: 'var(--accent)' }}>{tr.icon}</div>
                     <div style={{ fontSize: 10.5, fontWeight: 600 }}>{tr.name}</div>
-                    <div style={{ fontSize: 9.5, color: '#7a8394' }}>{tr.category} • Sürükle</div>
+                    <div style={{ fontSize: 9.5, color: 'var(--text-muted)' }}>{tr.category} • Sürükle</div>
                   </button>
                 );
               })}
@@ -1516,9 +1516,9 @@ export const LeftSidebar: React.FC = () => {
                     style={{
                       padding: '3px 7px',
                       borderRadius: 999,
-                      border: active ? '1px solid #00d4e5' : '1px solid #282e3c',
-                      background: active ? 'rgba(0, 212, 229, 0.16)' : '#191d26',
-                      color: active ? '#00d4e5' : '#9aa2b1',
+                      border: active ? '1px solid var(--accent)' : '1px solid var(--border-subtle)',
+                      background: active ? 'var(--accent-soft)' : '#191d26',
+                      color: active ? 'var(--accent)' : 'var(--text-secondary)',
                       fontSize: 9.5,
                       fontWeight: 600,
                       cursor: 'pointer',
@@ -1540,12 +1540,12 @@ export const LeftSidebar: React.FC = () => {
                     key={flt.id}
                     onClick={() => applyFilterToSelected(flt.id)}
                     style={{
-                      background: active ? 'rgba(0,212,229,0.16)' : '#1b1e25',
-                      border: active ? '1px solid #00d4e5' : '1px solid #282d38',
+                      background: active ? 'var(--accent-soft)' : 'var(--bg-panel-elevated)',
+                      border: active ? '1px solid var(--accent)' : '1px solid var(--border-subtle)',
                       borderRadius: 8,
                       padding: 8,
                       cursor: 'pointer',
-                      color: '#eef0f4',
+                      color: 'var(--text-primary)',
                       textAlign: 'left',
                     }}
                   >
@@ -1558,7 +1558,7 @@ export const LeftSidebar: React.FC = () => {
                       }}
                     />
                     <div style={{ fontSize: 10.5, fontWeight: 600 }}>{flt.name}</div>
-                    <div style={{ fontSize: 9.5, color: '#7a8394' }}>{flt.category}</div>
+                    <div style={{ fontSize: 9.5, color: 'var(--text-muted)' }}>{flt.category}</div>
                   </button>
                 );
               })}

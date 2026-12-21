@@ -44,7 +44,7 @@ const TRACK_HEADER_W = 188;
 const RULER_H = 28;
 
 const CLIP_COLORS: Record<TimelineClip['type'], { bg: string; border: string; header: string }> = {
-  video: { bg: '#152e38', border: '#00d4e5', header: 'rgba(10, 24, 30, 0.78)' },
+  video: { bg: '#152e38', border: 'var(--accent)', header: 'rgba(10, 24, 30, 0.78)' },
   image: { bg: '#1c3531', border: '#2ec4b6', header: 'rgba(15, 32, 29, 0.78)' },
   audio: { bg: 'linear-gradient(180deg, #0d856f 0%, #096858 100%)', border: '#14b89a', header: 'transparent' },
   text: { bg: '#2f1f48', border: '#a855f7', header: 'rgba(28, 17, 46, 0.82)' },
@@ -71,10 +71,10 @@ const TimelinePlayhead: React.FC<{
         bottom: 0,
         transform: `translateX(${left}px)`,
         width: 2,
-        background: '#00d4e5',
+        background: 'var(--accent)',
         zIndex: 35,
         pointerEvents: 'none',
-        boxShadow: '0 0 10px rgba(0, 212, 229, 0.75)',
+        boxShadow: '0 0 10px var(--accent-border)',
         willChange: 'transform',
       }}
     >
@@ -87,7 +87,7 @@ const TimelinePlayhead: React.FC<{
           left: -7,
           width: 16,
           height: 16,
-          background: '#00d4e5',
+          background: 'var(--accent)',
           clipPath: 'polygon(0 0, 100% 0, 100% 56%, 50% 100%, 0 56%)',
           pointerEvents: 'auto',
           cursor: 'ew-resize',
@@ -1075,7 +1075,7 @@ export const Timeline: React.FC = () => {
         height: timelineHeight,
         display: 'flex',
         flexDirection: 'column',
-        background: '#111317',
+        background: 'var(--bg-topbar)',
         flexShrink: 0,
         position: 'relative',
       }}
@@ -1109,7 +1109,7 @@ export const Timeline: React.FC = () => {
       <div
         style={{
           height: 38,
-          borderBottom: '1px solid #222630',
+          borderBottom: '1px solid var(--border-subtle)',
           padding: '0 10px',
           display: 'flex',
           alignItems: 'center',
@@ -1231,8 +1231,8 @@ export const Timeline: React.FC = () => {
                   position: 'absolute',
                   bottom: 32,
                   left: 0,
-                  background: '#171a21',
-                  border: '1px solid #2e3444',
+                  background: 'var(--bg-panel)',
+                  border: '1px solid var(--border-strong)',
                   borderRadius: 8,
                   padding: 4,
                   display: 'flex',
@@ -1248,8 +1248,8 @@ export const Timeline: React.FC = () => {
                     style={{
                       padding: '3px 7px',
                       fontSize: 10,
-                      borderColor: Math.abs(selectedClip.speed - sp) < 0.01 ? '#00d4e5' : undefined,
-                      color: Math.abs(selectedClip.speed - sp) < 0.01 ? '#00d4e5' : undefined,
+                      borderColor: Math.abs(selectedClip.speed - sp) < 0.01 ? 'var(--accent)' : undefined,
+                      color: Math.abs(selectedClip.speed - sp) < 0.01 ? 'var(--accent)' : undefined,
                     }}
                     onClick={() => {
                       setClipSpeed(selectedClip.id, sp);
@@ -1378,9 +1378,9 @@ export const Timeline: React.FC = () => {
               padding: '3px 7px',
               fontSize: 10,
               gap: 4,
-              background: snapEnabled ? 'rgba(0, 212, 229, 0.18)' : undefined,
-              borderColor: snapEnabled ? '#00d4e5' : undefined,
-              color: snapEnabled ? '#00d4e5' : '#9aa2b1',
+              background: snapEnabled ? 'var(--accent-soft)' : undefined,
+              borderColor: snapEnabled ? 'var(--accent)' : undefined,
+              color: snapEnabled ? 'var(--accent)' : 'var(--text-secondary)',
             }}
           >
             <Magnet size={12} /> Hizala
@@ -1399,7 +1399,7 @@ export const Timeline: React.FC = () => {
               gap: 4,
               background: rippleMode ? 'rgba(16, 185, 129, 0.2)' : undefined,
               borderColor: rippleMode ? '#10b981' : undefined,
-              color: rippleMode ? '#34d399' : '#9aa2b1',
+              color: rippleMode ? '#34d399' : 'var(--text-secondary)',
             }}
           >
             <FoldHorizontal size={12} /> Boşluk Kapat
@@ -1434,7 +1434,7 @@ export const Timeline: React.FC = () => {
           style={{
             width: TRACK_HEADER_W,
             flexShrink: 0,
-            borderRight: '1px solid #222630',
+            borderRight: '1px solid var(--border-subtle)',
             background: '#13151a',
             display: 'flex',
             flexDirection: 'column',
@@ -1443,20 +1443,20 @@ export const Timeline: React.FC = () => {
           <div
             style={{
               height: RULER_H,
-              borderBottom: '1px solid #222630',
+              borderBottom: '1px solid var(--border-subtle)',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
               padding: '0 10px',
               fontSize: 10,
-              color: '#6e7787',
+              color: 'var(--text-muted)',
               fontWeight: 700,
               letterSpacing: '0.4px',
             }}
           >
             <span>KATMANLAR</span>
             {selectedClipIds.length > 1 && (
-              <span style={{ color: '#00d4e5', fontSize: 9 }}>{selectedClipIds.length} seçili</span>
+              <span style={{ color: 'var(--accent)', fontSize: 9 }}>{selectedClipIds.length} seçili</span>
             )}
           </div>
           <div ref={headerScrollRef} style={{ flex: 1, overflowY: 'hidden' }}>
@@ -1471,7 +1471,7 @@ export const Timeline: React.FC = () => {
                   alignItems: 'center',
                   justifyContent: 'space-between',
                   gap: 4,
-                  background: track.id === 'track_video_1' ? 'rgba(0, 212, 229, 0.03)' : 'transparent',
+                  background: track.id === 'track_video_1' ? 'var(--accent-soft)' : 'transparent',
                 }}
               >
                 <span
@@ -1520,7 +1520,7 @@ export const Timeline: React.FC = () => {
                     !clips.some((c) => c.trackId === track.id) && (
                       <button
                         className="btn-icon"
-                        style={{ width: 18, height: 20, color: '#7f899b' }}
+                        style={{ width: 18, height: 20, color: 'var(--text-secondary)' }}
                         title="Boş katmanı kaldır"
                         onClick={() => removeTrack(track.id)}
                       >
@@ -1774,7 +1774,7 @@ export const Timeline: React.FC = () => {
                     background: track.locked
                       ? 'repeating-linear-gradient(135deg, rgba(245,158,11,0.03), rgba(245,158,11,0.03) 8px, transparent 8px, transparent 16px)'
                       : track.id === 'track_video_1'
-                      ? 'rgba(0, 212, 229, 0.02)'
+                      ? 'var(--accent-soft)'
                       : 'transparent',
                   }}
                 >
@@ -1916,7 +1916,7 @@ export const Timeline: React.FC = () => {
                             : isPrimary
                             ? '2px solid #ffffff'
                             : isSelected
-                            ? '2px solid #00d4e5'
+                            ? '2px solid var(--accent)'
                             : `1px solid ${palette.border}`,
                           borderRadius: clip.type === 'audio' ? 9 : 7,
                           overflow: 'hidden',
@@ -1924,7 +1924,7 @@ export const Timeline: React.FC = () => {
                           boxShadow: isEffectDropTarget
                             ? '0 0 14px rgba(0, 245, 212, 0.65)'
                             : isSelected
-                            ? '0 0 0 2px rgba(0,212,229,0.35)'
+                            ? '0 0 0 2px var(--accent-border)'
                             : 'none',
                           opacity: clip.disabled ? 0.38 : 1,
                           display: 'flex',
@@ -2029,7 +2029,7 @@ export const Timeline: React.FC = () => {
                           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{clip.name}</span>
                           <span style={{ display: 'flex', alignItems: 'center', gap: 3, flexShrink: 0 }}>
                             {clip.groupId && (
-                              <span className="clip-pill" style={{ background: '#00d4e5', color: '#071318' }}>
+                              <span className="clip-pill" style={{ background: 'var(--accent)', color: 'var(--accent-text)' }}>
                                 GRUP
                               </span>
                             )}
@@ -2086,7 +2086,7 @@ export const Timeline: React.FC = () => {
                                 name: preset?.name || ef.name,
                                 shortName: preset?.shortName || ef.name.slice(0, 8),
                                 icon: preset?.icon || '✦',
-                                color: preset?.previewColor || '#00d4e5',
+                                color: preset?.previewColor || 'var(--accent)',
                                 kind: 'effect' as const,
                               };
                             });
@@ -2218,7 +2218,7 @@ export const Timeline: React.FC = () => {
                                         effectName: `Tüm Efektler (${badgeItems.length})`,
                                         kind: 'overflow',
                                         icon: '✦',
-                                        color: '#00d4e5',
+                                        color: 'var(--accent)',
                                       });
                                     }}
                                     onContextMenu={(e) => {
@@ -2235,7 +2235,7 @@ export const Timeline: React.FC = () => {
                                         effectName: `Tüm Efektler (${badgeItems.length})`,
                                         kind: 'overflow',
                                         icon: '✦',
-                                        color: '#00d4e5',
+                                        color: 'var(--accent)',
                                       });
                                     }}
                                     style={{
@@ -2244,8 +2244,8 @@ export const Timeline: React.FC = () => {
                                       height: 16,
                                       padding: '0 4px',
                                       borderRadius: 4,
-                                      border: '1px solid #00d4e5',
-                                      background: 'rgba(0, 212, 229, 0.24)',
+                                      border: '1px solid var(--accent)',
+                                      background: 'var(--accent-soft)',
                                       color: '#e0fbff',
                                       fontSize: 9,
                                       fontWeight: 800,
@@ -2287,8 +2287,8 @@ export const Timeline: React.FC = () => {
                                   height: `${Math.max(14, Math.round(amp * 100))}%`,
                                   background:
                                     amp >= 0.76
-                                      ? 'linear-gradient(to top, #00d4e5 0%, #f59e0b 82%, #ef4444 100%)'
-                                      : '#00d4e5',
+                                      ? 'linear-gradient(to top, var(--accent) 0%, #f59e0b 82%, #ef4444 100%)'
+                                      : 'var(--accent)',
                                   opacity: 0.85,
                                   borderRadius: 1,
                                 }}
@@ -2455,8 +2455,8 @@ export const Timeline: React.FC = () => {
                               left: 4,
                               bottom: 3,
                               zIndex: 4,
-                              background: 'rgba(0, 212, 229, 0.92)',
-                              color: '#071318',
+                              background: 'var(--accent-border)',
+                              color: 'var(--accent-text)',
                               fontSize: 9,
                               fontWeight: 800,
                               padding: '0 4px',
@@ -2590,8 +2590,8 @@ export const Timeline: React.FC = () => {
                               bottom: 4,
                               width: spanW,
                               background:
-                                'linear-gradient(90deg, rgba(0,212,229,0.08), rgba(0,212,229,0.28) 50%, rgba(168,85,247,0.08))',
-                              borderLeft: '1px dashed rgba(0,212,229,0.55)',
+                                'linear-gradient(90deg, var(--accent-soft), var(--accent-border) 50%, rgba(168,85,247,0.08))',
+                              borderLeft: '1px dashed var(--accent-border)',
                               borderRight: '1px dashed rgba(168,85,247,0.55)',
                               borderRadius: 4,
                               pointerEvents: 'none',
@@ -2672,14 +2672,14 @@ export const Timeline: React.FC = () => {
                               : activeTr
                               ? '1.5px solid #e0fbff'
                               : isDraggingTransition
-                              ? '1.5px dashed #00d4e5'
+                              ? '1.5px dashed var(--accent)'
                               : '1px solid #475266',
                             background: isHotDrop
                               ? 'linear-gradient(135deg, #00f5d4, #00bbf9)'
                               : activeTr
-                              ? 'linear-gradient(135deg, #00d4e5, #8b5cf6)'
+                              ? 'linear-gradient(135deg, var(--accent), #8b5cf6)'
                               : isDraggingTransition
-                              ? 'rgba(0, 212, 229, 0.28)'
+                              ? 'var(--accent-border)'
                               : 'rgba(20, 24, 33, 0.94)',
                             color: isHotDrop || activeTr ? '#061116' : '#c6d0e0',
                             display: 'flex',
@@ -2692,9 +2692,9 @@ export const Timeline: React.FC = () => {
                             boxShadow: isHotDrop
                               ? '0 0 18px rgba(0, 245, 212, 0.95)'
                               : activeTr
-                              ? '0 2px 10px rgba(0, 212, 229, 0.55)'
+                              ? '0 2px 10px var(--accent-border)'
                               : isDraggingTransition
-                              ? '0 0 12px rgba(0, 212, 229, 0.55)'
+                              ? '0 0 12px var(--accent-border)'
                               : '0 2px 6px rgba(0,0,0,0.65)',
                             transition: 'all 0.12s ease',
                             padding: 0,
@@ -2832,8 +2832,8 @@ export const Timeline: React.FC = () => {
                   top: Math.min(marquee.y1, marquee.y2),
                   width: Math.abs(marquee.x2 - marquee.x1),
                   height: Math.abs(marquee.y2 - marquee.y1),
-                  background: 'rgba(0, 212, 229, 0.14)',
-                  border: '1px solid #00d4e5',
+                  background: 'var(--accent-soft)',
+                  border: '1px solid var(--accent)',
                   borderRadius: 3,
                   pointerEvents: 'none',
                   zIndex: 34,
@@ -2884,7 +2884,7 @@ export const Timeline: React.FC = () => {
                 alignItems: 'center',
                 justifyContent: 'space-between',
                 fontSize: 10,
-                color: '#7f899b',
+                color: 'var(--text-secondary)',
                 fontFamily: 'monospace',
               }}
               title="Zaman çizelgesi yatay kaydırma çubuğu (Shift + Fare Tekerleği ile de kaydırabilirsiniz)"
@@ -2958,7 +2958,7 @@ export const Timeline: React.FC = () => {
                       ? 'rgba(20, 184, 154, 0.45)'
                       : c.type === 'text' || c.type === 'caption'
                       ? 'rgba(168, 85, 247, 0.45)'
-                      : 'rgba(0, 212, 229, 0.45)';
+                      : 'var(--accent-border)';
                   return (
                     <div
                       key={c.id}
@@ -3001,16 +3001,16 @@ export const Timeline: React.FC = () => {
                     minWidth: 34,
                     borderRadius: 6,
                     background: isDraggingBar
-                      ? 'linear-gradient(90deg, #00d4e5, #38bdf8)'
+                      ? 'linear-gradient(90deg, var(--accent), #38bdf8)'
                       : canScroll
                       ? 'linear-gradient(90deg, #3b475f, #4c5b78)'
                       : '#262d3d',
                     border: isDraggingBar
                       ? '1px solid #9ef5ff'
                       : canScroll
-                      ? '1px solid rgba(0, 212, 229, 0.42)'
+                      ? '1px solid var(--accent-border)'
                       : '1px solid #2e3648',
-                    boxShadow: isDraggingBar ? '0 0 10px rgba(0, 212, 229, 0.55)' : '0 1px 3px rgba(0,0,0,0.45)',
+                    boxShadow: isDraggingBar ? '0 0 10px var(--accent-border)' : '0 1px 3px rgba(0,0,0,0.45)',
                     cursor: canScroll ? (isDraggingBar ? 'grabbing' : 'grab') : 'default',
                     display: 'flex',
                     alignItems: 'center',
@@ -3020,9 +3020,9 @@ export const Timeline: React.FC = () => {
                 >
                   {canScroll && (
                     <>
-                      <span style={{ width: 1.5, height: 6, borderRadius: 1, background: isDraggingBar ? '#071318' : 'rgba(255,255,255,0.45)' }} />
-                      <span style={{ width: 1.5, height: 6, borderRadius: 1, background: isDraggingBar ? '#071318' : 'rgba(255,255,255,0.45)' }} />
-                      <span style={{ width: 1.5, height: 6, borderRadius: 1, background: isDraggingBar ? '#071318' : 'rgba(255,255,255,0.45)' }} />
+                      <span style={{ width: 1.5, height: 6, borderRadius: 1, background: isDraggingBar ? 'var(--accent-text)' : 'rgba(255,255,255,0.45)' }} />
+                      <span style={{ width: 1.5, height: 6, borderRadius: 1, background: isDraggingBar ? 'var(--accent-text)' : 'rgba(255,255,255,0.45)' }} />
+                      <span style={{ width: 1.5, height: 6, borderRadius: 1, background: isDraggingBar ? 'var(--accent-text)' : 'rgba(255,255,255,0.45)' }} />
                     </>
                   )}
                 </div>
@@ -3051,8 +3051,8 @@ export const Timeline: React.FC = () => {
             left: dragTooltip.x + 12,
             top: dragTooltip.y,
             background: '#0e1117',
-            border: '1px solid #00d4e5',
-            color: '#00d4e5',
+            border: '1px solid var(--accent)',
+            color: 'var(--accent)',
             padding: '3px 8px',
             borderRadius: 6,
             fontSize: 11,
@@ -3115,7 +3115,7 @@ export const Timeline: React.FC = () => {
                   }}
                 >
                   <div>
-                    <div style={{ fontSize: 12, fontWeight: 700, color: '#eef0f4' }}>
+                    <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-primary)' }}>
                       Sahne Geçişi (A ⇄ B)
                     </div>
                     <div style={{ fontSize: 10, color: '#8690a3' }}>
@@ -3135,8 +3135,8 @@ export const Timeline: React.FC = () => {
                 {/* Duration Slider */}
                 <div style={{ padding: '9px 12px 6px', borderBottom: '1px solid #1e222e' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, marginBottom: 4 }}>
-                    <span style={{ color: '#9aa2b1' }}>Geçiş Süresi</span>
-                    <span style={{ color: '#00d4e5', fontFamily: 'monospace', fontWeight: 700 }}>
+                    <span style={{ color: 'var(--text-secondary)' }}>Geçiş Süresi</span>
+                    <span style={{ color: 'var(--accent)', fontFamily: 'monospace', fontWeight: 700 }}>
                       {Math.min(seamDurationDraft, maxDur).toFixed(2)} sn
                     </span>
                   </div>
@@ -3191,19 +3191,19 @@ export const Timeline: React.FC = () => {
                           }
                         }}
                         style={{
-                          background: isSelectedTr ? 'rgba(0, 212, 229, 0.18)' : '#1b1f29',
-                          border: isSelectedTr ? '1px solid #00d4e5' : '1px solid #282e3d',
+                          background: isSelectedTr ? 'var(--accent-soft)' : '#1b1f29',
+                          border: isSelectedTr ? '1px solid var(--accent)' : '1px solid #282e3d',
                           borderRadius: 7,
                           padding: '7px 6px',
                           cursor: 'pointer',
-                          color: '#eef0f4',
+                          color: 'var(--text-primary)',
                           display: 'flex',
                           alignItems: 'center',
                           gap: 7,
                           textAlign: 'left',
                         }}
                       >
-                        <span style={{ fontSize: 16, color: '#00d4e5', flexShrink: 0 }}>{tr.icon}</span>
+                        <span style={{ fontSize: 16, color: 'var(--accent)', flexShrink: 0 }}>{tr.icon}</span>
                         <span style={{ fontSize: 10.5, fontWeight: 600, lineHeight: 1.2 }}>{tr.name}</span>
                       </button>
                     );
@@ -3330,7 +3330,7 @@ export const Timeline: React.FC = () => {
                       style={{
                         fontSize: 11.5,
                         fontWeight: 700,
-                        color: '#eef0f4',
+                        color: 'var(--text-primary)',
                         overflow: 'hidden',
                         textOverflow: 'ellipsis',
                         whiteSpace: 'nowrap',
@@ -3424,14 +3424,14 @@ export const Timeline: React.FC = () => {
                       style={{
                         fontSize: 10,
                         fontWeight: 700,
-                        color: '#7f899b',
+                        color: 'var(--text-secondary)',
                         padding: '0 4px 2px',
                         display: 'flex',
                         alignItems: 'center',
                         gap: 4,
                       }}
                     >
-                      <Sparkles size={10} color="#00d4e5" />
+                      <Sparkles size={10} color="var(--accent)" />
                       <span>Klipteki Aktif Efektler ({targetClip.effects.length})</span>
                     </div>
                     {targetClip.effects.map((ef) => {
@@ -3447,7 +3447,7 @@ export const Timeline: React.FC = () => {
                             padding: '4px 6px',
                             borderRadius: 6,
                             background: '#1b1f2b',
-                            border: `1px solid ${(preset?.previewColor || '#00d4e5')}44`,
+                            border: `1px solid ${(preset?.previewColor || 'var(--accent)')}44`,
                           }}
                         >
                           <span

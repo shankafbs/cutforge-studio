@@ -143,8 +143,17 @@ export interface CutForgeAPI {
   ) => Promise<AutoSessionMeta>;
   loadLastSession: () => Promise<{ meta: AutoSessionMeta; content: string } | null>;
   clearLastSession: () => Promise<boolean>;
-  getPreferences: () => Promise<{ startupBehavior: StartupBehavior }>;
-  setPreferences: (partial: { startupBehavior?: StartupBehavior }) => Promise<{ startupBehavior: StartupBehavior }>;
+  getPreferences: () => Promise<{
+    startupBehavior: StartupBehavior;
+    theme?: 'standart' | 'gece' | 'gunduz' | 'premiere' | 'capcut' | 'davinci';
+  }>;
+  setPreferences: (partial: {
+    startupBehavior?: StartupBehavior;
+    theme?: 'standart' | 'gece' | 'gunduz' | 'premiere' | 'capcut' | 'davinci';
+  }) => Promise<{
+    startupBehavior: StartupBehavior;
+    theme?: 'standart' | 'gece' | 'gunduz' | 'premiere' | 'capcut' | 'davinci';
+  }>;
   onRequestClose: (cb: () => void) => () => void;
   confirmClose: () => Promise<void>;
   getHardwareEncoders?: () => Promise<HardwareEncoderInfo>;

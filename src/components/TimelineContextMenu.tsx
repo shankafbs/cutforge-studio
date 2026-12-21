@@ -81,7 +81,7 @@ const MenuItem: React.FC<MenuItemProps> = ({
       <span>{label}</span>
     </span>
     <span className="ctx-menu-right">
-      {active && <Check size={12} color="#00d4e5" />}
+      {active && <Check size={12} color="var(--accent)" />}
       {shortcut && <span className="ctx-shortcut">{shortcut}</span>}
       {hasSubmenu && <ChevronRight size={12} color="#7e8798" />}
     </span>
@@ -206,11 +206,11 @@ export const TimelineContextMenu: React.FC<TimelineContextMenuProps> = ({ menu, 
         left: pos.left,
         top: pos.top,
         width: 248,
-        background: '#171a21',
-        border: '1px solid #2e3444',
+        background: 'var(--bg-panel)',
+        border: '1px solid var(--border-strong)',
         borderRadius: 10,
         padding: '5px 4px',
-        boxShadow: '0 18px 48px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(0, 212, 229, 0.08)',
+        boxShadow: '0 18px 48px rgba(0, 0, 0, 0.72), 0 0 0 1px var(--accent-soft)',
         zIndex: 3000,
         userSelect: 'none',
       }}
@@ -223,7 +223,7 @@ export const TimelineContextMenu: React.FC<TimelineContextMenuProps> = ({ menu, 
               padding: '4px 10px 6px',
               fontSize: 10,
               fontWeight: 700,
-              color: '#8f98a8',
+              color: 'var(--text-secondary)',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
@@ -234,7 +234,7 @@ export const TimelineContextMenu: React.FC<TimelineContextMenuProps> = ({ menu, 
             <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 165 }}>
               {targetIds.length > 1 ? `${targetIds.length} Seçili Klip` : clip.name}
             </span>
-            <span style={{ color: '#00d4e5', textTransform: 'uppercase' }}>{clip.type}</span>
+            <span style={{ color: 'var(--accent)', textTransform: 'uppercase' }}>{clip.type}</span>
           </div>
 
           {/* Cutting & Trimming */}
@@ -561,7 +561,7 @@ export const TimelineContextMenu: React.FC<TimelineContextMenuProps> = ({ menu, 
               padding: '4px 10px 6px',
               fontSize: 10,
               fontWeight: 700,
-              color: '#8f98a8',
+              color: 'var(--text-secondary)',
               borderBottom: '1px solid #242936',
               marginBottom: 4,
             }}
