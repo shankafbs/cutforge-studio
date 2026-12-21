@@ -251,18 +251,19 @@ export const AutoCaptionModal: React.FC = () => {
           const keys = useEditorStore.getState().aiSettings;
           if (keys.groqApiKey?.trim()) {
             setEngineMode('groq');
+          } else if (keys.geminiApiKey?.trim()) {
+            setEngineMode('gemini');
           } else if (!st.whisperAvailable) {
-            if (keys.geminiApiKey?.trim()) setEngineMode('gemini');
-            else if (keys.openaiApiKey?.trim()) setEngineMode('openai');
+            if (keys.openaiApiKey?.trim()) setEngineMode('openai');
+          } else if (st.turboModelDownloaded) {
+            setEngineMode('whisper_turbo');
           } else if (st.smallModelDownloaded) {
             setEngineMode('whisper_small');
           } else if (st.baseModelDownloaded) {
             setEngineMode('whisper_base');
-          } else if (st.turboModelDownloaded) {
-            setEngineMode('whisper_turbo');
           } else {
-            // Default fresh offline users to fast Whisper Base (~15s) instead of slow CPU Large-v3-Turbo
-            setEngineMode('whisper_base');
+            // Default fresh offline users to Whisper Small for substantially better Turkish accuracy than Base
+            setEngineMode('whisper_small');
           }
         })
         .catch(() => {});

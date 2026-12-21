@@ -616,8 +616,109 @@ function isRepetitionLoop(text: string): boolean {
   return false;
 }
 
+/**
+ * Strips leading Whisper speaker-change markers (">> ", ">>> ", "&gt;&gt; ")
+ * inspired by Cueaxis srt-cleanup.js while preserving real dialogue.
+ */
+export function stripSpeakerMarkers(text: string): string {
+  return String(text || '')
+    .replace(/^(?:\s*(?:&gt;|>){1,3}\s*)+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Cueaxis-style conservative missed-speech gap finder:
+ * Scans the real 16kHz mono PCM waveform in 200ms windows and returns audible intervals
+ * (>= minGapSec, peak >= minPeakDb) that received NO subtitle coverage on Pass 1.
+ */
+export function findAudibleUncoveredGaps(
+  wavPath: string,
+  segments: TranscribedSegment[],
+  opts?: { minGapSec?: number; minPeakDb?: number; maxGaps?: number }
+): Array<{ start: number; end: number }> {
+  const minGapSec = opts?.minGapSec ?? 1.6;
+  const minPeakDb = opts?.minPeakDb ?? -38;
+  const maxGaps = opts?.maxGaps ?? 4;
+  if (!wavPath || !fs.existsSync(wavPath)) return [];
+
+  try {
+    const buf = fs.readFileSync(wavPath);
+    if (buf.length < 48) return [];
+    let offset = 12;
+    let dataStart = 44;
+    let dataLen = Math.max(0, buf.length - 44);
+    while (offset + 8 <= buf.length) {
+      const id = buf.toString('ascii', offset, offset + 4);
+      const size = buf.readUInt32LE(offset + 4);
+      if (id === 'data') {
+        dataStart = offset + 8;
+        dataLen = Math.min(size, buf.length - dataStart);
+        break;
+      }
+      offset += 8 + size + (size % 2);
+    }
+
+    const totalSamples = Math.floor(dataLen / 2);
+    const totalDur = totalSamples / 16000;
+    if (totalDur < minGapSec) return [];
+
+    const sorted = [...segments].sort((a, b) => a.start - b.start);
+    const binSec = 0.2;
+    const binSamples = Math.floor(16000 * binSec);
+    const binCount = Math.floor(totalSamples / binSamples);
+
+    const gaps: Array<{ start: number; end: number }> = [];
+    let runStart = -1;
+    let runHasLoud = false;
+
+    const flush = (endTime: number) => {
+      if (runStart >= 0 && runHasLoud && endTime - runStart >= minGapSec) {
+        gaps.push({
+          start: Number(runStart.toFixed(3)),
+          end: Number(endTime.toFixed(3)),
+        });
+      }
+      runStart = -1;
+      runHasLoud = false;
+    };
+
+    for (let b = 0; b < binCount; b++) {
+      const t0 = b * binSec;
+      const t1 = t0 + binSec;
+      const covered = sorted.some((s) => s.start < t1 && s.end > t0);
+      if (covered) {
+        flush(t0);
+        continue;
+      }
+
+      let peak = 0;
+      const base = b * binSamples;
+      for (let i = 0; i < binSamples; i += 4) {
+        const v = Math.abs(buf.readInt16LE(dataStart + (base + i) * 2)) / 32768;
+        if (v > peak) peak = v;
+      }
+      const peakDb = peak > 1e-6 ? 20 * Math.log10(peak) : -96;
+      if (peakDb >= minPeakDb) {
+        if (runStart < 0) runStart = t0;
+        runHasLoud = true;
+      } else {
+        flush(t0);
+      }
+    }
+    flush(totalDur);
+
+    return gaps
+      .sort((a, b) => b.end - b.start - (a.end - a.start))
+      .slice(0, maxGaps)
+      .sort((a, b) => a.start - b.start);
+  } catch {
+    return [];
+  }
+}
+
 export function isNonSpeechHallucination(text: string): boolean {
-  const clean = text.trim();
+  const clean = stripSpeakerMarkers(text);
   if (!clean) return true;
   if (!/[\p{L}\p{N}]/u.test(clean)) return true;
   if (KNOWN_NON_SPEECH_RE.test(clean)) return true;
@@ -701,10 +802,13 @@ export function sanitizeAndDeoverlapSegments(segments: TranscribedSegment[], max
   const cleaned: TranscribedSegment[] = [];
   for (const s of segments) {
     if (!s || typeof s.text !== 'string') continue;
-    const text = s.text.replace(/\s+/g, ' ').trim();
+    const text = stripSpeakerMarkers(s.text);
     if (!text || isNonSpeechHallucination(text)) continue;
     const start = Math.max(0, Number(s.start) || 0);
-    const end = Math.max(start + MIN_DUR, Number(s.end) || start + 0.4);
+    const rawEnd = Math.max(start + MIN_DUR, Number(s.end) || start + 0.4);
+    // Cueaxis natural display cap: prevent a 1-2 word line from hanging awkwardly over 6 seconds of silence
+    const naturalCap = Math.min(6.0, Math.max(1.8, text.length * 0.14 + 1.0));
+    const end = Math.min(rawEnd, start + naturalCap);
     cleaned.push({ start, end, text });
   }
 
@@ -825,11 +929,12 @@ export function parseOpenAICompatibleTranscription(data: any, maxChars = 42): Tr
 
       const flush = () => {
         if (curWords.length === 0) return;
-        const text = curText.replace(/\s+/g, ' ').trim();
+        const text = stripSpeakerMarkers(curText);
         if (text && !isNonSpeechHallucination(text)) {
           grouped.push({
             start: curWords[0].start,
-            end: Math.max(curWords[0].start + 0.2, curWords[curWords.length - 1].end),
+            // Cueaxis +180ms natural hold so captions don't blink off abruptly (clamped later by de-overlap)
+            end: Math.max(curWords[0].start + 0.3, curWords[curWords.length - 1].end + 0.18),
             text,
           });
         }
@@ -840,21 +945,47 @@ export function parseOpenAICompatibleTranscription(data: any, maxChars = 42): Tr
       for (const w of validWords) {
         const prev = curWords[curWords.length - 1];
         const candidate = curText ? `${curText} ${w.word}` : w.word;
-        const pauseBreak = prev ? w.start - prev.end > 0.55 : false;
-        const durationBreak = curWords.length > 0 ? w.end - curWords[0].start > 4.2 : false;
-        const lengthBreak = curWords.length > 0 && (candidate.length > maxChars || curWords.length >= 6);
+        const pauseBreak = prev ? w.start - prev.end >= 0.5 : false;
+        const durationBreak = curWords.length > 0 ? w.end - curWords[0].start > 5.5 : false;
+        const lengthBreak = curWords.length > 0 && (candidate.length > maxChars || curWords.length >= 7);
 
-        if (pauseBreak || durationBreak || lengthBreak) {
+        if (pauseBreak) {
           flush();
+        } else if (durationBreak || lengthBreak) {
+          // Cueaxis comma-boundary split: cut after the last comma in the second half instead of mid-phrase
+          let commaCut = -1;
+          for (let k = curWords.length - 1; k >= Math.floor(curWords.length / 2); k--) {
+            if (/[,;:]$/.test(curWords[k].word)) {
+              commaCut = k;
+              break;
+            }
+          }
+          if (commaCut >= 0 && commaCut < curWords.length - 1) {
+            const head = curWords.slice(0, commaCut + 1);
+            const tail = curWords.slice(commaCut + 1);
+            const headText = stripSpeakerMarkers(head.map((x) => x.word).join(' '));
+            if (headText && !isNonSpeechHallucination(headText)) {
+              grouped.push({
+                start: head[0].start,
+                end: Math.max(head[0].start + 0.3, head[head.length - 1].end + 0.15),
+                text: headText,
+              });
+            }
+            curWords = tail;
+            curText = tail.map((x) => x.word).join(' ');
+          } else {
+            flush();
+          }
         }
 
         curWords.push(w);
         curText = curText ? `${curText} ${w.word}` : w.word;
 
-        // Clean punctuation break (CapCut-style short crisp subtitles)
+        // Clean sentence punctuation break once cue is at least 0.8s (Cueaxis measured rule)
         if (
-          (curWords.length >= 2 && /[.?!…]$/.test(w.word)) ||
-          (curWords.length >= 4 && /[,;:]$/.test(w.word))
+          curWords.length >= 2 &&
+          /[.?!…]$/.test(w.word) &&
+          w.end - curWords[0].start >= 0.8
         ) {
           flush();
         }
@@ -1618,7 +1749,60 @@ export async function transcribeTimelineClips(
         }
       }
 
-      const verified = filterSilentWavSegments(wavPath, chunkSegs);
+      let verified = filterSilentWavSegments(wavPath, chunkSegs);
+
+      // Cueaxis-style Missed-Speech Gap Recovery:
+      // If a clip already produced some captions but still has audible uncovered gaps (>= 1.8s, peak >= -36 dB),
+      // extract each gap with ±0.8s context and run a targeted vocal-boost pass so mid-clip or late speech is NEVER dropped!
+      if (verified.length > 0 && job.chunkSrcDur >= 5.0) {
+        const uncoveredGaps = findAudibleUncoveredGaps(wavPath, verified, {
+          minGapSec: 1.8,
+          minPeakDb: -36,
+          maxGaps: 3,
+        });
+        for (let gi = 0; gi < uncoveredGaps.length; gi++) {
+          checkSpeechCanceled();
+          const gap = uncoveredGaps[gi];
+          const ctxStart = Math.max(0, gap.start - 0.8);
+          const ctxEnd = Math.min(job.chunkSrcDur, gap.end + 0.8);
+          const ctxDur = ctxEnd - ctxStart;
+          if (ctxDur < 0.8) continue;
+
+          const gapWavName = `gap_${j}_${gi}.wav`;
+          const gapWavPath = path.join(tmpDir, gapWavName);
+          try {
+            await extractTrimmedAudio(
+              job.clip.filePath,
+              job.chunkSrcStart + ctxStart,
+              ctxDur,
+              gapWavPath,
+              'wav16k',
+              { boost: true, audioStreamCount: job.clip.audioStreamCount }
+            );
+            const recRaw = await transcribeWavOnce(gapWavPath, gapWavName, `out_gap_${j}_${gi}`, ctxDur, true);
+            const recVerified = filterSilentWavSegments(gapWavPath, recRaw);
+            for (const rs of recVerified) {
+              const mappedStart = ctxStart + rs.start;
+              const mappedEnd = ctxStart + rs.end;
+              // Keep ONLY segments that actually fall inside the missed gap window
+              if (mappedEnd > gap.start + 0.1 && mappedStart < gap.end - 0.1) {
+                verified.push({
+                  start: Math.max(gap.start, mappedStart),
+                  end: Math.min(gap.end, Math.max(Math.max(gap.start, mappedStart) + 0.25, mappedEnd)),
+                  text: rs.text,
+                });
+              }
+            }
+          } catch (ex: any) {
+            const msg = ex?.message || String(ex);
+            if (/API|401|403|anahtar|iptal/i.test(msg)) {
+              throw ex;
+            }
+          }
+        }
+        verified = sanitizeAndDeoverlapSegments(verified, 42);
+      }
+
       if (verified.length > 0) {
         clipsWithSpeechSet.add(job.clipIdx);
         const clipStart = Math.max(0, job.clip.clipStartTime);
