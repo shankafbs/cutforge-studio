@@ -19,6 +19,7 @@ import { useEditorStore } from '../store/editorStore';
 import { formatTimecode } from '../utils/format';
 import { CANVAS_GRADIENTS, FILTER_PRESETS } from '../utils/presets';
 import { applyCubeLutToImageData, getCachedCubeLut } from '../utils/cubeLut';
+import { computeCanvasTextLayout } from '../utils/textLayout';
 import { MaskSettings, TimelineClip } from '../types/editor';
 
 function evaluateTransform(clip: TimelineClip, localTime: number) {
@@ -1364,15 +1365,6 @@ export const VideoPreview: React.FC = () => {
               ctx.filter = `blur(${textBlurPx.toFixed(1)}px)`;
             }
 
-            const scaledFontSize = (t.fontSize * previewWidth) / 1280;
-            const fontStylePrefix = t.italic ? 'italic ' : '';
-            ctx.font = `${fontStylePrefix}${t.fontWeight} ${scaledFontSize}px ${t.fontFamily}`;
-            ctx.textAlign = t.align;
-            ctx.textBaseline = 'middle';
-            if ('letterSpacing' in ctx) {
-              (ctx as unknown as { letterSpacing: string }).letterSpacing = `${extraSpacing.toFixed(1)}px`;
-            }
-
             const rawContent = t.uppercase ? t.content.toLocaleUpperCase('tr') : t.content;
             let displayText = rawContent;
             if (t.animation === 'typewriter') {
@@ -1384,15 +1376,38 @@ export const VideoPreview: React.FC = () => {
               displayText = displayText.slice(0, keep);
             }
 
-            const lines = displayText.split('\n');
-            const lineHeight = scaledFontSize * 1.24;
-            const maxLineW = lines.reduce((m, line) => Math.max(m, ctx.measureText(line).width), 0);
-            const padX = t.boxPadding ?? 18;
-            const padY = Math.max(6, Math.round(padX * 0.56));
-            const boxR = t.boxRadius ?? 10;
-            const boxW = Math.max(24, maxLineW + padX * 2);
-            const boxH = lines.length * lineHeight + padY * 2;
+            const resFactor = previewWidth / 1280;
+            const layout = computeCanvasTextLayout({
+              ctx,
+              text: displayText,
+              baseFontSize: t.fontSize,
+              fontWeight: t.fontWeight,
+              fontFamily: t.fontFamily,
+              italic: t.italic,
+              canvasWidth: previewWidth,
+              canvasHeight: previewHeight,
+              clipScale: Math.max(0.15, evalT.scale * transScale * effScale),
+              boxPadding: t.boxPadding ?? 18,
+              strokeWidth: t.strokeWidth || 0,
+              letterSpacingPx: extraSpacing,
+            });
+
+            const scaledFontSize = layout.fontSize;
+            const lines = layout.lines;
+            const lineHeight = layout.lineHeight;
+            const padX = layout.boxPadX;
+            const boxR = Math.max(2, (t.boxRadius ?? 10) * resFactor);
+            const boxW = layout.boxWidth;
+            const boxH = layout.boxHeight;
             const bx = t.align === 'center' ? -boxW / 2 : t.align === 'right' ? -boxW + padX : -padX;
+            const scaledStrokeW = t.strokeWidth > 0 ? Math.max(1, t.strokeWidth * resFactor) : 0;
+
+            ctx.textAlign = t.align;
+            ctx.textBaseline = 'middle';
+
+            // Track rendered box dimensions for tight selection border
+            const renderedSelW = boxW + 18 * resFactor;
+            const renderedSelH = boxH + 14 * resFactor;
 
             // Apply Canvas Clip-Rect for Wipe Entrance & Wipe Erase (Silinerek Kaybolma!)
             if (textWipeClip) {
@@ -1449,42 +1464,51 @@ export const VideoPreview: React.FC = () => {
               return t.color;
             };
 
-            const shOffX = ((t.shadowOffsetX || 0) * previewWidth) / 1280;
-            const shOffY = ((t.shadowOffsetY || 0) * previewWidth) / 1280;
-            const glowAmt = t.glowIntensity || 0;
+            const shOffX = (t.shadowOffsetX || 0) * resFactor;
+            const shOffY = (t.shadowOffsetY || 0) * resFactor;
+            const glowAmt = (t.glowIntensity || 0) * resFactor;
 
             ctx.shadowColor = t.shadowColor;
-            ctx.shadowBlur = t.shadowBlur;
+            ctx.shadowBlur = (t.shadowBlur || 0) * resFactor;
             ctx.shadowOffsetX = shOffX;
             ctx.shadowOffsetY = shOffY;
 
-            if (t.animation === 'karaoke' && lines.length === 1 && displayText.length > 0) {
-              const words = displayText.split(/\s+/).filter(Boolean);
-              const activeWordIdx = Math.min(words.length - 1, Math.floor(progress * words.length));
-              const totalW = ctx.measureText(displayText).width;
-              let xCursor = -totalW / 2;
-              ctx.textAlign = 'left';
-              words.forEach((word, idx) => {
-                const wordWithSpace = idx < words.length - 1 ? `${word} ` : word;
-                if (glowAmt > 0 && t.glowColor) {
-                  ctx.save();
-                  ctx.shadowColor = t.glowColor;
-                  ctx.shadowBlur = glowAmt;
-                  ctx.shadowOffsetX = 0;
-                  ctx.shadowOffsetY = 0;
-                  ctx.fillStyle = idx === activeWordIdx ? t.karaokeHighlightColor || '#ffe600' : t.color;
-                  ctx.fillText(wordWithSpace, xCursor, 0);
-                  ctx.restore();
-                }
-                if (t.strokeWidth > 0) {
-                  ctx.lineWidth = t.strokeWidth;
-                  ctx.strokeStyle = t.strokeColor;
-                  ctx.lineJoin = 'round';
-                  ctx.strokeText(wordWithSpace, xCursor, 0);
-                }
-                ctx.fillStyle = idx === activeWordIdx ? t.karaokeHighlightColor || '#ffe600' : resolveFillStyle(0);
-                ctx.fillText(wordWithSpace, xCursor, 0);
-                xCursor += ctx.measureText(wordWithSpace).width;
+            if (t.animation === 'karaoke' && displayText.length > 0) {
+              const allWords = displayText.split(/\s+/).filter(Boolean);
+              const activeGlobalIdx = Math.min(Math.max(0, allWords.length - 1), Math.floor(progress * allWords.length));
+              let globalWordCursor = 0;
+              const startY = -((lines.length - 1) * lineHeight) / 2;
+
+              lines.forEach((line, lIdx) => {
+                const ly = startY + lIdx * lineHeight;
+                const lineWords = line.split(/\s+/).filter(Boolean);
+                const totalW = ctx.measureText(line).width;
+                let xCursor = t.align === 'right' ? -totalW : t.align === 'left' ? 0 : -totalW / 2;
+                ctx.textAlign = 'left';
+                lineWords.forEach((word, wIdx) => {
+                  const isActive = globalWordCursor === activeGlobalIdx;
+                  globalWordCursor++;
+                  const wordWithSpace = wIdx < lineWords.length - 1 ? `${word} ` : word;
+                  if (glowAmt > 0 && t.glowColor) {
+                    ctx.save();
+                    ctx.shadowColor = t.glowColor;
+                    ctx.shadowBlur = glowAmt;
+                    ctx.shadowOffsetX = 0;
+                    ctx.shadowOffsetY = 0;
+                    ctx.fillStyle = isActive ? t.karaokeHighlightColor || '#ffe600' : t.color;
+                    ctx.fillText(wordWithSpace, xCursor, ly);
+                    ctx.restore();
+                  }
+                  if (scaledStrokeW > 0) {
+                    ctx.lineWidth = scaledStrokeW;
+                    ctx.strokeStyle = t.strokeColor;
+                    ctx.lineJoin = 'round';
+                    ctx.strokeText(wordWithSpace, xCursor, ly);
+                  }
+                  ctx.fillStyle = isActive ? t.karaokeHighlightColor || '#ffe600' : resolveFillStyle(ly);
+                  ctx.fillText(wordWithSpace, xCursor, ly);
+                  xCursor += ctx.measureText(wordWithSpace).width;
+                });
               });
             } else if (displayText.length > 0) {
               const startY = -((lines.length - 1) * lineHeight) / 2;
@@ -1493,9 +1517,9 @@ export const VideoPreview: React.FC = () => {
                 if (activeGlitch || t.animation === 'glitch') {
                   ctx.save();
                   ctx.fillStyle = 'rgba(0, 245, 212, 0.65)';
-                  ctx.fillText(line, -4, ly);
+                  ctx.fillText(line, -4 * resFactor, ly);
                   ctx.fillStyle = 'rgba(255, 0, 85, 0.65)';
-                  ctx.fillText(line, 4, ly);
+                  ctx.fillText(line, 4 * resFactor, ly);
                   ctx.restore();
                 }
                 // CapCut Pro Neon Glow pass
@@ -1512,14 +1536,14 @@ export const VideoPreview: React.FC = () => {
                 // CapCut Pro Double Outline pass
                 if (t.effectPreset === 'outline_double') {
                   ctx.save();
-                  ctx.lineWidth = Math.max(10, (t.strokeWidth || 6) + 5);
+                  ctx.lineWidth = Math.max(6 * resFactor, scaledStrokeW + 5 * resFactor);
                   ctx.strokeStyle = t.glowColor || '#00d4e5';
                   ctx.lineJoin = 'round';
                   ctx.strokeText(line, 0, ly);
                   ctx.restore();
                 }
-                if (t.strokeWidth > 0) {
-                  ctx.lineWidth = t.strokeWidth;
+                if (scaledStrokeW > 0) {
+                  ctx.lineWidth = scaledStrokeW;
                   ctx.strokeStyle = t.strokeColor;
                   ctx.lineJoin = 'round';
                   ctx.strokeText(line, 0, ly);
@@ -1531,14 +1555,27 @@ export const VideoPreview: React.FC = () => {
             ctx.filter = 'none';
             ctx.shadowOffsetX = 0;
             ctx.shadowOffsetY = 0;
+
+            if (!captureOpts?.hideOverlays && clip.id === state.selectedClipId && !state.isPlaying) {
+              ctx.strokeStyle = '#00d4e5';
+              ctx.lineWidth = 2;
+              ctx.setLineDash([6, 4]);
+              ctx.strokeRect(-renderedSelW / 2, -renderedSelH / 2, renderedSelW, renderedSelH);
+              ctx.setLineDash([]);
+            }
           }
 
-          if (!captureOpts?.hideOverlays && clip.id === state.selectedClipId && !state.isPlaying) {
+          if (
+            !captureOpts?.hideOverlays &&
+            clip.id === state.selectedClipId &&
+            !state.isPlaying &&
+            !(clip.type === 'text' || clip.type === 'caption' || clip.type === 'sticker')
+          ) {
             ctx.strokeStyle = '#00d4e5';
             ctx.lineWidth = 2;
             ctx.setLineDash([6, 4]);
-            const fw = clip.type === 'text' || clip.type === 'caption' || clip.type === 'sticker' ? 320 : previewWidth * 0.92;
-            const fh = clip.type === 'text' || clip.type === 'caption' || clip.type === 'sticker' ? 90 : previewHeight * 0.92;
+            const fw = previewWidth * 0.92;
+            const fh = previewHeight * 0.92;
             ctx.strokeRect(-fw / 2, -fh / 2, fw, fh);
             ctx.setLineDash([]);
           }

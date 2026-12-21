@@ -6,6 +6,7 @@ import os from 'node:os';
 import { app } from 'electron';
 import { SFX_LIBRARY, synthesizeSfxWav } from '../src/utils/sfxEngine';
 import { analyzePixelBufferColorStats, ClipColorStats } from '../src/utils/colorMatch';
+import { fitTextForFfmpegExport } from '../src/utils/textLayout';
 import { buildLocalMediaUrl } from './mediaServer';
 
 let activeExportProcess: ChildProcess | null = null;
@@ -1708,9 +1709,30 @@ export function exportProjectWithFfmpeg(
   textClips.forEach((clip, idx) => {
     const t = clip.text;
     const nextLabel = `txt${idx}`;
-    const fontSize = Math.max(14, Math.round(((t.fontSize || 54) * outW) / 1280));
-    const baseTxtX = `(w-text_w)/2+${Math.round(((clip.transform?.x || 0) / 100) * outW)}`;
-    const baseTxtY = `(h-text_h)/2+${Math.round(((clip.transform?.y || 0) / 100) * outH)}`;
+    const rawStr = t.uppercase ? String(t.content).toLocaleUpperCase('tr') : String(t.content);
+    const clipScale = Math.max(0.15, Number(clip.transform?.scale ?? 1));
+    const isBold = t.fontWeight !== 'normal';
+
+    const fitted = fitTextForFfmpegExport({
+      text: rawStr,
+      baseFontSize: Number(t.fontSize || 54),
+      outWidth: outW,
+      outHeight: outH,
+      clipScale,
+      isBold,
+      boxPadding: Number(t.boxPadding ?? 14),
+      strokeWidth: Number(t.strokeWidth || 0),
+    });
+
+    const fontSize = fitted.fontSize;
+    const boxPad = fitted.boxPadPx;
+    const marginX = Math.max(12, Math.round(outW * 0.04));
+    const marginY = Math.max(12, Math.round(outH * 0.04));
+    const targetX = `(w-text_w)/2+${Math.round(((clip.transform?.x || 0) / 100) * outW)}`;
+    const targetY = `(h-text_h)/2+${Math.round(((clip.transform?.y || 0) / 100) * outH)}`;
+    // Keep resting text clamped inside safe frame bounds so enlarging or nudging never clips it off-screen
+    const baseTxtX = `max(${marginX},min(w-text_w-${marginX},${targetX}))`;
+    const baseTxtY = `max(${marginY},min(h-text_h-${marginY},${targetY}))`;
     const startT = clip.startTime.toFixed(3);
     const endT = (clip.startTime + clip.duration).toFixed(3);
     const animDur = Math.min(clip.duration * 0.42, Math.max(0.15, Number(t.transitionDuration || 0.4)));
@@ -1761,18 +1783,18 @@ export function exportProjectWithFfmpeg(
     }
 
     const txtPath = path.join(tmpDir, `cutforge_txt_${Date.now()}_${idx}.txt`);
-    const rawStr = t.uppercase ? String(t.content).toLocaleUpperCase('tr') : String(t.content);
-    fs.writeFileSync(txtPath, rawStr, 'utf-8');
+    fs.writeFileSync(txtPath, fitted.wrappedText, 'utf-8');
     tempTextFiles.push(txtPath);
 
     const fontPath =
       (t.fontFilePath && fs.existsSync(t.fontFilePath) ? t.fontFilePath : null) ||
-      resolveFontFile(t.fontWeight !== 'normal', t.fontFamily, Boolean(t.italic)) ||
+      resolveFontFile(isBold, t.fontFamily, Boolean(t.italic)) ||
       (t.fontWeight === 'normal' ? regFont || boldFont : boldFont || regFont);
     const fontColor = t.color || 'white';
-    const borderW = Math.round(t.strokeWidth || 0);
+    const borderW = t.strokeWidth > 0 ? Math.max(1, Math.round((t.strokeWidth * outW * clipScale) / 1280)) : 0;
     const borderColor = t.strokeColor || 'black';
     const baseOpacity = Math.max(0, Math.min(1, Number(clip.transform?.opacity ?? 1)));
+    const textAlignMode = t.align === 'left' ? 'L' : t.align === 'right' ? 'R' : 'C';
 
     const opts: string[] = [];
     if (fontPath) opts.push(`fontfile='${escapeFfmpegPath(fontPath)}'`);
@@ -1780,6 +1802,8 @@ export function exportProjectWithFfmpeg(
     opts.push('expansion=none');
     opts.push(`fontsize=${fontSize}`);
     opts.push(`fontcolor=${fontColor}`);
+    opts.push(`text_align=${textAlignMode}`);
+    opts.push(`line_spacing=${Math.round(fontSize * 0.22)}`);
     opts.push(`borderw=${borderW}`);
     opts.push(`bordercolor=${borderColor}`);
     if (t.shadowOffsetX || t.shadowOffsetY || (t.shadowBlur || 0) > 4) {
@@ -1810,7 +1834,7 @@ export function exportProjectWithFfmpeg(
       const effBoxOp = (t.backgroundOpacity * baseOpacity).toFixed(2);
       opts.push(`box=1`);
       opts.push(`boxcolor=${t.backgroundColor || 'black'}@${effBoxOp}`);
-      opts.push(`boxborderw=${Math.max(6, Math.round(((t.boxPadding || 14) * outW) / 1280))}`);
+      opts.push(`boxborderw=${boxPad}`);
     }
 
     filterParts.push(`[${currentVideoLabel}]drawtext=${opts.join(':')}[${nextLabel}]`);
