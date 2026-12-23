@@ -893,11 +893,13 @@ export function buildClipAudioFilterChain(clip: any): string[] {
   const totalSemitones = Math.max(-14, Math.min(14, userSemitones + effectSemitones));
   const pitchRatio = Math.pow(2, totalSemitones / 12);
 
+  const safeSrcStart = Math.max(0, Number(clip.sourceStart || 0));
+  const safeSrcEnd = Math.max(safeSrcStart + 0.05, srcEnd);
   const aChain: string[] = [
-    `atrim=start=${Number(clip.sourceStart || 0).toFixed(3)}:end=${srcEnd.toFixed(3)}`,
+    `atrim=start=${safeSrcStart.toFixed(3)}:end=${safeSrcEnd.toFixed(3)}`,
     'asetpts=PTS-STARTPTS',
-    'aresample=48000',
-    'aformat=channel_layouts=stereo',
+    'aresample=48000:async=1:first_pts=0',
+    'aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo',
   ];
 
   // Speed & Pitch Shift (with preservesPitch toggle!)
@@ -992,16 +994,20 @@ export function buildClipAudioFilterChain(clip: any): string[] {
   }
 
   if (aud.fadeIn > 0) {
-    aChain.push(`afade=t=in:st=0:d=${Number(aud.fadeIn).toFixed(2)}`);
+    aChain.push(`afade=t=in:st=0:d=${Math.min(clip.duration, Number(aud.fadeIn)).toFixed(2)}`);
   }
   if (aud.fadeOut > 0 && clip.duration > aud.fadeOut) {
-    aChain.push(`afade=t=out:st=${(clip.duration - aud.fadeOut).toFixed(2)}:d=${Number(aud.fadeOut).toFixed(2)}`);
+    aChain.push(`afade=t=out:st=${Math.max(0, clip.duration - aud.fadeOut).toFixed(2)}:d=${Number(aud.fadeOut).toFixed(2)}`);
   }
 
-  const delayMs = Math.max(0, Math.round(Number(clip.startTime || 0) * 1000));
+  // Guarantee exact sample rate & monotonic sample clock BEFORE adelay
+  aChain.push('aresample=48000:async=1:first_pts=0', 'aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo');
+
+  const delayMs = Math.max(0, Math.min(36000000, Math.round(Number(clip.startTime || 0) * 1000)));
   if (delayMs > 0) {
     aChain.push(`adelay=${delayMs}|${delayMs}`);
   }
+  aChain.push('asetpts=N/SR/TB');
   return aChain;
 }
 
@@ -1841,15 +1847,15 @@ export function exportProjectWithFfmpeg(
     currentVideoLabel = nextLabel;
   });
 
-  // Full CapCut Pro Audio Mixing (Pitch, Speed/PreservePitch, 10 Voice Changers, 3-Band EQ, Pan, Normalize, 300% Boost, Fade, Delay)
+  // Full CapCut Pro Audio Mixing (Dedicated audio inputs + continuous 48kHz stereo clock bed
+  // prevents FFmpeg 8/9 INT64_MAX DTS muxer crashes and silent exports on multi-clip timelines!)
   const audioLabels: string[] = [];
   if (settings.includeAudio) {
     audioClips.forEach((item, idx) => {
       const { clip, asset } = item;
       if (clip.frozen) return; // frozen frames are silent
-      const canReuseVideoInput = Boolean(clip.reversed) === Boolean(clip.audio?.reverse);
-      const reuseIdx = canReuseVideoInput ? clipVideoInputIdx.get(clip.id) : undefined;
-      const src = allocateMediaStream(asset.filePath, false, 'a', reuseIdx);
+      // Always allocate a dedicated FFmpeg input for audio so video/audio trim/tpad divergence never corrupts DTS or drops audio
+      const src = allocateMediaStream(asset.filePath, false, 'a');
       const aLabel = `ac${idx}`;
       const aChain = buildClipAudioFilterChain(clip);
       filterParts.push(`${src.streamTag}${aChain.join(',')}[${aLabel}]`);
@@ -1858,10 +1864,14 @@ export function exportProjectWithFfmpeg(
   }
 
   let finalAudioLabel: string | null = null;
-  if (audioLabels.length === 1) {
-    finalAudioLabel = audioLabels[0];
-  } else if (audioLabels.length > 1) {
-    filterParts.push(`${audioLabels.join('')}amix=inputs=${audioLabels.length}:duration=longest:dropout_transition=0:normalize=0[aout]`);
+  if (audioLabels.length > 0) {
+    filterParts.push(
+      `anullsrc=r=48000:cl=stereo,atrim=0:${totalDuration.toFixed(3)},asetpts=N/SR/TB[abed]`
+    );
+    const mixInputs = ['[abed]', ...audioLabels];
+    filterParts.push(
+      `${mixInputs.join('')}amix=inputs=${mixInputs.length}:duration=first:dropout_transition=0:normalize=0,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,aresample=48000:async=1:first_pts=0,asetpts=N/SR/TB,alimiter=limit=0.98:attack=5:release=50[aout]`
+    );
     finalAudioLabel = '[aout]';
   }
 
@@ -1911,7 +1921,7 @@ export function exportProjectWithFfmpeg(
     }
 
     if (finalAudioLabel) {
-      cArgs.push('-c:a', 'aac', '-b:a', audioBitrate, '-ar', '48000', '-ac', '2');
+      cArgs.push('-c:a', 'aac', '-b:a', audioBitrate, '-ar', '48000', '-ac', '2', '-max_muxing_queue_size', '4096');
     }
     cArgs.push(settings.outputPath);
     return cArgs;

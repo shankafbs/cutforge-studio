@@ -118,5 +118,5 @@ jobs:
           } else {
             gh release create $tag $exe `
               --title "CutForge Studio $tag (Portable Free Pro)" `
-              --notes "CutForge Studio $tag — Blue-B/Cueaxis (882★) & GeminiOtomatikTurkceAltyazi teknikleriyle güçlendirilmiş Türkçe Altyazı Motoru! Eksik konuşma kurtarma (audible gap recovery, ±0.8 sn bağlam + otomatik ses güçlendirme), doğal virgül bazlı satır bölme, +180 ms okuma payı, kısa replik süre sınırı, >> konuşmacı işareti temizliği ve en yüksek doğruluklu varsayılan motor önceliği (Groq Large-v3-Turbo > Gemini 2.5 Flash > Whisper Turbo/Small)."
+              --notes "CutForge Studio $tag — Dışa aktarma sırasında oluşan 'non monotonically increasing dts (9223372036854775807 >= -9223372036853729280)' AAC/MP4 hatası ve sessiz video çıkma sorunu kalıcı olarak çözüldü! Her ses klibine bağımsız FFmpeg girişi, kesintisiz 48kHz stereo anullsrc referans saat yatağı, asetpts=N/SR/TB zaman damgası düzeltmesi, alimiter ve -max_muxing_queue_size 4096 koruması eklendi."
           }
