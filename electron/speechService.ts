@@ -382,27 +382,39 @@ function extractTrimmedAudio(
   sourceDuration: number,
   outPath: string,
   format: 'wav16k' | 'mp3',
-  opts?: { boost?: boolean; audioStreamCount?: number; plainFallback?: boolean }
+  opts?: { boost?: boolean; audioStreamCount?: number; plainFallback?: boolean; reversed?: boolean }
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     const ffmpeg = resolveFfmpegBin();
     const audioCount = opts?.audioStreamCount ?? 1;
-    const args: string[] = [
-      '-y',
-      '-ss',
-      Math.max(0, sourceStart).toFixed(3),
-      '-i',
-      filePath,
-      '-t',
-      Math.max(0.4, sourceDuration).toFixed(3),
-      '-vn',
-    ];
+    const safeStart = Math.max(0, Number(sourceStart) || 0);
+    const safeDur = Math.max(0.4, Number(sourceDuration) || 0.4);
+    const args: string[] = ['-y'];
+
+    // Hybrid sample-accurate seeking: coarse fast seek to (start - 2s) before -i, then exact seek after -i
+    // so split/trimmed clips NEVER lose the first 0.2-0.5s of speech to keyframe snapping!
+    if (safeStart > 2.0) {
+      args.push('-ss', (safeStart - 2.0).toFixed(3), '-i', filePath, '-ss', '2.000');
+    } else {
+      args.push('-i', filePath);
+      if (safeStart > 0.005) {
+        args.push('-ss', safeStart.toFixed(3));
+      }
+    }
+    args.push('-t', safeDur.toFixed(3), '-vn');
 
     if (!opts?.plainFallback) {
-      // Pass 1 keeps natural dynamics (no dynaudnorm pumping silent clips into loud hiss that triggers hallucinations!)
-      const speechFilter = opts?.boost
-        ? 'highpass=f=90,lowpass=f=7200,dynaudnorm=f=100:g=11:p=0.96:m=20,volume=1.6'
-        : 'highpass=f=85,lowpass=f=7600';
+      // Pass 1 keeps natural dynamics.
+      // Pass 2 boost uses dynaudnorm capped at p=0.90 + alimiter=0.95 (NO post-norm volume=1.6 that hard-clipped speech!).
+      const filterSteps = [
+        opts?.boost
+          ? 'highpass=f=85,lowpass=f=7600,dynaudnorm=f=120:g=9:p=0.90:m=15,alimiter=limit=0.95:attack=5:release=50'
+          : 'highpass=f=85,lowpass=f=7600',
+      ];
+      if (opts?.reversed) {
+        filterSteps.push('areverse');
+      }
+      const speechFilter = filterSteps.join(',');
 
       if (audioCount > 1) {
         // Mix all embedded audio tracks (e.g., OBS Track 1 desktop + Track 2 mic!) so speech is never lost
@@ -892,8 +904,8 @@ export function parseOpenAICompatibleTranscription(data: any, maxChars = 42): Tr
     if (typeof s.compression_ratio === 'number' && s.compression_ratio > 2.45) continue;
     const alphaLen = text.replace(/[^\p{L}\p{N}]/gu, '').length;
     if (alphaLen <= 3) {
-      if (typeof s.no_speech_prob === 'number' && s.no_speech_prob > 0.55) continue;
-      if (typeof s.avg_logprob === 'number' && s.avg_logprob < -0.95) continue;
+      if (typeof s.no_speech_prob === 'number' && s.no_speech_prob > 0.72) continue;
+      if (typeof s.avg_logprob === 'number' && s.avg_logprob < -1.25) continue;
     }
     if (isNonSpeechHallucination(text)) continue;
 
@@ -1386,7 +1398,7 @@ async function extractMixedTimelineAudio(
       const speechFilter = opts?.plainFallback
         ? 'aformat=sample_rates=16000:channel_layouts=mono'
         : opts?.boost
-        ? 'highpass=f=100,lowpass=f=7200,dynaudnorm=f=100:g=11:p=0.96:m=20,volume=1.6'
+        ? 'highpass=f=85,lowpass=f=7600,dynaudnorm=f=120:g=9:p=0.90:m=15,alimiter=limit=0.95:attack=5:release=50'
         : 'highpass=f=85,lowpass=f=7600';
 
       if (mixLabels.length === 1) {
@@ -1706,6 +1718,7 @@ export async function transcribeTimelineClips(
         await extractTrimmedAudio(job.clip.filePath, job.chunkSrcStart, job.chunkSrcDur, wavPath, 'wav16k', {
           boost: false,
           audioStreamCount: job.clip.audioStreamCount,
+          reversed: Boolean(job.clip.reversed),
         });
       } catch (ex: any) {
         lastError = ex?.message || String(ex);
@@ -1714,11 +1727,12 @@ export async function transcribeTimelineClips(
 
       const levels = measureWavLevels(wavPath);
       if (levels.peakDb > maxPeakDb) maxPeakDb = levels.peakDb;
-      if (levels.peakDb < -52) {
-        // Physically silent chunk — skip instantly without wasting API/CPU time
+      if (levels.peakDb < -60) {
+        // Truly dead/silent chunk — skip cleanly without wasting API/CPU time
         continue;
       }
 
+      let activeWavForVerify = wavPath;
       let chunkSegs: TranscribedSegment[] = [];
       try {
         chunkSegs = await transcribeWavOnce(wavPath, wavName, `out_${j}`, job.chunkSrcDur, false);
@@ -1731,7 +1745,7 @@ export async function transcribeTimelineClips(
       }
 
       // Automatic per-clip Pass 2 Vocal-Boost Retry if an audible clip returned 0 segments!
-      if (chunkSegs.length === 0 && levels.peakDb >= -42) {
+      if (chunkSegs.length === 0 && levels.peakDb >= -60) {
         checkSpeechCanceled();
         const boostName = `chunk_${j}_b.wav`;
         const boostPath = path.join(tmpDir, boostName);
@@ -1739,8 +1753,13 @@ export async function transcribeTimelineClips(
           await extractTrimmedAudio(job.clip.filePath, job.chunkSrcStart, job.chunkSrcDur, boostPath, 'wav16k', {
             boost: true,
             audioStreamCount: job.clip.audioStreamCount,
+            reversed: Boolean(job.clip.reversed),
           });
           chunkSegs = await transcribeWavOnce(boostPath, boostName, `out_${j}_b`, job.chunkSrcDur, true);
+          if (chunkSegs.length > 0) {
+            // CRITICAL: verify Pass 2 segments against boostPath, NOT the unboosted raw wavPath!
+            activeWavForVerify = boostPath;
+          }
         } catch (ex: any) {
           const msg = ex?.message || String(ex);
           if (/API|401|403|anahtar|iptal/i.test(msg)) {
@@ -1749,13 +1768,13 @@ export async function transcribeTimelineClips(
         }
       }
 
-      let verified = filterSilentWavSegments(wavPath, chunkSegs);
+      let verified = filterSilentWavSegments(activeWavForVerify, chunkSegs);
 
       // Cueaxis-style Missed-Speech Gap Recovery:
       // If a clip already produced some captions but still has audible uncovered gaps (>= 1.8s, peak >= -36 dB),
       // extract each gap with ±0.8s context and run a targeted vocal-boost pass so mid-clip or late speech is NEVER dropped!
       if (verified.length > 0 && job.chunkSrcDur >= 5.0) {
-        const uncoveredGaps = findAudibleUncoveredGaps(wavPath, verified, {
+        const uncoveredGaps = findAudibleUncoveredGaps(activeWavForVerify, verified, {
           minGapSec: 1.8,
           minPeakDb: -36,
           maxGaps: 3,
@@ -1777,7 +1796,7 @@ export async function transcribeTimelineClips(
               ctxDur,
               gapWavPath,
               'wav16k',
-              { boost: true, audioStreamCount: job.clip.audioStreamCount }
+              { boost: true, audioStreamCount: job.clip.audioStreamCount, reversed: Boolean(job.clip.reversed) }
             );
             const recRaw = await transcribeWavOnce(gapWavPath, gapWavName, `out_gap_${j}_${gi}`, ctxDur, true);
             const recVerified = filterSilentWavSegments(gapWavPath, recRaw);
@@ -1820,6 +1839,10 @@ export async function transcribeTimelineClips(
     }
 
     clipsWithSpeech = clipsWithSpeechSet.size;
+    const missingClipNames = validClips
+      .map((c, i) => ({ name: c.name || `Klip ${i + 1}`, hasSpeech: clipsWithSpeechSet.has(i) }))
+      .filter((x) => !x.hasSpeech)
+      .map((x) => x.name);
     const finalSegs = sanitizeAndDeoverlapSegments(allSegments, 42);
 
     if (finalSegs.length === 0) {
@@ -1830,9 +1853,14 @@ export async function transcribeTimelineClips(
         audioPeakDb: maxPeakDb,
         diagnostic:
           lastError ||
-          `Ses algılandı (${maxPeakDb} dB) ancak anlaşılır konuşma çözümlenemedi. Konuşma ayrı bir ses katmanındaysa "Sadece Sesler" seçeneğini veya Groq Whisper motorunu deneyin.`,
+          `Ses algılandı (${maxPeakDb} dB) ancak anlaşılır konuşma çözümlenemedi. Konuşma ayrı bir ses katmanındaysa "Sadece Sesler" veya "Tüm Sesler" seçeneğini deneyin.`,
       };
     }
+
+    const partialDiag =
+      missingClipNames.length > 0
+        ? `Altyazı bulunamayan/sessiz klip (${missingClipNames.length}): ${missingClipNames.slice(0, 4).join(', ')}${missingClipNames.length > 4 ? '…' : ''}`
+        : undefined;
 
     onProgress({
       stage: 'done',
@@ -1843,6 +1871,7 @@ export async function transcribeTimelineClips(
       segments: finalSegs,
       engine: `${engineLabel} • ${clipsWithSpeech}/${validClips.length} klip`,
       audioPeakDb: maxPeakDb,
+      diagnostic: partialDiag,
     };
   } catch (err: any) {
     if (speechCancelRequested || err?.name === 'AbortError') {
@@ -2037,6 +2066,7 @@ export async function transcribeMediaClip(
     }
 
     // Automatic Pass 2 Recovery: if Pass 1 returned 0 segments on non-silent audio, boost vocals & relax thresholds!
+    let activeWavForVerify = wavPath;
     if (parsed.length === 0) {
       onProgress({
         stage: 'transcribing',
@@ -2073,10 +2103,14 @@ export async function transcribeMediaClip(
       if (parsed.length === 0) {
         parsed = parseWhisperStdout(pass2.stdout);
       }
+      if (parsed.length > 0) {
+        // CRITICAL: verify Pass 2 segments against boostWavPath, NOT unboosted wavPath!
+        activeWavForVerify = boostWavPath;
+      }
     }
 
     checkSpeechCanceled();
-    const verifiedLocal = filterSilentWavSegments(wavPath, parsed);
+    const verifiedLocal = filterSilentWavSegments(activeWavForVerify, parsed);
     const mapped = sanitizeAndDeoverlapSegments(
       verifiedLocal.map((s) => ({
         start: req.clipStartTime + Math.min(req.clipDuration - 0.1, s.start / speed),

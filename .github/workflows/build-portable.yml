@@ -118,5 +118,5 @@ jobs:
           } else {
             gh release create $tag $exe `
               --title "CutForge Studio $tag (Portable Free Pro)" `
-              --notes "CutForge Studio $tag — Dışa aktarma sırasında oluşan 'non monotonically increasing dts (9223372036854775807 >= -9223372036853729280)' AAC/MP4 hatası ve sessiz video çıkma sorunu kalıcı olarak çözüldü! Her ses klibine bağımsız FFmpeg girişi, kesintisiz 48kHz stereo anullsrc referans saat yatağı, asetpts=N/SR/TB zaman damgası düzeltmesi, alimiter ve -max_muxing_queue_size 4096 koruması eklendi."
+              --notes "CutForge Studio $tag — Eksik altyazı sorununa yol açan 5 kök hata düzeltildi! Pass 2 ses güçlendirme doğrulaması artık ham dosya yerine güçlendirilmiş WAV üzerinde yapılıyor, dynaudnorm sonrası clipping yapan volume=1.6 kaldırılıp temiz alimiter eklendi, hibrit milisaniye hassasiyetli -ss kesme ile klip başındaki ilk heceler korunuyor, kısa Türkçe replik/ünlemlerin (Dur/Koş/Gel) güven eşiği dengelendi, kısık klip tarama eşiği -60 dB'e çekildi ve altyazı bulunamayan/sessiz klipler bildirimde listeleniyor."
           }

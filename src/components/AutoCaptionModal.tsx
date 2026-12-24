@@ -549,6 +549,9 @@ export const AutoCaptionModal: React.FC = () => {
         const summaryLabel =
           queue.length > 1 ? `Klip bazlı • ${res.engine}` : res.engine;
         applySegmentsToTimeline(res.segments, summaryLabel);
+        if (res.diagnostic) {
+          notify(res.diagnostic, 'info');
+        }
         return;
       }
 
@@ -905,7 +908,7 @@ export const AutoCaptionModal: React.FC = () => {
           <div>
             <div style={{ fontSize: 11, fontWeight: 700, color: '#d4dae6', marginBottom: 6, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
               <span style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                <Layers size={12} color="var(--accent)" /> Taranacak Kapsam (Tek Geçiş • Üst Üste Binmez)
+                <Layers size={12} color="var(--accent)" /> Taranacak Kapsam (Klip Bazlı • Üst Üste Binmez)
               </span>
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 6 }}>
