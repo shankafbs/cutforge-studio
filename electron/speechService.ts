@@ -1,5 +1,5 @@
 import { app } from 'electron';
-import { ChildProcess, execFile, spawn } from 'node:child_process';
+import { ChildProcess, execFile, execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
@@ -68,10 +68,11 @@ export interface TranscribeRequest {
   speed: number;
   language?: string; // default 'tr'
   model?: 'base' | 'small' | 'turbo';
-  provider?: 'whisper' | 'gemini' | 'groq' | 'openai';
+  provider?: 'whisper' | 'gemini' | 'groq' | 'openai' | 'deepgram';
   geminiApiKey?: string;
   geminiModel?: string;
   groqApiKey?: string;
+  deepgramApiKey?: string;
   openaiApiKey?: string;
 }
 
@@ -90,10 +91,11 @@ export interface TranscribeTimelineRequest {
   clips: TimelineSttClip[];
   language?: string; // default 'tr'
   model?: 'base' | 'small' | 'turbo';
-  provider?: 'whisper' | 'gemini' | 'groq' | 'openai';
+  provider?: 'whisper' | 'gemini' | 'groq' | 'openai' | 'deepgram';
   geminiApiKey?: string;
   geminiModel?: string;
   groqApiKey?: string;
+  deepgramApiKey?: string;
   openaiApiKey?: string;
 }
 
@@ -135,6 +137,12 @@ const WHISPER_MODELS: Record<'base' | 'small' | 'turbo', { file: string; url: st
     sizeMb: 547,
     minBytes: 545_000_000,
   },
+};
+
+const SILERO_VAD_MODEL = {
+  file: 'ggml-silero-v6.2.0.bin',
+  url: 'https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v6.2.0.bin',
+  minBytes: 500_000,
 };
 
 function resolveFfmpegBin(): string {
@@ -242,6 +250,7 @@ export function getSpeechEngineStatus() {
     baseModelDownloaded: Boolean(findModelFile(WHISPER_MODELS.base.file, WHISPER_MODELS.base.minBytes)),
     smallModelDownloaded: Boolean(findModelFile(WHISPER_MODELS.small.file, WHISPER_MODELS.small.minBytes)),
     turboModelDownloaded: Boolean(findModelFile(WHISPER_MODELS.turbo.file, WHISPER_MODELS.turbo.minBytes)),
+    sileroVadDownloaded: Boolean(findModelFile(SILERO_VAD_MODEL.file, SILERO_VAD_MODEL.minBytes)),
     modelsDir: dir,
   };
 }
@@ -1080,6 +1089,169 @@ export function parseWhisperStdout(raw: string): TranscribedSegment[] {
   return sanitizeAndDeoverlapSegments(out, 42);
 }
 
+let cachedWhisperVadSupport: { bin: string; supported: boolean } | null = null;
+
+function whisperSupportsVad(whisperBin: string): boolean {
+  if (cachedWhisperVadSupport && cachedWhisperVadSupport.bin === whisperBin) {
+    return cachedWhisperVadSupport.supported;
+  }
+  let supported = false;
+  try {
+    const out = execFileSync(whisperBin, ['--help'], {
+      windowsHide: true,
+      timeout: 4000,
+      encoding: 'utf-8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    supported = /--vad-model/i.test(String(out || ''));
+  } catch (err: any) {
+    const combined = `${err?.stdout || ''}\n${err?.stderr || ''}`;
+    supported = /--vad-model/i.test(combined);
+  }
+  cachedWhisperVadSupport = { bin: whisperBin, supported };
+  return supported;
+}
+
+async function ensureSileroVadModel(): Promise<string | null> {
+  try {
+    let vadPath = findModelFile(SILERO_VAD_MODEL.file, SILERO_VAD_MODEL.minBytes);
+    if (!vadPath) {
+      vadPath = path.join(getModelsDir(), SILERO_VAD_MODEL.file);
+      await downloadFileWithRedirects(SILERO_VAD_MODEL.url, vadPath, SILERO_VAD_MODEL.minBytes, () => {
+        // Tiny 885 KB model downloads almost instantaneously
+      });
+    }
+    return await toWindowsAsciiSafePath(vadPath);
+  } catch {
+    // Graceful fallback: offline Whisper still runs normally even without internet for the first VAD fetch
+    return null;
+  }
+}
+
+async function transcribeWithDeepgram(opts: {
+  apiKey: string;
+  mp3Path: string;
+  language: string;
+}): Promise<TranscribedSegment[]> {
+  const fileBytes = fs.readFileSync(opts.mp3Path);
+  const params = new URLSearchParams({
+    model: 'nova-3',
+    smart_format: 'true',
+    punctuate: 'true',
+    utterances: 'true',
+    utt_split: '0.8',
+  });
+  if (opts.language && opts.language !== 'auto') {
+    params.set('language', opts.language);
+  } else {
+    params.set('detect_language', 'true');
+  }
+  const url = `https://api.deepgram.com/v1/listen?${params.toString()}`;
+
+  let res: Response | null = null;
+  let lastStatus = 0;
+  let lastBody = '';
+  const maxAttempts = 4;
+
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Token ${opts.apiKey.trim()}`,
+        'Content-Type': 'audio/mpeg',
+      },
+      body: fileBytes,
+      signal: activeSpeechAbort?.signal,
+    });
+    if (res.ok) break;
+
+    lastStatus = res.status;
+    lastBody = await res.text().catch(() => '');
+    const retryable = res.status === 429 || (res.status >= 500 && res.status <= 504);
+    if (!retryable || attempt === maxAttempts - 1) {
+      throw new Error(`Deepgram Nova-3 altyazı hatası (${lastStatus}): ${lastBody.slice(0, 220)}`);
+    }
+    const retryAfterHeader = Number(res.headers.get('retry-after') || '0');
+    const baseDelayMs = retryAfterHeader > 0 ? retryAfterHeader * 1000 : 1200 * Math.pow(2, attempt);
+    const delayMs = Math.min(20000, baseDelayMs + Math.round(Math.random() * 350));
+    await sleepWithAbort(delayMs, activeSpeechAbort?.signal);
+  }
+
+  const data: any = await res!.json();
+  const rawSegments: TranscribedSegment[] = [];
+
+  const pushWordTimed = (
+    words: Array<{ word?: string; punctuated_word?: string; start?: number; end?: number }>,
+    fallbackStart: number,
+    fallbackEnd: number
+  ) => {
+    let curWords: string[] = [];
+    let curStart = fallbackStart;
+    let curEnd = fallbackStart;
+    let curLen = 0;
+
+    const flush = () => {
+      const txt = stripSpeakerMarkers(curWords.join(' '));
+      if (txt) {
+        rawSegments.push({
+          start: Math.max(0, curStart),
+          end: Math.max(curStart + 0.25, curEnd || fallbackEnd),
+          text: txt,
+        });
+      }
+      curWords = [];
+      curLen = 0;
+    };
+
+    for (const w of words) {
+      const token = String(w?.punctuated_word || w?.word || '').trim();
+      if (!token) continue;
+      const ws = Math.max(0, Number(w?.start ?? curEnd));
+      const we = Math.max(ws + 0.05, Number(w?.end ?? ws + 0.15));
+      if (curWords.length === 0) {
+        curStart = ws;
+      } else if (curLen + 1 + token.length > 42 || ws - curEnd > 0.75) {
+        flush();
+        curStart = ws;
+      }
+      curWords.push(token);
+      curLen += (curLen > 0 ? 1 : 0) + token.length;
+      curEnd = we;
+      if (/[.!?…]$/.test(token) && curWords.length >= 2) {
+        flush();
+      }
+    }
+    if (curWords.length > 0) flush();
+  };
+
+  if (Array.isArray(data?.results?.utterances) && data.results.utterances.length > 0) {
+    for (const utt of data.results.utterances) {
+      const txt = stripSpeakerMarkers(String(utt?.transcript || ''));
+      if (!txt) continue;
+      const start = Math.max(0, Number(utt?.start || 0));
+      const end = Math.max(start + 0.25, Number(utt?.end || start + 1.0));
+      if (Array.isArray(utt?.words) && utt.words.length > 0) {
+        pushWordTimed(utt.words, start, end);
+      } else {
+        rawSegments.push(...splitLongSegments([{ start, end, text: txt }], 42));
+      }
+    }
+  } else {
+    const alt = data?.results?.channels?.[0]?.alternatives?.[0];
+    const transcript = stripSpeakerMarkers(String(alt?.transcript || ''));
+    const words = Array.isArray(alt?.words) ? alt.words : [];
+    if (words.length > 0) {
+      const start = Math.max(0, Number(words[0]?.start || 0));
+      const end = Math.max(start + 0.3, Number(words[words.length - 1]?.end || start + 1.0));
+      pushWordTimed(words, start, end);
+    } else if (transcript) {
+      rawSegments.push(...splitLongSegments([{ start: 0, end: 3.0, text: transcript }], 42));
+    }
+  }
+
+  return sanitizeAndDeoverlapSegments(rawSegments, 42);
+}
+
 function runWhisperCli(opts: {
   whisperBin: string;
   modelPath: string;
@@ -1090,6 +1262,8 @@ function runWhisperCli(opts: {
   noSpeechThold: number;
   logprobThold?: number;
   entropyThold?: number;
+  vadModelPath?: string | null;
+  vadThreshold?: number;
   onPercent: (pct: number) => void;
 }): Promise<{ stdout: string; stderr: string; srtPath: string }> {
   return new Promise((resolve, reject) => {
@@ -1109,6 +1283,21 @@ function runWhisperCli(opts: {
       '-t',
       String(Math.max(2, Math.min(8, os.cpus().length))),
     ];
+    if (opts.vadModelPath && whisperSupportsVad(opts.whisperBin)) {
+      args.push(
+        '--vad',
+        '--vad-model',
+        opts.vadModelPath,
+        '--vad-threshold',
+        (opts.vadThreshold ?? 0.45).toFixed(2),
+        '--vad-min-speech-duration-ms',
+        '200',
+        '--vad-min-silence-duration-ms',
+        '150',
+        '--vad-speech-pad-ms',
+        '120'
+      );
+    }
     if (opts.noSpeechThold < 0.85) {
       // Prevent Whisper hallucination loops ("Altyazı M.K." / "İzlediğiniz için teşekkürler") across silent gaps
       args.push('-mc', '0', '-sns');
@@ -1577,7 +1766,9 @@ export async function transcribeTimelineClips(
   beginSpeechJob();
   const lang = req.language || 'tr';
   const engineLabel =
-    req.provider === 'groq'
+    req.provider === 'deepgram'
+      ? 'Deepgram Nova-3'
+      : req.provider === 'groq'
       ? 'Groq Whisper Large-v3-Turbo'
       : req.provider === 'openai'
       ? 'OpenAI Whisper'
@@ -1589,6 +1780,9 @@ export async function transcribeTimelineClips(
     throw new Error('Altyazı çıkarılacak sesli klip bulunamadı.');
   }
 
+  if (req.provider === 'deepgram' && !req.deepgramApiKey?.trim()) {
+    throw new Error('Deepgram Nova-3 için ücretsiz Deepgram API anahtarı gerekir (console.deepgram.com).');
+  }
   if (req.provider === 'groq' && !req.groqApiKey?.trim()) {
     throw new Error('Groq Whisper için ücretsiz Groq API anahtarı gerekir (console.groq.com).');
   }
@@ -1662,9 +1856,11 @@ export async function transcribeTimelineClips(
   };
 
   try {
-    const isCloud = req.provider === 'groq' || req.provider === 'openai' || req.provider === 'gemini';
+    const isCloud =
+      req.provider === 'deepgram' || req.provider === 'groq' || req.provider === 'openai' || req.provider === 'gemini';
     let whisperBin: string | null = null;
     let safeModelPath: string | null = null;
+    let safeVadPath: string | null = null;
     const modelKey: 'base' | 'small' | 'turbo' =
       req.model === 'turbo' ? 'turbo' : req.model === 'small' ? 'small' : 'base';
 
@@ -1672,10 +1868,13 @@ export async function transcribeTimelineClips(
       whisperBin = resolveWhisperBinary();
       if (!whisperBin) {
         throw new Error(
-          'Yerleşik Whisper motoru bulunamadı. Groq Whisper (2-3 sn), OpenAI Whisper veya Gemini bulut modunu seçebilir ya da .SRT dosyası içe aktarabilirsiniz.'
+          'Yerleşik Whisper motoru bulunamadı. Deepgram Nova-3, Groq Whisper (2-3 sn), OpenAI Whisper veya Gemini bulut modunu seçebilir ya da .SRT dosyası içe aktarabilirsiniz.'
         );
       }
       safeModelPath = await ensureLocalWhisperModel(modelKey, onProgress);
+      if (whisperSupportsVad(whisperBin)) {
+        safeVadPath = await ensureSileroVadModel();
+      }
     }
 
     const allSegments: TranscribedSegment[] = [];
@@ -1694,6 +1893,13 @@ export async function transcribeTimelineClips(
       if (isCloud) {
         const mp3Path = path.join(tmpDir, `${outBaseName}.mp3`);
         await encodeWavToMp3(wavFilePath, mp3Path, durationSec);
+        if (req.provider === 'deepgram') {
+          return transcribeWithDeepgram({
+            apiKey: req.deepgramApiKey!,
+            mp3Path,
+            language: lang,
+          });
+        }
         if (req.provider === 'groq') {
           return transcribeWithOpenAICompatible({
             endpoint: 'https://api.groq.com/openai/v1/audio/transcriptions',
@@ -1727,6 +1933,8 @@ export async function transcribeTimelineClips(
         noSpeechThold: boostPass ? 0.90 : 0.72,
         logprobThold: boostPass ? -2.0 : undefined,
         entropyThold: boostPass ? 3.0 : undefined,
+        vadModelPath: boostPass ? null : safeVadPath,
+        vadThreshold: 0.45,
         onPercent: () => {
           // overall progress is tracked per clip/chunk so bar moves smoothly forward
         },
@@ -1968,15 +2176,32 @@ export async function transcribeMediaClip(
     if (audioStreamCount === 0) {
       return {
         segments: [],
-        engine: req.provider === 'gemini' ? 'Gemini AI' : req.provider === 'groq' ? 'Groq Whisper' : req.provider === 'openai' ? 'OpenAI Whisper' : 'Whisper',
+        engine:
+          req.provider === 'deepgram'
+            ? 'Deepgram Nova-3'
+            : req.provider === 'gemini'
+            ? 'Gemini AI'
+            : req.provider === 'groq'
+            ? 'Groq Whisper'
+            : req.provider === 'openai'
+            ? 'OpenAI Whisper'
+            : 'Whisper',
         audioPeakDb: -96,
         diagnostic:
           'Bu video dosyasında hiç ses kanalı bulunmuyor. Konuşma ayrı bir ses dosyasındaysa yukarıdan o ses klibini seçin.',
       };
     }
 
-    // Mode A1 / A2 / A3: Cloud Providers (Groq / OpenAI / Gemini)
-    if (req.provider === 'groq' || req.provider === 'openai' || (req.provider === 'gemini' && req.geminiApiKey?.trim())) {
+    // Mode A1 / A2 / A3 / A4: Cloud Providers (Deepgram / Groq / OpenAI / Gemini)
+    if (
+      req.provider === 'deepgram' ||
+      req.provider === 'groq' ||
+      req.provider === 'openai' ||
+      (req.provider === 'gemini' && req.geminiApiKey?.trim())
+    ) {
+      if (req.provider === 'deepgram' && !req.deepgramApiKey?.trim()) {
+        throw new Error('Deepgram Nova-3 için ücretsiz Deepgram API anahtarı gerekir (console.deepgram.com).');
+      }
       if (req.provider === 'groq' && !req.groqApiKey?.trim()) {
         throw new Error('Groq Whisper için ücretsiz Groq API anahtarı gerekir (console.groq.com).');
       }
@@ -1990,7 +2215,9 @@ export async function transcribeMediaClip(
 
       const levels = measureWavLevels(wavPath);
       const engineName =
-        req.provider === 'groq'
+        req.provider === 'deepgram'
+          ? 'Deepgram Nova-3'
+          : req.provider === 'groq'
           ? 'Groq Whisper Large-v3-Turbo'
           : req.provider === 'openai'
           ? 'OpenAI Whisper'
@@ -2013,7 +2240,9 @@ export async function transcribeMediaClip(
         stage: 'transcribing',
         percent: 58,
         message:
-          req.provider === 'groq'
+          req.provider === 'deepgram'
+            ? 'Deepgram Nova-3 konuşmayı çözümlüyor (~1–2 sn)...'
+            : req.provider === 'groq'
             ? 'Groq Whisper Large-v3-Turbo konuşmayı çözümlüyor (~2–3 sn)...'
             : req.provider === 'openai'
             ? 'OpenAI Whisper konuşmayı çözümlüyor...'
@@ -2021,7 +2250,13 @@ export async function transcribeMediaClip(
       });
 
       const rawSegs =
-        req.provider === 'groq'
+        req.provider === 'deepgram'
+          ? await transcribeWithDeepgram({
+              apiKey: req.deepgramApiKey!,
+              mp3Path,
+              language: lang,
+            })
+          : req.provider === 'groq'
           ? await transcribeWithOpenAICompatible({
               endpoint: 'https://api.groq.com/openai/v1/audio/transcriptions',
               apiKey: req.groqApiKey!,
@@ -2067,17 +2302,18 @@ export async function transcribeMediaClip(
       return { segments: mapped, engine: engineName, audioPeakDb: levels.peakDb };
     }
 
-    // Mode B: Built-In Free Offline Whisper.cpp (Base / Small / Large-v3-Turbo Q5)
+    // Mode B: Built-In Free Offline Whisper.cpp (Base / Small / Large-v3-Turbo Q5) + Silero VAD v6.2
     const whisperBin = resolveWhisperBinary();
     if (!whisperBin) {
       throw new Error(
-        'Yerleşik Whisper motoru bulunamadı. Groq Whisper, OpenAI Whisper veya Gemini bulut modunu seçebilir ya da .SRT dosyası içe aktarabilirsiniz.'
+        'Yerleşik Whisper motoru bulunamadı. Deepgram Nova-3, Groq Whisper, OpenAI Whisper veya Gemini bulut modunu seçebilir ya da .SRT dosyası içe aktarabilirsiniz.'
       );
     }
 
     const modelKey: 'base' | 'small' | 'turbo' =
       req.model === 'turbo' ? 'turbo' : req.model === 'small' ? 'small' : 'base';
     const safeModelPath = await ensureLocalWhisperModel(modelKey, onProgress);
+    const safeVadPath = whisperSupportsVad(whisperBin) ? await ensureSileroVadModel() : null;
 
     onProgress({ stage: 'extracting', percent: 55, message: 'Videodan konuşma sesi temizlenip ayrıştırılıyor...' });
     const wavPath = path.join(tmpDir, 'clip.wav');
@@ -2106,11 +2342,13 @@ export async function transcribeMediaClip(
       outBaseName: 'out',
       language: lang,
       noSpeechThold: 0.72,
+      vadModelPath: safeVadPath,
+      vadThreshold: 0.45,
       onPercent: (wp) => {
         onProgress({
           stage: 'transcribing',
           percent: Math.min(86, Math.round(64 + wp * 0.22)),
-          message: `Whisper AI konuşmayı çözümlüyor (%${wp})...`,
+          message: `Whisper AI${safeVadPath ? ' + Silero VAD' : ''} konuşmayı çözümlüyor (%${wp})...`,
         });
       },
     });

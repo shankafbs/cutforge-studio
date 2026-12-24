@@ -6,7 +6,7 @@ import { SUBTITLE_STYLE_PRESETS } from '../utils/presets';
 import { SpeechProgressEvent } from '../types/electron';
 import { createId } from '../utils/format';
 
-type CaptionEngineMode = 'whisper_base' | 'whisper_small' | 'whisper_turbo' | 'groq' | 'openai' | 'gemini';
+type CaptionEngineMode = 'whisper_base' | 'whisper_small' | 'whisper_turbo' | 'groq' | 'deepgram' | 'openai' | 'gemini';
 type CaptionScopeMode = 'videos_only' | 'audio_only' | 'all' | 'missing_only' | 'single';
 
 export function resolveClipFilePath(
@@ -475,6 +475,10 @@ export const AutoCaptionModal: React.FC = () => {
       setErrorText('Gemini bulut modu için aşağıya veya AI sekmesine Gemini API anahtarı girin.');
       return;
     }
+    if (activeEngine === 'deepgram' && !aiSettings.deepgramApiKey?.trim()) {
+      setErrorText('Deepgram Nova-3 için ücretsiz Deepgram API anahtarı girin (console.deepgram.com).');
+      return;
+    }
     if (activeEngine === 'groq' && !aiSettings.groqApiKey?.trim()) {
       setErrorText('Groq Whisper (ücretsiz ultra hızlı) için aşağıya Groq API anahtarı girin (console.groq.com).');
       return;
@@ -551,7 +555,9 @@ export const AutoCaptionModal: React.FC = () => {
     });
 
     const provider =
-      activeEngine === 'gemini'
+      activeEngine === 'deepgram'
+        ? 'deepgram'
+        : activeEngine === 'gemini'
         ? 'gemini'
         : activeEngine === 'groq'
         ? 'groq'
@@ -582,6 +588,7 @@ export const AutoCaptionModal: React.FC = () => {
           geminiApiKey: aiSettings.geminiApiKey,
           geminiModel: aiSettings.geminiModel,
           groqApiKey: aiSettings.groqApiKey,
+          deepgramApiKey: aiSettings.deepgramApiKey,
           openaiApiKey: aiSettings.openaiApiKey,
         });
 
@@ -651,6 +658,7 @@ export const AutoCaptionModal: React.FC = () => {
             geminiApiKey: aiSettings.geminiApiKey,
             geminiModel: aiSettings.geminiModel,
             groqApiKey: aiSettings.groqApiKey,
+            deepgramApiKey: aiSettings.deepgramApiKey,
             openaiApiKey: aiSettings.openaiApiKey,
           });
           lastEngineName = res.engine || lastEngineName;
@@ -1249,14 +1257,17 @@ export const AutoCaptionModal: React.FC = () => {
                 <option value="groq">
                   ⚡ Groq Whisper Large-v3-Turbo (~2–3 sn • Önerilen) {aiSettings.groqApiKey?.trim() ? '(✓ Hazır)' : '(Ücretsiz API)'}
                 </option>
+                <option value="deepgram">
+                  🚀 Deepgram Nova-3 (~1–2 sn • Türkçe Çok Güçlü / 429 Yok) {aiSettings.deepgramApiKey?.trim() ? '(✓ Hazır)' : '($200 Ücretsiz Kredi)'}
+                </option>
                 <option value="whisper_base">
-                  Whisper Base (~15 sn • Hızlı Çevrimdışı) {status?.baseModelDownloaded ? '(✓ Hazır)' : '(141 MB)'}
+                  Whisper Base + Silero VAD (~15 sn • Hızlı Çevrimdışı) {status?.baseModelDownloaded ? '(✓ Hazır)' : '(141 MB)'}
                 </option>
                 <option value="whisper_small">
-                  Whisper Small (~45 sn • Dengeli Çevrimdışı) {status?.smallModelDownloaded ? '(✓ Hazır)' : '(466 MB)'}
+                  Whisper Small + Silero VAD (~45 sn • Dengeli Çevrimdışı) {status?.smallModelDownloaded ? '(✓ Hazır)' : '(466 MB)'}
                 </option>
                 <option value="whisper_turbo">
-                  Whisper Large-v3-Turbo (Yavaş CPU • Yüksek Kalite) {status?.turboModelDownloaded ? '(✓ Hazır)' : '(547 MB)'}
+                  Whisper Large-v3-Turbo + Silero VAD (Yüksek Kalite) {status?.turboModelDownloaded ? '(✓ Hazır)' : '(547 MB)'}
                 </option>
                 <option value="openai">
                   OpenAI Whisper-1 (~3–5 sn • Bulut API) {aiSettings.openaiApiKey?.trim() ? '(✓ Hazır)' : '(API Gerekir)'}
@@ -1268,7 +1279,27 @@ export const AutoCaptionModal: React.FC = () => {
             </div>
           </div>
 
-          {/* Inline Cloud API Key Input when Groq / OpenAI / Gemini selected */}
+          {/* Inline Cloud API Key Input when Groq / Deepgram / OpenAI / Gemini selected */}
+          {engineMode === 'deepgram' && (
+            <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                <label style={{ fontSize: 10.5, color: '#bfeff4', fontWeight: 600 }}>
+                  Deepgram API Anahtarı (console.deepgram.com — Nova-3 Türkçe, toplu taramada hız limitine takılmaz)
+                </label>
+                {aiSettings.deepgramApiKey?.trim() && (
+                  <span style={{ fontSize: 10, color: '#34d399', fontWeight: 700 }}>✓ Yerel Kayıtlı</span>
+                )}
+              </div>
+              <input
+                type="password"
+                className="input-dark"
+                placeholder="Deepgram API anahtarınız..."
+                value={aiSettings.deepgramApiKey || ''}
+                disabled={running}
+                onChange={(e) => updateAISettings({ deepgramApiKey: e.target.value.trim() })}
+              />
+            </div>
+          )}
           {engineMode === 'groq' && (
             <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>

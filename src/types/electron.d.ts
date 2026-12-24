@@ -108,10 +108,11 @@ export interface CutForgeAPI {
     speed: number;
     language?: string;
     model?: 'base' | 'small' | 'turbo';
-    provider?: 'whisper' | 'gemini' | 'groq' | 'openai';
+    provider?: 'whisper' | 'gemini' | 'groq' | 'openai' | 'deepgram';
     geminiApiKey?: string;
     geminiModel?: string;
     groqApiKey?: string;
+    deepgramApiKey?: string;
     openaiApiKey?: string;
   }) => Promise<{ segments: TranscribedSegment[]; engine: string; audioPeakDb?: number; diagnostic?: string }>;
   transcribeTimeline?: (req: {
@@ -127,10 +128,11 @@ export interface CutForgeAPI {
     }>;
     language?: string;
     model?: 'base' | 'small' | 'turbo';
-    provider?: 'whisper' | 'gemini' | 'groq' | 'openai';
+    provider?: 'whisper' | 'gemini' | 'groq' | 'openai' | 'deepgram';
     geminiApiKey?: string;
     geminiModel?: string;
     groqApiKey?: string;
+    deepgramApiKey?: string;
     openaiApiKey?: string;
   }) => Promise<{ segments: TranscribedSegment[]; engine: string; audioPeakDb?: number; diagnostic?: string }>;
   cancelTranscribe?: () => Promise<boolean>;

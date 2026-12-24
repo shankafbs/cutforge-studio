@@ -309,6 +309,7 @@ export interface AISettings {
   geminiApiKey: string;
   geminiModel: string;
   groqApiKey?: string;
+  deepgramApiKey?: string;
   openaiApiKey?: string;
   ollamaUrl: string;
   ollamaModel: string;

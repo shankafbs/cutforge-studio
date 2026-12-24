@@ -118,5 +118,5 @@ jobs:
           } else {
             gh release create $tag $exe `
               --title "CutForge Studio $tag (Portable Free Pro)" `
-              --notes "CutForge Studio $tag — Toplu altyazı oluşturmada bazı videoların eksik kalma sorunu giderildi (Groq/OpenAI 429 hız limiti için otomatik üstel geri çekilmeli yeniden deneme + istekler arası 350ms boşluk + Pass 2 eşiklerinin tekli modla eşitlenmesi). Ayrıca mevcut altyazılara dokunmadan yalnızca eksik klipleri tarayıp ekleyen 'Eksikleri Tamamla' (Eksik Altyazıları Bul & Oluştur) butonu hem Zaman Çizelgesi üst barına hem Altyazı penceresine eklendi."
+              --notes "CutForge Studio $tag — GitHub araştırması sonucu 2 büyük altyazı motoru yükseltmesi eklendi: 1) Yerel çevrimdışı Whisper.cpp'ye yerleşik Silero VAD v6.2 (ggml-silero-v6.2.0.bin, 885 KB, MIT) entegre edildi — sessizlik/müzik blokları konuşma taramasından önce atlandığı için CPU'da 2–4 kat daha hızlı çalışır ve uydurma altyazıları önler. 2) Yüksek doğruluklu Türkçe destekli Deepgram Nova-3 bulut motoru eklendi (kelime bazlı zamanlama, otomatik noktalama, 429 hız limitine takılmadan hızlı toplu tarama)."
           }
