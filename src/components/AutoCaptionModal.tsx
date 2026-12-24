@@ -7,7 +7,7 @@ import { SpeechProgressEvent } from '../types/electron';
 import { createId } from '../utils/format';
 
 type CaptionEngineMode = 'whisper_base' | 'whisper_small' | 'whisper_turbo' | 'groq' | 'openai' | 'gemini';
-type CaptionScopeMode = 'videos_only' | 'audio_only' | 'all' | 'single';
+type CaptionScopeMode = 'videos_only' | 'audio_only' | 'all' | 'missing_only' | 'single';
 
 export function resolveClipFilePath(
   targetClip: TimelineClip | null,
@@ -79,6 +79,29 @@ export function collectBatchCaptionTargets(
     }
   }
   return out;
+}
+
+/**
+ * Finds audible, unmuted, enabled video/audio clips that currently have NO overlapping caption on the timeline.
+ * Used by the 1-click "Eksikleri Tamamla" / "Eksik Altyazıları Bul & Oluştur" flow.
+ */
+export function collectMissingCaptionTargets(
+  clips: TimelineClip[],
+  tracks: TimelineTrack[],
+  mediaAssets: MediaAsset[],
+  scope: 'all' | 'videos_only' | 'audio_only' = 'videos_only',
+  allowedTrackIds?: Set<string> | null
+): Array<{ clip: TimelineClip; filePath: string }> {
+  const captionClips = clips.filter((c) => c.type === 'caption' && !c.disabled);
+  const candidates = collectBatchCaptionTargets(clips, tracks, mediaAssets, scope, allowedTrackIds);
+  return candidates.filter(({ clip }) => {
+    const clipStart = clip.startTime;
+    const clipEnd = clip.startTime + clip.duration;
+    const hasOverlappingCaption = captionClips.some(
+      (cap) => cap.startTime < clipEnd - 0.1 && cap.startTime + cap.duration > clipStart + 0.1
+    );
+    return !hasOverlappingCaption;
+  });
 }
 
 function parseClientSubtitleFile(raw: string): { start: number; end: number; text: string }[] {
@@ -170,6 +193,9 @@ export const AutoCaptionModal: React.FC = () => {
   const videoBatchTargets = collectBatchCaptionTargets(clips, tracks, mediaAssets, 'videos_only');
   const audioBatchTargets = collectBatchCaptionTargets(clips, tracks, mediaAssets, 'audio_only');
   const allBatchTargets = collectBatchCaptionTargets(clips, tracks, mediaAssets, 'all');
+  const missingScopeBase: 'videos_only' | 'audio_only' | 'all' =
+    videoBatchTargets.length > 0 ? 'videos_only' : audioBatchTargets.length > 0 ? 'audio_only' : 'all';
+  const missingBatchTargets = collectMissingCaptionTargets(clips, tracks, mediaAssets, missingScopeBase);
 
   // Audible tracks available for fine-grained track inclusion (e.g. include Video + Dialogue Audio, exclude BGM Track 2!)
   const audibleTracks = tracks
@@ -184,9 +210,12 @@ export const AutoCaptionModal: React.FC = () => {
   const activeBatchTargets =
     scopeMode === 'single'
       ? []
+      : scopeMode === 'missing_only'
+      ? collectMissingCaptionTargets(clips, tracks, mediaAssets, missingScopeBase, customTrackSet)
       : collectBatchCaptionTargets(clips, tracks, mediaAssets, scopeMode, customTrackSet);
 
-  const isGlobalOpen = captionModalClipId === '__ALL_TIMELINE__';
+  const isGlobalOpen =
+    captionModalClipId === '__ALL_TIMELINE__' || captionModalClipId === '__MISSING_CAPTIONS__';
   const fallbackClip = audioCapableClips[0] || null;
   const effectiveClipId =
     selectedSourceClipId || (!isGlobalOpen ? captionModalClipId : null) || fallbackClip?.id || null;
@@ -215,8 +244,19 @@ export const AutoCaptionModal: React.FC = () => {
     const smartDefaultScope: CaptionScopeMode =
       videosNow.length > 0 ? 'videos_only' : audiosNow.length > 0 ? 'audio_only' : allNow.length > 0 ? 'all' : 'single';
 
-    if (captionModalClipId === '__ALL_TIMELINE__') {
+    if (captionModalClipId === '__MISSING_CAPTIONS__') {
+      setScopeMode('missing_only');
+      setReplaceOldCaptions(false);
+      const missBase: 'videos_only' | 'audio_only' | 'all' =
+        videosNow.length > 0 ? 'videos_only' : audiosNow.length > 0 ? 'audio_only' : 'all';
+      const missingNow = collectMissingCaptionTargets(stNow.clips, stNow.tracks, stNow.mediaAssets, missBase);
+      const firstMedia = stNow.clips
+        .filter((c) => c.type === 'video' || c.type === 'audio')
+        .sort((a, b) => a.startTime - b.startTime)[0];
+      setSelectedSourceClipId(missingNow[0]?.clip.id || videosNow[0]?.clip.id || audiosNow[0]?.clip.id || firstMedia?.id || null);
+    } else if (captionModalClipId === '__ALL_TIMELINE__') {
       setScopeMode(smartDefaultScope);
+      setReplaceOldCaptions(true);
       const firstMedia = stNow.clips
         .filter((c) => c.type === 'video' || c.type === 'audio')
         .sort((a, b) => a.startTime - b.startTime)[0];
@@ -306,7 +346,12 @@ export const AutoCaptionModal: React.FC = () => {
     }
   };
 
-  const applySegmentsToTimeline = (segments: { start: number; end: number; text: string }[], label: string) => {
+  const applySegmentsToTimeline = (
+    segments: { start: number; end: number; text: string }[],
+    label: string,
+    forceAppend = false
+  ) => {
+    const shouldReplace = !forceAppend && scopeMode !== 'missing_only' && replaceOldCaptions;
     addCaptionsBatch(
       segments,
       {
@@ -317,7 +362,7 @@ export const AutoCaptionModal: React.FC = () => {
       {
         opacity: customOpacity / 100,
         yPercent: preset.yPercent,
-        replaceExisting: replaceOldCaptions,
+        replaceExisting: shouldReplace,
       }
     );
     const stNow = useEditorStore.getState();
@@ -441,10 +486,22 @@ export const AutoCaptionModal: React.FC = () => {
 
     // Build chronological queue of clips to transcribe
     let queue: Array<{ clip: TimelineClip; filePath: string }> = [];
-    if (activeScope === 'all' || activeScope === 'videos_only' || activeScope === 'audio_only') {
+    if (
+      activeScope === 'all' ||
+      activeScope === 'videos_only' ||
+      activeScope === 'audio_only' ||
+      activeScope === 'missing_only'
+    ) {
       const trackFilter = !overrideScope && selectedTrackIds && selectedTrackIds.length > 0 ? new Set(selectedTrackIds) : null;
-      queue = collectBatchCaptionTargets(clips, tracks, mediaAssets, activeScope, trackFilter);
+      queue =
+        activeScope === 'missing_only'
+          ? collectMissingCaptionTargets(clips, tracks, mediaAssets, missingScopeBase, trackFilter)
+          : collectBatchCaptionTargets(clips, tracks, mediaAssets, activeScope, trackFilter);
       if (queue.length === 0) {
+        if (activeScope === 'missing_only') {
+          setErrorText('Harika! Zaman çizelgesindeki tüm sesli kliplerde zaten altyazı mevcut, eksik klip bulunamadı.');
+          return;
+        }
         if (clip && (overrideFilePath || resolvedFilePath)) {
           queue = [{ clip, filePath: (overrideFilePath || resolvedFilePath)! }];
         } else {
@@ -751,6 +808,8 @@ export const AutoCaptionModal: React.FC = () => {
                   ? clip
                     ? `Tek Klip: ${clip.name} • ${clip.duration.toFixed(1)} sn`
                     : 'Tek klip taranacak'
+                  : scopeMode === 'missing_only'
+                  ? `Eksikleri Tamamla • Altyazısı olmayan ${activeBatchTargets.length} klip taranacak (mevcutlar korunur)`
                   : customTrackSet
                   ? `Özel Katman Seçimi • ${activeBatchTargets.length} klip tek geçişte taranacak`
                   : scopeMode === 'videos_only'
@@ -934,9 +993,16 @@ export const AutoCaptionModal: React.FC = () => {
                     label: '🎯 Tek Klip',
                     hint: 'Yalnızca seçili klibi tara',
                   },
+                  {
+                    id: 'missing_only' as const,
+                    label: `🧩 Eksik Altyazıları Bul & Oluştur (${missingBatchTargets.length})`,
+                    hint: 'Mevcut altyazılara dokunmadan yalnızca boş kalan klipleri tarar',
+                    fullRow: true,
+                  },
                 ]
               ).map((sc) => {
                 const active = scopeMode === sc.id;
+                const isMissing = sc.id === 'missing_only';
                 return (
                   <button
                     key={sc.id}
@@ -944,21 +1010,45 @@ export const AutoCaptionModal: React.FC = () => {
                     disabled={running}
                     onClick={() => {
                       setScopeMode(sc.id);
+                      if (sc.id === 'missing_only') {
+                        setReplaceOldCaptions(false);
+                      }
                       setSelectedTrackIds(null);
                       setErrorText(null);
                     }}
                     style={{
+                      gridColumn: 'fullRow' in sc && sc.fullRow ? '1 / -1' : undefined,
                       padding: '7px 9px',
                       borderRadius: 8,
-                      border: active ? '1.5px solid var(--accent)' : '1px solid var(--border-strong)',
-                      background: active ? 'var(--accent-soft)' : 'var(--bg-panel-elevated)',
-                      color: active ? '#e9feff' : 'var(--text-secondary)',
+                      border: active
+                        ? isMissing
+                          ? '1.5px solid #10b981'
+                          : '1.5px solid var(--accent)'
+                        : isMissing && missingBatchTargets.length > 0 && existingCaptionCount > 0
+                        ? '1px solid rgba(16, 185, 129, 0.5)'
+                        : '1px solid var(--border-strong)',
+                      background: active
+                        ? isMissing
+                          ? 'rgba(16, 185, 129, 0.16)'
+                          : 'var(--accent-soft)'
+                        : isMissing && missingBatchTargets.length > 0 && existingCaptionCount > 0
+                        ? 'rgba(16, 185, 129, 0.07)'
+                        : 'var(--bg-panel-elevated)',
+                      color: active ? (isMissing ? '#d1fae5' : '#e9feff') : 'var(--text-secondary)',
                       textAlign: 'left',
                       cursor: 'pointer',
                     }}
                   >
                     <div style={{ fontSize: 11, fontWeight: 700 }}>{sc.label}</div>
-                    <div style={{ fontSize: 9.5, color: active ? '#8ae9f2' : '#6f7889', marginTop: 1 }}>{sc.hint}</div>
+                    <div
+                      style={{
+                        fontSize: 9.5,
+                        color: active ? (isMissing ? '#6ee7b7' : '#8ae9f2') : '#6f7889',
+                        marginTop: 1,
+                      }}
+                    >
+                      {sc.hint}
+                    </div>
                   </button>
                 );
               })}
@@ -989,6 +1079,12 @@ export const AutoCaptionModal: React.FC = () => {
                       ? track.type === 'video'
                       : scopeMode === 'audio_only'
                       ? track.type === 'audio'
+                      : scopeMode === 'missing_only'
+                      ? missingScopeBase === 'videos_only'
+                        ? track.type === 'video'
+                        : missingScopeBase === 'audio_only'
+                        ? track.type === 'audio'
+                        : true
                       : true;
                     return (
                       <button
@@ -1028,21 +1124,24 @@ export const AutoCaptionModal: React.FC = () => {
                 gap: 7,
                 marginTop: 7,
                 fontSize: 11,
-                color: 'var(--text-secondary)',
-                cursor: 'pointer',
+                color: scopeMode === 'missing_only' ? '#6ee7b7' : 'var(--text-secondary)',
+                cursor: scopeMode === 'missing_only' ? 'default' : 'pointer',
                 userSelect: 'none',
               }}
             >
               <input
                 type="checkbox"
-                checked={replaceOldCaptions}
-                disabled={running}
+                checked={scopeMode === 'missing_only' ? false : replaceOldCaptions}
+                disabled={running || scopeMode === 'missing_only'}
                 onChange={(e) => setReplaceOldCaptions(e.target.checked)}
                 style={{ accentColor: 'var(--accent)' }}
               />
               <span>
-                Önceki otomatik altyazıları temizle (üst üste binmeyi önler)
-                {existingCaptionCount > 0 ? ` — mevcut ${existingCaptionCount} altyazı` : ''}
+                {scopeMode === 'missing_only'
+                  ? `Mevcut ${existingCaptionCount} altyazı korunur — yalnızca eksik kliplerin altyazıları eklenir`
+                  : `Önceki otomatik altyazıları temizle (üst üste binmeyi önler)${
+                      existingCaptionCount > 0 ? ` — mevcut ${existingCaptionCount} altyazı` : ''
+                    }`}
               </span>
             </label>
           </div>

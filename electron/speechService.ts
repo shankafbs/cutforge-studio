@@ -1160,6 +1160,26 @@ function runWhisperCli(opts: {
   });
 }
 
+function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new Error('Altyazı oluşturma iptal edildi.'));
+      return;
+    }
+    const timer = setTimeout(() => {
+      cleanup();
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      cleanup();
+      reject(new Error('Altyazı oluşturma iptal edildi.'));
+    };
+    const cleanup = () => signal?.removeEventListener('abort', onAbort);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
 async function transcribeWithOpenAICompatible(opts: {
   endpoint: string;
   apiKey: string;
@@ -1194,15 +1214,36 @@ async function transcribeWithOpenAICompatible(opts: {
     });
   };
 
-  let res = await sendReq(true);
-  if (!res.ok && (res.status === 400 || res.status === 422)) {
-    // Some OpenAI-compatible endpoints don't support timestamp_granularities[]; retry cleanly without it
-    res = await sendReq(false);
+  let res: Response | null = null;
+  let lastStatus = 0;
+  let lastBody = '';
+  const maxAttempts = 4;
+
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    res = await sendReq(true);
+    if (!res.ok && (res.status === 400 || res.status === 422)) {
+      // Some OpenAI-compatible endpoints don't support timestamp_granularities[]; retry cleanly without it
+      res = await sendReq(false);
+    }
+
+    if (res.ok) break;
+
+    lastStatus = res.status;
+    lastBody = await res.text().catch(() => '');
+
+    const retryable = res.status === 429 || (res.status >= 500 && res.status <= 504);
+    if (!retryable || attempt === maxAttempts - 1) {
+      throw new Error(`${opts.providerLabel} altyazı hatası (${lastStatus}): ${lastBody.slice(0, 220)}`);
+    }
+
+    const retryAfterHeader = Number(res.headers.get('retry-after') || '0');
+    const baseDelayMs = retryAfterHeader > 0 ? retryAfterHeader * 1000 : 1500 * Math.pow(2, attempt);
+    const waitMs = Math.min(12000, Math.max(800, baseDelayMs));
+    await sleepWithAbort(waitMs, activeSpeechAbort?.signal);
   }
 
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`${opts.providerLabel} altyazı hatası (${res.status}): ${errText.slice(0, 220)}`);
+  if (!res || !res.ok) {
+    throw new Error(`${opts.providerLabel} altyazı hatası (${lastStatus}): ${lastBody.slice(0, 220)}`);
   }
 
   const data = (await res.json()) as any;
@@ -1683,9 +1724,9 @@ export async function transcribeTimelineClips(
         wavFileName,
         outBaseName,
         language: lang,
-        noSpeechThold: boostPass ? 0.88 : 0.72,
-        logprobThold: boostPass ? -1.8 : undefined,
-        entropyThold: boostPass ? 2.8 : undefined,
+        noSpeechThold: boostPass ? 0.90 : 0.72,
+        logprobThold: boostPass ? -2.0 : undefined,
+        entropyThold: boostPass ? 3.0 : undefined,
         onPercent: () => {
           // overall progress is tracked per clip/chunk so bar moves smoothly forward
         },
@@ -1700,6 +1741,10 @@ export async function transcribeTimelineClips(
 
     for (let j = 0; j < jobs.length; j++) {
       checkSpeechCanceled();
+      if (isCloud && j > 0) {
+        // Polite pacing between sequential cloud chunk calls to avoid triggering Groq/OpenAI 429 rate limits
+        await sleepWithAbort(350, activeSpeechAbort?.signal);
+      }
       const job = jobs[j];
       const clipLabel = job.clip.name || `Klip ${job.clipIdx + 1}`;
       const basePct = isCloud ? 8 : 50;
@@ -1750,6 +1795,9 @@ export async function transcribeTimelineClips(
         const boostName = `chunk_${j}_b.wav`;
         const boostPath = path.join(tmpDir, boostName);
         try {
+          if (isCloud) {
+            await sleepWithAbort(350, activeSpeechAbort?.signal);
+          }
           await extractTrimmedAudio(job.clip.filePath, job.chunkSrcStart, job.chunkSrcDur, boostPath, 'wav16k', {
             boost: true,
             audioStreamCount: job.clip.audioStreamCount,
@@ -1765,6 +1813,7 @@ export async function transcribeTimelineClips(
           if (/API|401|403|anahtar|iptal/i.test(msg)) {
             throw ex;
           }
+          lastError = msg;
         }
       }
 
@@ -1781,6 +1830,9 @@ export async function transcribeTimelineClips(
         });
         for (let gi = 0; gi < uncoveredGaps.length; gi++) {
           checkSpeechCanceled();
+          if (isCloud) {
+            await sleepWithAbort(350, activeSpeechAbort?.signal);
+          }
           const gap = uncoveredGaps[gi];
           const ctxStart = Math.max(0, gap.start - 0.8);
           const ctxEnd = Math.min(job.chunkSrcDur, gap.end + 0.8);
@@ -1817,6 +1869,7 @@ export async function transcribeTimelineClips(
             if (/API|401|403|anahtar|iptal/i.test(msg)) {
               throw ex;
             }
+            lastError = msg;
           }
         }
         verified = sanitizeAndDeoverlapSegments(verified, 42);
@@ -1857,9 +1910,12 @@ export async function transcribeTimelineClips(
       };
     }
 
+    const rateLimitHit = lastError && /429|rate|limit/i.test(lastError);
     const partialDiag =
       missingClipNames.length > 0
-        ? `Altyazı bulunamayan/sessiz klip (${missingClipNames.length}): ${missingClipNames.slice(0, 4).join(', ')}${missingClipNames.length > 4 ? '…' : ''}`
+        ? rateLimitHit
+          ? `API hız limiti (429) nedeniyle bazı klipler atlandı (${missingClipNames.length}): ${missingClipNames.slice(0, 4).join(', ')}${missingClipNames.length > 4 ? '…' : ''}. "Eksikleri Tamamla" butonuyla kalanları oluşturabilirsiniz.`
+          : `Altyazı bulunamayan/sessiz klip (${missingClipNames.length}): ${missingClipNames.slice(0, 4).join(', ')}${missingClipNames.length > 4 ? '…' : ''}`
         : undefined;
 
     onProgress({

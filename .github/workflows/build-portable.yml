@@ -118,5 +118,5 @@ jobs:
           } else {
             gh release create $tag $exe `
               --title "CutForge Studio $tag (Portable Free Pro)" `
-              --notes "CutForge Studio $tag — Eksik altyazı sorununa yol açan 5 kök hata düzeltildi! Pass 2 ses güçlendirme doğrulaması artık ham dosya yerine güçlendirilmiş WAV üzerinde yapılıyor, dynaudnorm sonrası clipping yapan volume=1.6 kaldırılıp temiz alimiter eklendi, hibrit milisaniye hassasiyetli -ss kesme ile klip başındaki ilk heceler korunuyor, kısa Türkçe replik/ünlemlerin (Dur/Koş/Gel) güven eşiği dengelendi, kısık klip tarama eşiği -60 dB'e çekildi ve altyazı bulunamayan/sessiz klipler bildirimde listeleniyor."
+              --notes "CutForge Studio $tag — Toplu altyazı oluşturmada bazı videoların eksik kalma sorunu giderildi (Groq/OpenAI 429 hız limiti için otomatik üstel geri çekilmeli yeniden deneme + istekler arası 350ms boşluk + Pass 2 eşiklerinin tekli modla eşitlenmesi). Ayrıca mevcut altyazılara dokunmadan yalnızca eksik klipleri tarayıp ekleyen 'Eksikleri Tamamla' (Eksik Altyazıları Bul & Oluştur) butonu hem Zaman Çizelgesi üst barına hem Altyazı penceresine eklendi."
           }

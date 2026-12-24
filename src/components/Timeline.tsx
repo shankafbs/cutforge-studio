@@ -39,6 +39,7 @@ import { EFFECT_PRESETS, FILTER_PRESETS, TRANSITION_PRESETS } from '../utils/pre
 import { SFX_LIBRARY, synthesizeSfxWav } from '../utils/sfxEngine';
 import { MediaAsset, TimelineClip } from '../types/editor';
 import { ContextMenuState, TimelineContextMenu } from './TimelineContextMenu';
+import { collectMissingCaptionTargets } from './AutoCaptionModal';
 
 const TRACK_HEADER_W = 188;
 const RULER_H = 28;
@@ -1338,6 +1339,44 @@ export const Timeline: React.FC = () => {
           >
             <Captions size={11} color="#ffd60a" /> Altyazı (AI)
           </button>
+          {(() => {
+            const hasCaptions = clips.some((c) => c.type === 'caption');
+            if (!hasCaptions) return null;
+            const hasUnmutedVideo = clips.some(
+              (c) => c.type === 'video' && !c.disabled && !c.audio?.muted
+            );
+            const missingScope = hasUnmutedVideo ? 'videos_only' : 'audio_only';
+            const missingTargets = collectMissingCaptionTargets(
+              clips,
+              tracks,
+              mediaAssets,
+              missingScope
+            );
+            if (missingTargets.length === 0) return null;
+            return (
+              <button
+                className="btn-secondary"
+                title={`Mevcut altyazılara dokunmadan eksik ${missingTargets.length} klibi tara ve altyazı ekle (Ctrl+Z ile geri alınabilir)`}
+                style={{
+                  padding: '3px 8px',
+                  fontSize: 10,
+                  borderColor: 'rgba(16, 185, 129, 0.5)',
+                  color: '#6ee7b7',
+                  background: 'rgba(16, 185, 129, 0.12)',
+                }}
+                onClick={() => {
+                  const st = useEditorStore.getState();
+                  if (st.bgCaption.status === 'running') {
+                    st.restoreCaptionModal();
+                    return;
+                  }
+                  st.setCaptionModalClipId('__MISSING_CAPTIONS__');
+                }}
+              >
+                <Sparkles size={10} color="#34d399" /> Eksikleri Tamamla ({missingTargets.length})
+              </button>
+            );
+          })()}
           {clips.some((c) => c.type === 'caption') && (
             <button
               className="btn-secondary"
