@@ -152,6 +152,7 @@ interface EditorState {
   updateMediaAssetThumbnails: (assetId: string, thumbnails: string[]) => void;
   updateMediaAssetUrl: (assetId: string, url: string) => void;
   removeMediaAsset: (assetId: string) => void;
+  removeMediaAssets: (assetIds: string[]) => void;
 
   // Tracks
   addTrack: (type: TimelineTrack['type']) => string;
@@ -162,6 +163,11 @@ interface EditorState {
 
   // Clips — Basic
   addAssetToTimeline: (asset: MediaAsset, startTime?: number, trackId?: string) => void;
+  addAssetsToTimeline: (
+    assets: MediaAsset[],
+    placement?: 'playhead' | 'start' | 'end',
+    trackId?: string
+  ) => void;
   addTextClip: (
     textPartial?: Partial<TextSettings>,
     startTime?: number,
@@ -728,6 +734,31 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       };
     }),
 
+  removeMediaAssets: (assetIds) => {
+    const idSet = new Set(assetIds.filter(Boolean));
+    if (idSet.size === 0) return;
+    set((state) => {
+      const removedPaths = new Map<string, string>();
+      for (const a of state.mediaAssets) {
+        if (idSet.has(a.id) && a.filePath) {
+          removedPaths.set(a.id, a.filePath);
+        }
+      }
+      const nextClips =
+        removedPaths.size > 0
+          ? state.clips.map((c) =>
+              c.assetId && removedPaths.has(c.assetId) && !c.sourceFilePath
+                ? { ...c, sourceFilePath: removedPaths.get(c.assetId) }
+                : c
+            )
+          : state.clips;
+      return {
+        mediaAssets: state.mediaAssets.filter((a) => !idSet.has(a.id)),
+        clips: nextClips,
+      };
+    });
+  },
+
   addTrack: (type) => {
     get().pushHistory();
     const id = createId(`track_${type}`);
@@ -798,6 +829,12 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     })),
 
   addAssetToTimeline: (asset, startTime, trackId) => {
+    // When no explicit drop timestamp is passed (double-click or '+' button), insert at the playhead!
+    if (startTime === undefined) {
+      get().addAssetsToTimeline([asset], 'playhead', trackId);
+      return;
+    }
+
     const state = get();
     state.pushHistory();
     const targetTrackType: TimelineTrack['type'] = asset.type === 'audio' ? 'audio' : 'video';
@@ -844,17 +881,12 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       }
     }
 
-    const trackClips = get().clips.filter((c) => c.trackId === targetTrack!.id);
-    const defaultStart =
-      startTime !== undefined
-        ? Math.max(0, startTime)
-        : trackClips.reduce((max, c) => Math.max(max, c.startTime + c.duration), 0);
+    const defaultStart = Math.max(0, startTime);
 
     // CapCut-style multi-layer audio: if an audio file/SFX is dropped onto an occupied timestamp,
     // automatically find the next free lower audio track or create a new audio track so overlapping sounds stay organized!
     if (
       asset.type === 'audio' &&
-      startTime !== undefined &&
       trackId !== '__NEW_AUDIO_TRACK__' &&
       hasOverlapOnTrack(get().clips, targetTrack.id, defaultStart, duration)
     ) {
@@ -902,6 +934,228 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
     if (createdNewAudioTrackName) {
       get().notify(`${createdNewAudioTrackName} otomatik oluşturuldu!`, 'success');
+    }
+  },
+
+  addAssetsToTimeline: (assets, placement = 'playhead', trackId) => {
+    if (!assets || assets.length === 0) return;
+    const state = get();
+    state.pushHistory();
+
+    const createTrackWithoutHistory = (type: TimelineTrack['type']): TimelineTrack => {
+      const id = createId(`track_${type}`);
+      const labels: Record<TimelineTrack['type'], string> = {
+        video: 'Video Katmanı',
+        audio: 'Ses Katmanı',
+        text: 'Metin Katmanı',
+        effect: 'Efekt Katmanı',
+      };
+      const curTracks = get().tracks;
+      const count = curTracks.filter((t) => t.type === type).length + 1;
+      const newTrack: TimelineTrack = {
+        id,
+        name: `${labels[type]} ${count}`,
+        type,
+        muted: false,
+        hidden: false,
+        locked: false,
+        height: type === 'video' ? 66 : type === 'audio' ? 52 : 44,
+      };
+      set((s) => ({
+        tracks: type === 'audio' ? [...s.tracks, newTrack] : [newTrack, ...s.tracks],
+      }));
+      return newTrack;
+    };
+
+    const resolveTargetTrack = (asset: MediaAsset): TimelineTrack => {
+      const targetTrackType: TimelineTrack['type'] = asset.type === 'audio' ? 'audio' : 'video';
+      if (asset.type === 'audio' && trackId === '__NEW_AUDIO_TRACK__') {
+        return createTrackWithoutHistory('audio');
+      }
+      const preferred = trackId
+        ? get().tracks.find((t) => t.id === trackId && !t.locked)
+        : get().tracks.find(
+            (t) => t.id === (targetTrackType === 'audio' ? 'track_audio_1' : 'track_video_1') && !t.locked
+          ) || get().tracks.find((t) => t.type === targetTrackType && !t.locked);
+      return preferred || createTrackWithoutHistory(targetTrackType);
+    };
+
+    // Group assets by their target track so we can ripple-insert each batch cleanly
+    const byTrack = new Map<string, { track: TimelineTrack; items: MediaAsset[] }>();
+    for (const asset of assets) {
+      const tr = resolveTargetTrack(asset);
+      const entry = byTrack.get(tr.id);
+      if (entry) {
+        entry.items.push(asset);
+      } else {
+        byTrack.set(tr.id, { track: tr, items: [asset] });
+      }
+    }
+
+    let workingClips = [...get().clips];
+    const createdIds: string[] = [];
+    let lastInsertedType: MediaAsset['type'] = assets[assets.length - 1].type;
+    let firstInsertTime = Math.max(0, state.currentTime);
+    const createdAudioTrackNames: string[] = [];
+
+    for (const { track, items } of byTrack.values()) {
+      const isAudioTrack = track.type === 'audio';
+      const totalDur = items.reduce(
+        (sum, a) => sum + (a.type === 'image' ? 5 : Math.max(0.5, a.duration || 5)),
+        0
+      );
+
+      if (isAudioTrack) {
+        const trackClips = workingClips.filter((c) => c.trackId === track.id);
+        let anchor =
+          placement === 'start'
+            ? 0
+            : placement === 'end'
+            ? trackClips.reduce((max, c) => Math.max(max, c.startTime + c.duration), 0)
+            : Math.max(0, state.currentTime);
+
+        let activeTrack = track;
+        if (placement === 'playhead' && hasOverlapOnTrack(workingClips, activeTrack.id, anchor, totalDur)) {
+          const allAudioTracks = get().tracks.filter((t) => t.type === 'audio' && !t.locked);
+          const startIdx = Math.max(0, allAudioTracks.findIndex((t) => t.id === activeTrack.id));
+          let freeTrack: TimelineTrack | undefined;
+          for (let i = startIdx + 1; i < allAudioTracks.length; i++) {
+            if (!hasOverlapOnTrack(workingClips, allAudioTracks[i].id, anchor, totalDur)) {
+              freeTrack = allAudioTracks[i];
+              break;
+            }
+          }
+          if (!freeTrack) {
+            freeTrack = createTrackWithoutHistory('audio');
+            createdAudioTrackNames.push(freeTrack.name);
+          }
+          activeTrack = freeTrack;
+        } else if (placement === 'start') {
+          workingClips = workingClips.map((c) =>
+            c.trackId === activeTrack.id
+              ? { ...c, startTime: Number((c.startTime + totalDur).toFixed(4)) }
+              : c
+          );
+        }
+
+        let cursor = anchor;
+        for (const a of items) {
+          const dur = a.type === 'image' ? 5 : Math.max(0.5, a.duration || 5);
+          const clip = createBaseClip({
+            id: createId('clip'),
+            trackId: activeTrack.id,
+            assetId: a.id,
+            sourceFilePath: a.filePath,
+            type: a.type,
+            name: a.name,
+            startTime: Number(cursor.toFixed(4)),
+            duration: dur,
+            sourceStart: 0,
+            sourceDuration: dur,
+          });
+          workingClips.push(clip);
+          createdIds.push(clip.id);
+          cursor += dur;
+        }
+        workingClips = resolveTrackNoOverlap(workingClips, activeTrack.id, new Set(createdIds));
+        firstInsertTime = anchor;
+      } else {
+        // Video / image track: exact insert at playhead (splitting an occupied clip if needed), start (0s), or end!
+        const trackClips = workingClips.filter((c) => c.trackId === track.id);
+        const anchor =
+          placement === 'start'
+            ? 0
+            : placement === 'end'
+            ? trackClips.reduce((max, c) => Math.max(max, c.startTime + c.duration), 0)
+            : Math.max(0, state.currentTime);
+
+        if (placement === 'start') {
+          workingClips = workingClips.map((c) =>
+            c.trackId === track.id
+              ? { ...c, startTime: Number((c.startTime + totalDur).toFixed(4)) }
+              : c
+          );
+        } else if (placement === 'playhead') {
+          const splitApplied: TimelineClip[] = [];
+          for (const c of workingClips) {
+            if (c.trackId !== track.id) {
+              splitApplied.push(c);
+              continue;
+            }
+            const cEnd = c.startTime + c.duration;
+            // Playhead is strictly inside this clip -> split into left & shifted right halves!
+            if (anchor > c.startTime + 0.05 && anchor < cEnd - 0.05) {
+              const leftDur = Number((anchor - c.startTime).toFixed(4));
+              const rightDur = Number((c.duration - leftDur).toFixed(4));
+              const leftSourceDur = leftDur * c.speed;
+              const rightSourceStart = Number((c.sourceStart + leftSourceDur).toFixed(4));
+              const leftClip: TimelineClip = {
+                ...c,
+                duration: leftDur,
+                sourceDuration: leftSourceDur,
+                keyframes: (c.keyframes || []).filter((k) => k.time <= leftDur + 0.01),
+              };
+              const rightClip: TimelineClip = {
+                ...c,
+                id: createId('clip'),
+                startTime: Number((anchor + totalDur).toFixed(4)),
+                duration: rightDur,
+                sourceStart: rightSourceStart,
+                sourceDuration: rightDur * c.speed,
+                keyframes: (c.keyframes || [])
+                  .filter((k) => k.time >= leftDur - 0.01)
+                  .map((k) => ({ ...k, id: createId('kf'), time: Number((k.time - leftDur).toFixed(4)) })),
+              };
+              splitApplied.push(leftClip, rightClip);
+            } else if (c.startTime >= anchor - 0.05) {
+              // Clip starts at or after playhead -> shift right to make room without overlap
+              splitApplied.push({
+                ...c,
+                startTime: Number((c.startTime + totalDur).toFixed(4)),
+              });
+            } else {
+              splitApplied.push(c);
+            }
+          }
+          workingClips = splitApplied;
+        }
+
+        let cursor = anchor;
+        const newClipIds = new Set<string>();
+        for (const a of items) {
+          const dur = a.type === 'image' ? 5 : Math.max(0.5, a.duration || 5);
+          const clip = createBaseClip({
+            id: createId('clip'),
+            trackId: track.id,
+            assetId: a.id,
+            sourceFilePath: a.filePath,
+            type: a.type,
+            name: a.name,
+            startTime: Number(cursor.toFixed(4)),
+            duration: dur,
+            sourceStart: 0,
+            sourceDuration: dur,
+          });
+          workingClips.push(clip);
+          createdIds.push(clip.id);
+          newClipIds.add(clip.id);
+          cursor += dur;
+        }
+        workingClips = resolveTrackNoOverlap(workingClips, track.id, newClipIds);
+        firstInsertTime = anchor;
+      }
+    }
+
+    set(() => ({
+      clips: workingClips,
+      selectedClipId: createdIds[0] || null,
+      selectedClipIds: createdIds,
+      currentTime: firstInsertTime,
+      inspectorTab: lastInsertedType === 'audio' ? 'audio' : 'video',
+    }));
+
+    if (createdAudioTrackNames.length > 0) {
+      get().notify(`${createdAudioTrackNames[0]} otomatik oluşturuldu!`, 'success');
     }
   },
 

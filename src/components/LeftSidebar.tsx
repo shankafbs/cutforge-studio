@@ -1,5 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
+  CheckSquare,
   Download,
   Film,
   Image as ImageIcon,
@@ -9,14 +11,18 @@ import {
   Plus,
   Search,
   Shuffle,
+  SkipBack,
+  SkipForward,
   SlidersHorizontal,
   Smile,
   Sparkles,
+  Square,
   Trash2,
   Type,
   Upload,
   Volume2,
   Wand2,
+  X,
 } from 'lucide-react';
 import { useEditorStore } from '../store/editorStore';
 import { LeftTab, MediaAsset } from '../types/editor';
@@ -30,6 +36,7 @@ import {
 } from '../utils/presets';
 import { SFX_CATEGORIES, SFX_LIBRARY, SfxCategory, SfxPreset, synthesizeSfxWav } from '../utils/sfxEngine';
 import { createId, formatFileSize, formatShortTime } from '../utils/format';
+import { findDuplicateMediaMap } from '../utils/mediaLibrary';
 import { AIPanel } from './AIPanel';
 
 const NAV_ITEMS: { id: LeftTab; label: string; icon: React.FC<{ size?: number }> }[] = [
@@ -50,7 +57,9 @@ export const LeftSidebar: React.FC = () => {
   const mediaAssets = useEditorStore((s) => s.mediaAssets);
   const addMediaAssets = useEditorStore((s) => s.addMediaAssets);
   const removeMediaAsset = useEditorStore((s) => s.removeMediaAsset);
+  const removeMediaAssets = useEditorStore((s) => s.removeMediaAssets);
   const addAssetToTimeline = useEditorStore((s) => s.addAssetToTimeline);
+  const addAssetsToTimeline = useEditorStore((s) => s.addAssetsToTimeline);
   const addTextClip = useEditorStore((s) => s.addTextClip);
   const addStickerClip = useEditorStore((s) => s.addStickerClip);
   const applyTransitionToAllClips = useEditorStore((s) => s.applyTransitionToAllClips);
@@ -66,9 +75,43 @@ export const LeftSidebar: React.FC = () => {
 
   const selectedClip = clips.find((c) => c.id === selectedClipId) || null;
 
-  // Media Library category filter & search state
+  // Media Library category filter, search, multi-select & context menu state
   const [mediaFilter, setMediaFilter] = useState<'all' | 'video' | 'audio' | 'image'>('all');
   const [mediaSearch, setMediaSearch] = useState('');
+  const [selectedMediaIds, setSelectedMediaIds] = useState<string[]>([]);
+  const [lastClickedMediaId, setLastClickedMediaId] = useState<string | null>(null);
+  const [mediaContextMenu, setMediaContextMenu] = useState<{
+    x: number;
+    y: number;
+    asset: MediaAsset;
+  } | null>(null);
+
+  const duplicateMap = useMemo(() => findDuplicateMediaMap(mediaAssets), [mediaAssets]);
+  const selectedMediaSet = useMemo(() => new Set(selectedMediaIds), [selectedMediaIds]);
+
+  // Prune stale selections when assets are removed
+  useEffect(() => {
+    const validIds = new Set(mediaAssets.map((a) => a.id));
+    setSelectedMediaIds((prev) => {
+      const next = prev.filter((id) => validIds.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [mediaAssets]);
+
+  // Dismiss media context menu on outside click or Escape
+  useEffect(() => {
+    if (!mediaContextMenu) return;
+    const onClose = () => setMediaContextMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMediaContextMenu(null);
+    };
+    window.addEventListener('click', onClose);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('click', onClose);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [mediaContextMenu]);
 
   // Audio / SFX Library state
   const [audioSubTab, setAudioSubTab] = useState<'sfx' | 'user'>('sfx');
@@ -509,6 +552,121 @@ export const LeftSidebar: React.FC = () => {
                   </div>
                 )}
 
+                {/* Bulk Selection & Actions Bar */}
+                {mediaAssets.length > 0 && selectedMediaIds.length > 0 && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 5,
+                      padding: '6px 8px',
+                      borderRadius: 8,
+                      background: 'var(--accent-soft)',
+                      border: '1px solid var(--accent-border)',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                      <span style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--text-primary)' }}>
+                        {selectedMediaIds.length} medya seçili
+                      </span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          style={{ padding: '2px 6px', fontSize: 9.5 }}
+                          onClick={() => {
+                            const allFilteredIds = filteredAssets.map((a) => a.id);
+                            const allSelected =
+                              allFilteredIds.length > 0 && allFilteredIds.every((id) => selectedMediaSet.has(id));
+                            setSelectedMediaIds(allSelected ? [] : allFilteredIds);
+                          }}
+                        >
+                          {filteredAssets.length > 0 && filteredAssets.every((a) => selectedMediaSet.has(a.id))
+                            ? 'Seçimi Kaldır'
+                            : `Tümünü Seç (${filteredAssets.length})`}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-icon"
+                          title="Seçimi Temizle"
+                          style={{ width: 20, height: 20 }}
+                          onClick={() => setSelectedMediaIds([])}
+                        >
+                          <X size={12} />
+                        </button>
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                      <button
+                        type="button"
+                        className="btn-primary"
+                        title="Seçili medyaları çubuğun olduğu yere peş peşe ekle"
+                        style={{ padding: '3px 7px', fontSize: 10 }}
+                        onClick={() => {
+                          const picked = filteredAssets.filter((a) => selectedMediaSet.has(a.id));
+                          const targets = picked.length > 0 ? picked : mediaAssets.filter((a) => selectedMediaSet.has(a.id));
+                          if (targets.length === 0) return;
+                          addAssetsToTimeline(targets, 'playhead');
+                          notify(`${targets.length} medya çubuk konumuna eklendi.`, 'success');
+                        }}
+                      >
+                        <Plus size={11} /> Çubuğa Ekle
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        title="Seçili medyaları zaman çizelgesinin en başına ekle"
+                        style={{ padding: '3px 6px', fontSize: 10 }}
+                        onClick={() => {
+                          const picked = filteredAssets.filter((a) => selectedMediaSet.has(a.id));
+                          const targets = picked.length > 0 ? picked : mediaAssets.filter((a) => selectedMediaSet.has(a.id));
+                          if (targets.length === 0) return;
+                          addAssetsToTimeline(targets, 'start');
+                          notify(`${targets.length} medya zaman çizelgesi başına eklendi.`, 'success');
+                        }}
+                      >
+                        <SkipBack size={10} /> Başına
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        title="Seçili medyaları zaman çizelgesinin en sonuna ekle"
+                        style={{ padding: '3px 6px', fontSize: 10 }}
+                        onClick={() => {
+                          const picked = filteredAssets.filter((a) => selectedMediaSet.has(a.id));
+                          const targets = picked.length > 0 ? picked : mediaAssets.filter((a) => selectedMediaSet.has(a.id));
+                          if (targets.length === 0) return;
+                          addAssetsToTimeline(targets, 'end');
+                          notify(`${targets.length} medya zaman çizelgesi sonuna eklendi.`, 'success');
+                        }}
+                      >
+                        <SkipForward size={10} /> Sona
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        title="Seçili medyaları kütüphaneden sil"
+                        style={{
+                          padding: '3px 7px',
+                          fontSize: 10,
+                          borderColor: 'rgba(239, 68, 68, 0.5)',
+                          color: '#fca5a5',
+                          background: 'rgba(239, 68, 68, 0.12)',
+                          marginLeft: 'auto',
+                        }}
+                        onClick={() => {
+                          const count = selectedMediaIds.length;
+                          removeMediaAssets(selectedMediaIds);
+                          setSelectedMediaIds([]);
+                          notify(`${count} medya kütüphaneden silindi.`, 'info');
+                        }}
+                      >
+                        <Trash2 size={10} /> Sil ({selectedMediaIds.length})
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 {mediaAssets.length === 0 ? (
                   <div
                     onClick={handleImportMedia}
@@ -557,6 +715,9 @@ export const LeftSidebar: React.FC = () => {
                       const isPlayingThis = playingSfxId === asset.id;
                       const usageCount = clips.filter((c) => c.assetId === asset.id).length;
                       const isAddedToTimeline = usageCount > 0;
+                      const isSelected = selectedMediaSet.has(asset.id);
+                      const dupNames = duplicateMap.get(asset.id) || [];
+                      const isDuplicate = dupNames.length > 0;
                       const previewBars =
                         asset.type === 'audio'
                           ? asset.waveform && asset.waveform.length > 0
@@ -564,10 +725,42 @@ export const LeftSidebar: React.FC = () => {
                             : Array.from({ length: 24 }, (_, idx) => 0.28 + Math.abs(Math.sin(idx * 0.7)) * 0.62)
                           : [];
 
+                      const handleCardClick = (e: React.MouseEvent) => {
+                        if (e.shiftKey && lastClickedMediaId) {
+                          const fromIdx = filteredAssets.findIndex((a) => a.id === lastClickedMediaId);
+                          const toIdx = filteredAssets.findIndex((a) => a.id === asset.id);
+                          if (fromIdx >= 0 && toIdx >= 0) {
+                            const [lo, hi] = fromIdx < toIdx ? [fromIdx, toIdx] : [toIdx, fromIdx];
+                            const rangeIds = filteredAssets.slice(lo, hi + 1).map((a) => a.id);
+                            setSelectedMediaIds((prev) => Array.from(new Set([...prev, ...rangeIds])));
+                            return;
+                          }
+                        }
+                        if (e.ctrlKey || e.metaKey) {
+                          setSelectedMediaIds((prev) =>
+                            prev.includes(asset.id) ? prev.filter((id) => id !== asset.id) : [...prev, asset.id]
+                          );
+                          setLastClickedMediaId(asset.id);
+                          return;
+                        }
+                        setSelectedMediaIds([asset.id]);
+                        setLastClickedMediaId(asset.id);
+                      };
+
                       return (
                         <div
                           key={asset.id}
                           draggable
+                          onClick={handleCardClick}
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            if (!selectedMediaSet.has(asset.id)) {
+                              setSelectedMediaIds([asset.id]);
+                              setLastClickedMediaId(asset.id);
+                            }
+                            setMediaContextMenu({ x: e.clientX, y: e.clientY, asset });
+                          }}
                           onDragStart={(e) => {
                             e.dataTransfer.setData('application/x-cutforge-asset', asset.id);
                             if (asset.type === 'audio') {
@@ -576,15 +769,34 @@ export const LeftSidebar: React.FC = () => {
                             e.dataTransfer.effectAllowed = 'copy';
                           }}
                           onDoubleClick={() => addAssetToTimeline(asset)}
-                          title={
+                          title={[
+                            isDuplicate ? `⚠ Birebir aynı medya mevcut: ${dupNames.join(', ')}` : '',
                             isAddedToTimeline
-                              ? `Zaman çizelgesine eklendi (${usageCount} klip) — Tekrar eklemek için sürükleyin veya çift tıklayın`
-                              : 'Zaman çizelgesine sürükleyin veya çift tıklayın'
-                          }
+                              ? `Zaman çizelgesine eklendi (${usageCount} klip)`
+                              : 'Çift tıklayın: çubuğun olduğu yere ekle • Sağ tık: seçenekler',
+                          ]
+                            .filter(Boolean)
+                            .join(' • ')}
                           style={{
-                            background: 'var(--bg-panel-elevated)',
-                            border: isAddedToTimeline ? '1.5px solid #10b981' : '1px solid var(--border-subtle)',
-                            boxShadow: isAddedToTimeline ? '0 0 0 1px rgba(16, 185, 129, 0.22)' : 'none',
+                            background: isSelected
+                              ? 'var(--accent-soft)'
+                              : isDuplicate
+                              ? 'rgba(245, 158, 11, 0.1)'
+                              : 'var(--bg-panel-elevated)',
+                            border: isSelected
+                              ? '2px solid var(--accent)'
+                              : isDuplicate
+                              ? '1.5px solid #f59e0b'
+                              : isAddedToTimeline
+                              ? '1.5px solid #10b981'
+                              : '1px solid var(--border-subtle)',
+                            boxShadow: isSelected
+                              ? '0 0 0 1px var(--accent-border)'
+                              : isDuplicate
+                              ? '0 0 0 1px rgba(245, 158, 11, 0.25)'
+                              : isAddedToTimeline
+                              ? '0 0 0 1px rgba(16, 185, 129, 0.22)'
+                              : 'none',
                             borderRadius: 8,
                             overflow: 'hidden',
                             display: 'flex',
@@ -667,11 +879,42 @@ export const LeftSidebar: React.FC = () => {
                                 </button>
                               </>
                             )}
-                            <span
+                            {/* Selection checkbox (effortless mouse-only multi-select) */}
+                            <button
+                              type="button"
+                              title={isSelected ? 'Seçimden çıkar' : 'Toplu işlem için seç'}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedMediaIds((prev) =>
+                                  prev.includes(asset.id) ? prev.filter((id) => id !== asset.id) : [...prev, asset.id]
+                                );
+                                setLastClickedMediaId(asset.id);
+                              }}
                               style={{
                                 position: 'absolute',
                                 top: 4,
                                 left: 4,
+                                width: 17,
+                                height: 17,
+                                borderRadius: 4,
+                                border: 'none',
+                                padding: 0,
+                                background: isSelected ? 'var(--accent)' : 'rgba(0,0,0,0.62)',
+                                color: isSelected ? 'var(--accent-text)' : '#d1d5db',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                cursor: 'pointer',
+                                zIndex: 5,
+                              }}
+                            >
+                              {isSelected ? <CheckSquare size={12} /> : <Square size={11} />}
+                            </button>
+                            <span
+                              style={{
+                                position: 'absolute',
+                                top: 4,
+                                left: 24,
                                 background:
                                   asset.type === 'video'
                                     ? 'var(--accent-border)'
@@ -681,12 +924,36 @@ export const LeftSidebar: React.FC = () => {
                                 color: asset.type === 'image' ? '#ffffff' : '#061418',
                                 padding: '1px 4px',
                                 borderRadius: 4,
-                                fontSize: 8.5,
+                                fontSize: 8,
                                 fontWeight: 800,
                               }}
                             >
                               {asset.type === 'video' ? 'VİDEO' : asset.type === 'audio' ? 'SES' : 'RESİM'}
                             </span>
+                            {isDuplicate && (
+                              <span
+                                title={`Birebir aynı medya: ${dupNames.join(', ')}`}
+                                style={{
+                                  position: 'absolute',
+                                  bottom: 29,
+                                  left: 4,
+                                  background: '#f59e0b',
+                                  color: '#1f1300',
+                                  padding: '1px 4px',
+                                  borderRadius: 4,
+                                  fontSize: 8,
+                                  fontWeight: 900,
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 2,
+                                  boxShadow: '0 1px 4px rgba(0,0,0,0.65)',
+                                  zIndex: 4,
+                                  pointerEvents: 'none',
+                                }}
+                              >
+                                <AlertTriangle size={8} /> Aynı
+                              </span>
+                            )}
                             {isAddedToTimeline && (
                               <span
                                 title={`Zaman çizelgesinde aktif (${usageCount} klip)`}
@@ -726,8 +993,11 @@ export const LeftSidebar: React.FC = () => {
                               {formatShortTime(asset.duration)}
                             </span>
                             <button
-                              title="Zaman Çizelgesine Ekle"
-                              onClick={() => addAssetToTimeline(asset)}
+                              title="Zaman Çizelgesine Ekle (Çubuğun Olduğu Yere)"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                addAssetToTimeline(asset);
+                              }}
                               style={{
                                 position: 'absolute',
                                 bottom: 4,
@@ -749,7 +1019,10 @@ export const LeftSidebar: React.FC = () => {
                             </button>
                             <button
                               title="Kitaplıktan Sil"
-                              onClick={() => removeMediaAsset(asset.id)}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                removeMediaAsset(asset.id);
+                              }}
                               style={{
                                 position: 'absolute',
                                 top: 4,
@@ -805,8 +1078,14 @@ export const LeftSidebar: React.FC = () => {
                               )}
                               <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{asset.name}</span>
                             </div>
-                            <div style={{ fontSize: 10, color: isAddedToTimeline ? '#34d399' : 'var(--text-muted)' }}>
+                            <div
+                              style={{
+                                fontSize: 10,
+                                color: isDuplicate ? '#fbbf24' : isAddedToTimeline ? '#34d399' : 'var(--text-muted)',
+                              }}
+                            >
                               {asset.type === 'video' ? 'Video' : asset.type === 'audio' ? 'Ses' : 'Resim'} • {formatFileSize(asset.size)}
+                              {isDuplicate ? ' • Kopya' : ''}
                             </div>
                           </div>
                         </div>
@@ -1019,7 +1298,16 @@ export const LeftSidebar: React.FC = () => {
                           e.dataTransfer.effectAllowed = 'copy';
                         }}
                         onDoubleClick={() => addAssetToTimeline(asset)}
-                        title="Zaman çizelgesine sürükleyin, çift tıklayın veya Ekle butonuna basın"
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          if (!selectedMediaSet.has(asset.id)) {
+                            setSelectedMediaIds([asset.id]);
+                            setLastClickedMediaId(asset.id);
+                          }
+                          setMediaContextMenu({ x: e.clientX, y: e.clientY, asset });
+                        }}
+                        title="Çift tıklayın: çubuk konumuna ekle • Sağ tık: seçenekler"
                         className="panel-card"
                         style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, cursor: 'grab' }}
                       >
@@ -1569,6 +1857,190 @@ export const LeftSidebar: React.FC = () => {
         {/* AI STUDIO TAB */}
         {leftTab === 'ai' && <AIPanel />}
       </div>
+
+      {/* Media Library Right-Click Context Menu */}
+      {mediaContextMenu && (() => {
+        const menuW = 248;
+        const menuH = 265;
+        const left = Math.min(window.innerWidth - menuW - 8, Math.max(8, mediaContextMenu.x));
+        const top = Math.min(window.innerHeight - menuH - 8, Math.max(8, mediaContextMenu.y));
+        const isBulk =
+          selectedMediaIds.length > 1 && selectedMediaSet.has(mediaContextMenu.asset.id);
+        const targetAssets = isBulk
+          ? mediaAssets.filter((a) => selectedMediaSet.has(a.id))
+          : [mediaContextMenu.asset];
+        const targetIds = targetAssets.map((a) => a.id);
+        const countLabel = isBulk ? `${targetAssets.length} Medyayı ` : '';
+
+        const menuItemStyle: React.CSSProperties = {
+          width: '100%',
+          display: 'flex',
+          alignItems: 'center',
+          gap: 8,
+          padding: '7px 10px',
+          border: 'none',
+          borderRadius: 6,
+          background: 'transparent',
+          color: 'var(--text-primary)',
+          fontSize: 11.5,
+          fontWeight: 500,
+          textAlign: 'left',
+          cursor: 'pointer',
+        };
+
+        return (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            onContextMenu={(e) => e.preventDefault()}
+            style={{
+              position: 'fixed',
+              left,
+              top,
+              width: menuW,
+              zIndex: 5500,
+              background: 'var(--bg-panel-elevated)',
+              border: '1px solid var(--border-strong)',
+              borderRadius: 10,
+              boxShadow: '0 18px 44px rgba(0, 0, 0, 0.72)',
+              padding: 5,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 2,
+            }}
+          >
+            <div
+              style={{
+                padding: '5px 10px 6px',
+                fontSize: 10.5,
+                fontWeight: 700,
+                color: 'var(--text-secondary)',
+                borderBottom: '1px solid var(--border-subtle)',
+                marginBottom: 2,
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+              }}
+            >
+              {isBulk ? `${targetAssets.length} seçili medya` : mediaContextMenu.asset.name}
+            </div>
+
+            <button
+              type="button"
+              style={menuItemStyle}
+              onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--bg-hover)')}
+              onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+              onClick={() => {
+                addAssetsToTimeline(targetAssets, 'playhead');
+                notify(
+                  isBulk
+                    ? `${targetAssets.length} medya çubuk konumuna eklendi.`
+                    : `"${mediaContextMenu.asset.name}" çubuk konumuna eklendi.`,
+                  'success'
+                );
+                setMediaContextMenu(null);
+              }}
+            >
+              <Plus size={13} color="var(--accent)" />
+              <span>{countLabel}Timeline'a Ekle (Çubuğun Yerine)</span>
+            </button>
+
+            <button
+              type="button"
+              style={menuItemStyle}
+              onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--bg-hover)')}
+              onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+              onClick={() => {
+                addAssetsToTimeline(targetAssets, 'start');
+                notify(
+                  isBulk
+                    ? `${targetAssets.length} medya zaman çizelgesi başına eklendi.`
+                    : `"${mediaContextMenu.asset.name}" zaman çizelgesi başına eklendi.`,
+                  'success'
+                );
+                setMediaContextMenu(null);
+              }}
+            >
+              <SkipBack size={13} color="#34d399" />
+              <span>{countLabel}Timeline Başına Ekle</span>
+            </button>
+
+            <button
+              type="button"
+              style={menuItemStyle}
+              onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--bg-hover)')}
+              onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+              onClick={() => {
+                addAssetsToTimeline(targetAssets, 'end');
+                notify(
+                  isBulk
+                    ? `${targetAssets.length} medya zaman çizelgesi sonuna eklendi.`
+                    : `"${mediaContextMenu.asset.name}" zaman çizelgesi sonuna eklendi.`,
+                  'success'
+                );
+                setMediaContextMenu(null);
+              }}
+            >
+              <SkipForward size={13} color="#60a5fa" />
+              <span>{countLabel}Timeline Sonuna Ekle</span>
+            </button>
+
+            <div style={{ height: 1, background: 'var(--border-subtle)', margin: '3px 4px' }} />
+
+            <button
+              type="button"
+              style={menuItemStyle}
+              onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--bg-hover)')}
+              onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+              onClick={() => {
+                setSelectedMediaIds(mediaAssets.map((a) => a.id));
+                setMediaContextMenu(null);
+              }}
+            >
+              <CheckSquare size={13} color="var(--text-secondary)" />
+              <span>Tüm Medyayı Seç ({mediaAssets.length})</span>
+            </button>
+
+            {selectedMediaIds.length > 0 && (
+              <button
+                type="button"
+                style={menuItemStyle}
+                onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--bg-hover)')}
+                onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+                onClick={() => {
+                  setSelectedMediaIds([]);
+                  setMediaContextMenu(null);
+                }}
+              >
+                <Square size={13} color="var(--text-secondary)" />
+                <span>Seçimi Temizle</span>
+              </button>
+            )}
+
+            <div style={{ height: 1, background: 'var(--border-subtle)', margin: '3px 4px' }} />
+
+            <button
+              type="button"
+              style={{ ...menuItemStyle, color: '#fca5a5' }}
+              onMouseEnter={(e) => (e.currentTarget.style.background = 'rgba(239, 68, 68, 0.16)')}
+              onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+              onClick={() => {
+                removeMediaAssets(targetIds);
+                setSelectedMediaIds((prev) => prev.filter((id) => !targetIds.includes(id)));
+                notify(
+                  isBulk
+                    ? `${targetAssets.length} medya kütüphaneden silindi.`
+                    : `"${mediaContextMenu.asset.name}" kütüphaneden silindi.`,
+                  'info'
+                );
+                setMediaContextMenu(null);
+              }}
+            >
+              <Trash2 size={13} color="#f87171" />
+              <span>{countLabel}Kütüphaneden Sil</span>
+            </button>
+          </div>
+        );
+      })()}
     </aside>
   );
 };

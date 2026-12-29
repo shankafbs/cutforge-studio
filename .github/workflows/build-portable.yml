@@ -118,5 +118,5 @@ jobs:
           } else {
             gh release create $tag $exe `
               --title "CutForge Studio $tag (Portable Free Pro)" `
-              --notes "CutForge Studio $tag — GitHub araştırması sonucu 2 büyük altyazı motoru yükseltmesi eklendi: 1) Yerel çevrimdışı Whisper.cpp'ye yerleşik Silero VAD v6.2 (ggml-silero-v6.2.0.bin, 885 KB, MIT) entegre edildi — sessizlik/müzik blokları konuşma taramasından önce atlandığı için CPU'da 2–4 kat daha hızlı çalışır ve uydurma altyazıları önler. 2) Yüksek doğruluklu Türkçe destekli Deepgram Nova-3 bulut motoru eklendi (kelime bazlı zamanlama, otomatik noktalama, 429 hız limitine takılmadan hızlı toplu tarama)."
+              --notes "CutForge Studio $tag — Medya kütüphanesi ve zaman çizelgesi ekleme deneyimi yenilendi: 1) Yeni eklenen video/görsel artık en sona değil doğrudan çubuğun (playhead) olduğu yere eklenir (klip ortasındaysa otomatik bölüp kaydırır, üst üste binmez). 2) Medya kütüphanesinde sağ tık menüsü eklendi (Timeline'a Ekle / Çubuğun Yerine, Başına Ekle, Sonuna Ekle, Tümünü Seç, Kütüphaneden Sil). 3) Toplu seçim (onay kutusu, Ctrl/Shift+tık) ve toplu ekleme/silme çubuğu eklendi. 4) Birebir aynı olan medyalar kehribar renk ve 'Aynı / Kopya' uyarısıyla vurgulanıyor."
           }
