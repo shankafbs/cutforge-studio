@@ -1532,6 +1532,24 @@ export function exportProjectWithFfmpeg(
         'drawbox=x=0:y=ih*0.88:w=iw:h=ih*0.12:color=black:t=fill'
       );
     }
+    if (hasEf('warm_glow')) {
+      chain.push('colorbalance=rs=0.12:gs=0.06:bs=-0.08', 'eq=brightness=0.04:contrast=0.96');
+    }
+    if (hasEf('cold_mist')) {
+      chain.push('colorbalance=rs=-0.06:gs=0.0:bs=0.10', 'eq=brightness=0.05:contrast=0.92:saturation=0.82');
+    }
+    if (hasEf('red_alert_pulse')) {
+      chain.push('colorbalance=rs=0.18:gs=-0.08:bs=-0.08', 'vignette=angle=0.88');
+    }
+    if (hasEf('scanlines_crt')) {
+      chain.push('drawgrid=w=iw:h=4:t=1:c=black@0.28', 'eq=contrast=1.12');
+    }
+    if (hasEf('rain_overlay') || hasEf('snow_overlay') || hasEf('dust_particles')) {
+      chain.push('noise=alls=8:allf=t');
+    }
+    if (hasEf('strobe_flash')) {
+      chain.push('eq=brightness=0.03:contrast=1.08');
+    }
 
     // Optional Shape Masking (Letterbox 2.35:1, Split Horizontal/Vertical)
     if (clip.mask?.shape === 'letterbox') {

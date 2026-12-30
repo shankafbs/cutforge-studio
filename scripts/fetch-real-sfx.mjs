@@ -87,6 +87,9 @@ function transcodeToMp3(ffmpeg, rawPath, mp3Path, item) {
         mixInputs.push(`[p${i}]`);
       });
       let postMix = `${mixInputs.join('')}amix=inputs=${n}:duration=longest:normalize=0,alimiter=limit=0.95`;
+      if (item.audioFilter) {
+        postMix += `,${item.audioFilter}`;
+      }
       if (item.maxSeconds && item.maxSeconds > 1.5) {
         const maxS = Number(item.maxSeconds);
         const fadeDur = Math.min(0.4, maxS * 0.12);
@@ -98,6 +101,10 @@ function transcodeToMp3(ffmpeg, rawPath, mp3Path, item) {
     } else {
       args.push('-ar', '44100', '-ac', '2');
       const filters = [];
+
+      if (item.audioFilter) {
+        filters.push(item.audioFilter);
+      }
 
       if (item.maxSeconds && item.maxSeconds > 2) {
         const maxS = Number(item.maxSeconds);

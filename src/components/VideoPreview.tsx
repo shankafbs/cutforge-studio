@@ -470,7 +470,7 @@ export const VideoPreview: React.FC = () => {
           let transRot = 0;
           let transBlur = 0;
           let flashOverlay: { color: string; alpha: number } | null = null;
-          let wipeClip: { dir: 'left' | 'right' | 'up' | 'iris'; ratio: number } | null = null;
+          let wipeClip: { dir: 'left' | 'right' | 'up' | 'down' | 'iris'; ratio: number } | null = null;
 
           // True A->B Seam Transition Rendering (no black gap!)
           if (seamRole && seamProgress !== undefined && seamId) {
@@ -653,6 +653,26 @@ export const VideoPreview: React.FC = () => {
                 case 'film_burn':
                   flashOverlay = { color: '#ff7a18', alpha: (1 - ease) * 0.9 };
                   break;
+                case 'warm_flash':
+                  flashOverlay = { color: '#fbbf24', alpha: (1 - ease) * 0.9 };
+                  break;
+                case 'cold_flash':
+                  flashOverlay = { color: '#7dd3fc', alpha: (1 - ease) * 0.88 };
+                  break;
+                case 'flash_red':
+                  flashOverlay = { color: '#ef4444', alpha: (1 - ease) * 0.85 };
+                  break;
+                case 'rgb_split_cut':
+                  transBlur += (1 - ease) * 14;
+                  transDx += (1 - ease) * Math.sin(p * Math.PI * 6) * 28;
+                  break;
+                case 'zoom_snap':
+                  transScale *= 1 + (1 - ease) * 0.45;
+                  transAlpha *= Math.min(1, p * 1.6);
+                  break;
+                case 'wipe_down':
+                  wipeClip = { dir: 'down', ratio: ease };
+                  break;
                 case 'blur':
                 case 'dream_dissolve':
                   transBlur += (1 - ease) * 18;
@@ -807,6 +827,14 @@ export const VideoPreview: React.FC = () => {
           const hasChromatic = clip.effects.some((e) => e.id === 'chromatic');
           const hasVignetteDark = clip.effects.some((e) => e.id === 'vignette_dark');
           const hasPixelate = clip.effects.some((e) => e.id === 'pixelate');
+          const hasRainOverlay = clip.effects.some((e) => e.id === 'rain_overlay');
+          const hasSnowOverlay = clip.effects.some((e) => e.id === 'snow_overlay');
+          const hasDustParticles = clip.effects.some((e) => e.id === 'dust_particles');
+          const hasStrobeFlash = clip.effects.some((e) => e.id === 'strobe_flash');
+          const hasScanlinesCrt = clip.effects.some((e) => e.id === 'scanlines_crt');
+          const hasWarmGlow = clip.effects.some((e) => e.id === 'warm_glow');
+          const hasRedAlertPulse = clip.effects.some((e) => e.id === 'red_alert_pulse');
+          const hasColdMist = clip.effects.some((e) => e.id === 'cold_mist');
 
           if (hasShake) {
             effDx = Math.sin(time * 42) * 10;
@@ -880,6 +908,8 @@ export const VideoPreview: React.FC = () => {
             } else if (wipeClip.dir === 'up') {
               const h = previewHeight * wipeClip.ratio;
               ctx.rect(0, previewHeight - h, previewWidth, h);
+            } else if (wipeClip.dir === 'down') {
+              ctx.rect(0, 0, previewWidth, previewHeight * wipeClip.ratio);
             } else if (wipeClip.dir === 'iris') {
               const maxR = Math.hypot(previewWidth, previewHeight) * 0.54;
               ctx.arc(previewWidth / 2, previewHeight / 2, Math.max(1, maxR * wipeClip.ratio), 0, Math.PI * 2);
@@ -1152,6 +1182,112 @@ export const VideoPreview: React.FC = () => {
               ctx.fillStyle = '#000000';
               ctx.fillRect(-drawW / 2, -drawH / 2, drawW, barH);
               ctx.fillRect(-drawW / 2, drawH / 2 - barH, drawW, barH);
+              ctx.restore();
+            }
+            if (hasWarmGlow) {
+              ctx.save();
+              ctx.globalCompositeOperation = 'screen';
+              const g = ctx.createRadialGradient(0, -drawH * 0.1, drawW * 0.05, 0, 0, drawW * 0.65);
+              g.addColorStop(0, 'rgba(255, 214, 120, 0.36)');
+              g.addColorStop(0.6, 'rgba(255, 165, 60, 0.14)');
+              g.addColorStop(1, 'rgba(255, 130, 0, 0)');
+              ctx.fillStyle = g;
+              ctx.fillRect(-drawW / 2, -drawH / 2, drawW, drawH);
+              ctx.restore();
+            }
+            if (hasColdMist) {
+              ctx.save();
+              const m = ctx.createLinearGradient(0, drawH * 0.05, 0, drawH * 0.5);
+              m.addColorStop(0, 'rgba(186, 215, 240, 0)');
+              m.addColorStop(0.55, 'rgba(186, 215, 240, 0.18)');
+              m.addColorStop(1, 'rgba(210, 232, 250, 0.36)');
+              ctx.fillStyle = m;
+              ctx.fillRect(-drawW / 2, -drawH / 2, drawW, drawH);
+              ctx.restore();
+            }
+            if (hasRedAlertPulse) {
+              const rp = 0.12 + Math.pow((Math.sin(time * 4.5) + 1) * 0.5, 2) * 0.32;
+              ctx.save();
+              ctx.globalCompositeOperation = 'screen';
+              const rg = ctx.createRadialGradient(0, 0, drawW * 0.2, 0, 0, drawW * 0.72);
+              rg.addColorStop(0, 'rgba(255, 40, 40, 0)');
+              rg.addColorStop(1, `rgba(239, 68, 68, ${rp.toFixed(3)})`);
+              ctx.fillStyle = rg;
+              ctx.fillRect(-drawW / 2, -drawH / 2, drawW, drawH);
+              ctx.restore();
+            }
+            if (hasStrobeFlash) {
+              const st = Math.floor(time * 12) % 4 === 0 ? 0.32 : 0;
+              if (st > 0) {
+                ctx.save();
+                ctx.globalCompositeOperation = 'screen';
+                ctx.fillStyle = `rgba(255, 250, 220, ${st})`;
+                ctx.fillRect(-drawW / 2, -drawH / 2, drawW, drawH);
+                ctx.restore();
+              }
+            }
+            if (hasScanlinesCrt) {
+              ctx.save();
+              ctx.fillStyle = 'rgba(0, 20, 12, 0.22)';
+              for (let y = -drawH / 2; y < drawH / 2; y += 4) {
+                ctx.fillRect(-drawW / 2, y, drawW, 1.5);
+              }
+              const sweepY = ((time * 110) % drawH) - drawH / 2;
+              ctx.fillStyle = 'rgba(52, 211, 153, 0.08)';
+              ctx.fillRect(-drawW / 2, sweepY, drawW, 18);
+              ctx.restore();
+            }
+            if (hasRainOverlay) {
+              ctx.save();
+              ctx.strokeStyle = 'rgba(195, 225, 255, 0.42)';
+              ctx.lineWidth = 1.25;
+              const drops = 95;
+              for (let i = 0; i < drops; i++) {
+                const seed = (i * 73.17) % 1;
+                const rx = (((Math.sin(i * 19.7) * 43758.5) % 1) + 1) % 1;
+                const ry = (seed + time * (1.7 + (i % 5) * 0.22)) % 1;
+                const px = -drawW / 2 + rx * drawW;
+                const py = -drawH / 2 + ry * drawH;
+                ctx.beginPath();
+                ctx.moveTo(px, py);
+                ctx.lineTo(px - 4, py + 18 + (i % 3) * 6);
+                ctx.stroke();
+              }
+              ctx.restore();
+            }
+            if (hasSnowOverlay) {
+              ctx.save();
+              ctx.fillStyle = 'rgba(240, 249, 255, 0.72)';
+              const flakes = 72;
+              for (let i = 0; i < flakes; i++) {
+                const base = (i * 37.9) % 1;
+                const rx = (((Math.sin(i * 11.3) * 9123.7) % 1) + 1) % 1;
+                const sway = Math.sin(time * 1.4 + i) * 14;
+                const ry = (base + time * (0.14 + (i % 4) * 0.05)) % 1;
+                const px = -drawW / 2 + rx * drawW + sway;
+                const py = -drawH / 2 + ry * drawH;
+                ctx.beginPath();
+                ctx.arc(px, py, 1.5 + (i % 3) * 1.1, 0, Math.PI * 2);
+                ctx.fill();
+              }
+              ctx.restore();
+            }
+            if (hasDustParticles) {
+              ctx.save();
+              ctx.globalCompositeOperation = 'screen';
+              const specks = 38;
+              for (let i = 0; i < specks; i++) {
+                const rx = ((((Math.sin(i * 23.1) * 12345.6) % 1) + 1) % 1 + time * 0.025 * (i % 2 === 0 ? 1 : -1) + 1) % 1;
+                const ry = ((((Math.cos(i * 41.7) * 23456.7) % 1) + 1) % 1 - time * 0.018 + 1) % 1;
+                const px = -drawW / 2 + rx * drawW;
+                const py = -drawH / 2 + ry * drawH;
+                const r = 2 + (i % 4) * 1.8;
+                const a = 0.16 + ((Math.sin(time * 2.2 + i) + 1) * 0.5) * 0.22;
+                ctx.fillStyle = `rgba(255, 224, 150, ${a.toFixed(3)})`;
+                ctx.beginPath();
+                ctx.arc(px, py, r, 0, Math.PI * 2);
+                ctx.fill();
+              }
               ctx.restore();
             }
             ctx.restore();
