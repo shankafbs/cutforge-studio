@@ -118,5 +118,5 @@ jobs:
           } else {
             gh release create $tag $exe `
               --title "CutForge Studio $tag (Portable Free Pro)" `
-              --notes "CutForge Studio $tag — İki önemli iyileştirme yapıldı: 1) Medya kütüphanesinden zaman çizelgesine video/görsel eklerken oynatma çubuğu bir klibin üzerindeyse artık o videoyu bölmüyor; mevcut klibi bütün olarak koruyup yeni videoyu hemen arkasına yerleştiriyor ve sonraki klipleri kaydırıyor. 2) Yerel Whisper altyazı senkronizasyon kayması düzeltildi (whisper.cpp --vad bayrağının sessizlikleri kırpıp zaman damgalarını 00:00:00'dan başlatan bilinen üst akış hatası #3174 devre dışı bırakıldı ve FFmpeg ses kesme çıktısına sample-accurate zaman sıfırlama eklendi)."
+              --notes "CutForge Studio $tag — Altyazı senkronizasyon kayması kökten düzeltildi: 1) Adaptif dalga formu hizalama (filterSilentWavSegments) eklendi; videonun başında sessizlik veya yağmur/ortam sesi varken Whisper/Groq'un 00:00.00'a yapıştırdığı altyazılar gerçek konuşmanın başladığı milisaniyeye otomatik kaydırılıyor. 2) Aynı klip içinde son 6 saniyede tekrarlanan hayalet/yankı altyazılar (örn. aynı repliğin iki kez çıkması) temizleniyor."
           }

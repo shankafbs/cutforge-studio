@@ -561,10 +561,39 @@ export function filterSilentWavSegments(
     const totalSamples = Math.floor(dataLen / 2);
     if (totalSamples <= 0) return segments;
 
-    return segments.filter((seg) => {
+    // Build 20ms RMS frame envelope (320 samples @ 16kHz) for adaptive speech-onset alignment
+    const frameSamples = 320;
+    const frameCount = Math.floor(totalSamples / frameSamples);
+    const frameRmsDb = new Float32Array(frameCount);
+    const nonSilentDbs: number[] = [];
+
+    for (let f = 0; f < frameCount; f++) {
+      const base = dataStart + f * frameSamples * 2;
+      let sumSq = 0;
+      for (let i = 0; i < frameSamples; i += 2) {
+        const v = buf.readInt16LE(base + i * 2) / 32768;
+        sumSq += v * v;
+      }
+      const rms = Math.sqrt(sumSq / (frameSamples / 2));
+      const db = rms > 1e-6 ? 20 * Math.log10(rms) : -96;
+      frameRmsDb[f] = db;
+      if (db > -60) nonSilentDbs.push(db);
+    }
+
+    // Adaptive vocal threshold anchored off the clip's own loud frames (p85 - 14 dB),
+    // clamped safely so rain/hiss (~ -42 dB) is trimmed while quiet whispers still pass!
+    let onsetDb = minRmsDb + 6;
+    if (nonSilentDbs.length >= 10) {
+      nonSilentDbs.sort((a, b) => a - b);
+      const p85Db = nonSilentDbs[Math.min(nonSilentDbs.length - 1, Math.floor(nonSilentDbs.length * 0.85))];
+      onsetDb = Math.max(minRmsDb + 4, Math.min(-22, p85Db - 14));
+    }
+
+    const out: TranscribedSegment[] = [];
+    for (const seg of segments) {
       const startSample = Math.max(0, Math.floor((seg.start - 0.08) * 16000));
       const endSample = Math.min(totalSamples, Math.ceil((seg.end + 0.08) * 16000));
-      if (endSample <= startSample) return false;
+      if (endSample <= startSample) continue;
 
       let peak = 0;
       let sumSq = 0;
@@ -577,12 +606,50 @@ export function filterSilentWavSegments(
         sumSq += v * v;
         count++;
       }
-      if (count === 0) return false;
+      if (count === 0) continue;
       const rms = Math.sqrt(sumSq / count);
       const peakDb = peak > 1e-6 ? 20 * Math.log10(peak) : -96;
       const rmsDb = rms > 1e-6 ? 20 * Math.log10(rms) : -96;
-      return peakDb >= minPeakDb && rmsDb >= minRmsDb;
-    });
+      if (peakDb < minPeakDb || rmsDb < minRmsDb) continue;
+
+      // Trim leading/trailing silence or quiet ambient noise (fixes Whisper/Groq 00:00.00 snapping!)
+      // Require 2 consecutive active 20ms frames (40ms sustained energy) to ignore single rain crackles/clicks.
+      let nextStart = seg.start;
+      let nextEnd = seg.end;
+      if (frameCount > 0) {
+        const fStart = Math.max(0, Math.floor(seg.start * 50));
+        const fEnd = Math.min(frameCount - 1, Math.ceil(seg.end * 50));
+        let firstActive = -1;
+        let lastActive = -1;
+        for (let f = fStart; f <= fEnd; f++) {
+          const sustained =
+            frameRmsDb[f] >= onsetDb &&
+            ((f + 1 <= fEnd && frameRmsDb[f + 1] >= onsetDb) ||
+              (f - 1 >= fStart && frameRmsDb[f - 1] >= onsetDb));
+          if (sustained) {
+            if (firstActive === -1) firstActive = f;
+            lastActive = f;
+          }
+        }
+        // Entire segment is below adaptive speech floor (e.g., pure rain/ambient noise)
+        if (firstActive === -1) {
+          continue;
+        }
+        const firstActiveSec = firstActive / 50;
+        const lastActiveSec = (lastActive + 1) / 50;
+        if (firstActiveSec - nextStart >= 0.25) {
+          nextStart = Math.max(nextStart, Number((firstActiveSec - 0.06).toFixed(3)));
+        }
+        if (nextEnd - lastActiveSec >= 0.45) {
+          nextEnd = Math.max(nextStart + 0.25, Number((lastActiveSec + 0.16).toFixed(3)));
+        }
+      }
+
+      if (nextEnd > nextStart + 0.12) {
+        out.push({ start: Number(nextStart.toFixed(3)), end: Number(nextEnd.toFixed(3)), text: seg.text });
+      }
+    }
+    return out;
   } catch {
     return segments;
   }
@@ -847,9 +914,21 @@ export function sanitizeAndDeoverlapSegments(segments: TranscribedSegment[], max
       const prev = out[out.length - 1];
       const prevNorm = normalizeForCompare(prev.text);
       const curNorm = normalizeForCompare(text);
-      // Drop immediate duplicate/echo captions within 1.0s
+      // Drop immediate duplicate/echo captions within 1.0s OR identical phrases (>= 10 chars) echoed within last 4 cues / 6.0s
       if (prevNorm && prevNorm === curNorm && start - prev.end < 1.0) {
         continue;
+      }
+      if (curNorm && curNorm.length >= 10) {
+        const recentStart = Math.max(0, out.length - 4);
+        let isEcho = false;
+        for (let ri = out.length - 1; ri >= recentStart; ri--) {
+          if (start - out[ri].end > 6.0) break;
+          if (normalizeForCompare(out[ri].text) === curNorm) {
+            isEcho = true;
+            break;
+          }
+        }
+        if (isEcho) continue;
       }
 
       if (start < prev.end + GAP) {
