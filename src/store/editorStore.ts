@@ -1060,9 +1060,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         workingClips = resolveTrackNoOverlap(workingClips, activeTrack.id, new Set(createdIds));
         firstInsertTime = anchor;
       } else {
-        // Video / image track: exact insert at playhead (splitting an occupied clip if needed), start (0s), or end!
+        // Video / image track: insert at playhead (NEVER splitting an occupied clip — snap cleanly after it!), start (0s), or end!
         const trackClips = workingClips.filter((c) => c.trackId === track.id);
-        const anchor =
+        let anchor =
           placement === 'start'
             ? 0
             : placement === 'end'
@@ -1076,48 +1076,19 @@ export const useEditorStore = create<EditorState>((set, get) => ({
               : c
           );
         } else if (placement === 'playhead') {
-          const splitApplied: TimelineClip[] = [];
-          for (const c of workingClips) {
-            if (c.trackId !== track.id) {
-              splitApplied.push(c);
-              continue;
-            }
-            const cEnd = c.startTime + c.duration;
-            // Playhead is strictly inside this clip -> split into left & shifted right halves!
-            if (anchor > c.startTime + 0.05 && anchor < cEnd - 0.05) {
-              const leftDur = Number((anchor - c.startTime).toFixed(4));
-              const rightDur = Number((c.duration - leftDur).toFixed(4));
-              const leftSourceDur = leftDur * c.speed;
-              const rightSourceStart = Number((c.sourceStart + leftSourceDur).toFixed(4));
-              const leftClip: TimelineClip = {
-                ...c,
-                duration: leftDur,
-                sourceDuration: leftSourceDur,
-                keyframes: (c.keyframes || []).filter((k) => k.time <= leftDur + 0.01),
-              };
-              const rightClip: TimelineClip = {
-                ...c,
-                id: createId('clip'),
-                startTime: Number((anchor + totalDur).toFixed(4)),
-                duration: rightDur,
-                sourceStart: rightSourceStart,
-                sourceDuration: rightDur * c.speed,
-                keyframes: (c.keyframes || [])
-                  .filter((k) => k.time >= leftDur - 0.01)
-                  .map((k) => ({ ...k, id: createId('kf'), time: Number((k.time - leftDur).toFixed(4)) })),
-              };
-              splitApplied.push(leftClip, rightClip);
-            } else if (c.startTime >= anchor - 0.05) {
-              // Clip starts at or after playhead -> shift right to make room without overlap
-              splitApplied.push({
-                ...c,
-                startTime: Number((c.startTime + totalDur).toFixed(4)),
-              });
-            } else {
-              splitApplied.push(c);
-            }
+          // If playhead is strictly inside an existing clip, do NOT split it — place the new clip right AFTER it!
+          const occupiedClip = trackClips.find(
+            (c) => anchor > c.startTime + 0.05 && anchor < c.startTime + c.duration - 0.05
+          );
+          if (occupiedClip) {
+            anchor = Number((occupiedClip.startTime + occupiedClip.duration).toFixed(4));
           }
-          workingClips = splitApplied;
+          // Shift any clips starting at or after anchor to make room with zero overlap
+          workingClips = workingClips.map((c) =>
+            c.trackId === track.id && c.startTime >= anchor - 0.05
+              ? { ...c, startTime: Number((c.startTime + totalDur).toFixed(4)) }
+              : c
+          );
         }
 
         let cursor = anchor;

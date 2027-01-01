@@ -1261,13 +1261,13 @@ export const AutoCaptionModal: React.FC = () => {
                   🚀 Deepgram Nova-3 (~1–2 sn • Türkçe Çok Güçlü / 429 Yok) {aiSettings.deepgramApiKey?.trim() ? '(✓ Hazır)' : '($200 Ücretsiz Kredi)'}
                 </option>
                 <option value="whisper_base">
-                  Whisper Base + Silero VAD (~15 sn • Hızlı Çevrimdışı) {status?.baseModelDownloaded ? '(✓ Hazır)' : '(141 MB)'}
+                  Whisper Base (~15 sn • Hızlı Çevrimdışı) {status?.baseModelDownloaded ? '(✓ Hazır)' : '(141 MB)'}
                 </option>
                 <option value="whisper_small">
-                  Whisper Small + Silero VAD (~45 sn • Dengeli Çevrimdışı) {status?.smallModelDownloaded ? '(✓ Hazır)' : '(466 MB)'}
+                  Whisper Small (~45 sn • Dengeli Çevrimdışı) {status?.smallModelDownloaded ? '(✓ Hazır)' : '(466 MB)'}
                 </option>
                 <option value="whisper_turbo">
-                  Whisper Large-v3-Turbo + Silero VAD (Yüksek Kalite) {status?.turboModelDownloaded ? '(✓ Hazır)' : '(547 MB)'}
+                  Whisper Large-v3-Turbo (Yüksek Kalite • Çevrimdışı) {status?.turboModelDownloaded ? '(✓ Hazır)' : '(547 MB)'}
                 </option>
                 <option value="openai">
                   OpenAI Whisper-1 (~3–5 sn • Bulut API) {aiSettings.openaiApiKey?.trim() ? '(✓ Hazır)' : '(API Gerekir)'}

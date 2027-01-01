@@ -419,6 +419,7 @@ function extractTrimmedAudio(
         opts?.boost
           ? 'highpass=f=85,lowpass=f=7600,dynaudnorm=f=120:g=9:p=0.90:m=15,alimiter=limit=0.95:attack=5:release=50'
           : 'highpass=f=85,lowpass=f=7600',
+        'aresample=16000:async=1:first_pts=0,asetpts=N/SR/TB',
       ];
       if (opts?.reversed) {
         filterSteps.push('areverse');
@@ -1283,21 +1284,10 @@ function runWhisperCli(opts: {
       '-t',
       String(Math.max(2, Math.min(8, os.cpus().length))),
     ];
-    if (opts.vadModelPath && whisperSupportsVad(opts.whisperBin)) {
-      args.push(
-        '--vad',
-        '--vad-model',
-        opts.vadModelPath,
-        '--vad-threshold',
-        (opts.vadThreshold ?? 0.45).toFixed(2),
-        '--vad-min-speech-duration-ms',
-        '200',
-        '--vad-min-silence-duration-ms',
-        '150',
-        '--vad-speech-pad-ms',
-        '120'
-      );
-    }
+    // NOTE: Do NOT pass --vad/--vad-model to whisper-cli.exe!
+    // Upstream whisper.cpp (Issue #3174) emits SRT/JSON timestamps relative to the VAD-compressed
+    // audio starting from 00:00:00 instead of the original clip timeline, causing severe sync drift.
+    // CutForge handles silence safely via non-destructive measureWavLevels + filterSilentWavSegments + Cueaxis gap recovery.
     if (opts.noSpeechThold < 0.85) {
       // Prevent Whisper hallucination loops ("Altyazı M.K." / "İzlediğiniz için teşekkürler") across silent gaps
       args.push('-mc', '0', '-sns');
@@ -1872,9 +1862,8 @@ export async function transcribeTimelineClips(
         );
       }
       safeModelPath = await ensureLocalWhisperModel(modelKey, onProgress);
-      if (whisperSupportsVad(whisperBin)) {
-        safeVadPath = await ensureSileroVadModel();
-      }
+      // Skip Silero VAD download while whisper.cpp --vad timestamp bug (#3174) is bypassed
+      safeVadPath = null;
     }
 
     const allSegments: TranscribedSegment[] = [];
@@ -2313,7 +2302,8 @@ export async function transcribeMediaClip(
     const modelKey: 'base' | 'small' | 'turbo' =
       req.model === 'turbo' ? 'turbo' : req.model === 'small' ? 'small' : 'base';
     const safeModelPath = await ensureLocalWhisperModel(modelKey, onProgress);
-    const safeVadPath = whisperSupportsVad(whisperBin) ? await ensureSileroVadModel() : null;
+    // Skip Silero VAD download while whisper.cpp --vad timestamp bug (#3174) is bypassed
+    const safeVadPath: string | null = null;
 
     onProgress({ stage: 'extracting', percent: 55, message: 'Videodan konuşma sesi temizlenip ayrıştırılıyor...' });
     const wavPath = path.join(tmpDir, 'clip.wav');
